@@ -28,7 +28,6 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
-import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -49,6 +48,8 @@ import io.github.jaswantk917.ghanti.data.CallStyle
 import io.github.jaswantk917.ghanti.data.Person
 import io.github.jaswantk917.ghanti.incall.CallUi
 import io.github.jaswantk917.ghanti.incall.Phase
+import io.github.jaswantk917.ghanti.screen.Outcome
+import io.github.jaswantk917.ghanti.signals.Guess
 import io.github.jaswantk917.ghanti.ui.theme.GhantiTheme
 import io.github.jaswantk917.ghanti.ui.util.LocalBlur
 import org.junit.Assert.assertFalse
@@ -266,6 +267,8 @@ class PhotoCallScreenTest {
         snap("photo-second-call")
         rule.onNodeWithText("Also calling").clearOfStatusBar()
         rule.onNodeWithContentDescription("End call").clearOfNavigationBar()
+        // the call you're on is still going: nothing calls it on hold
+        rule.onNodeWithText("On hold").assertDoesNotExist()
     }
 
     @Test
@@ -353,10 +356,109 @@ class PhotoCallScreenTest {
         assertTrue("name moved on hang up: $talk -> $done", kotlin.math.abs((done - talk).value) <= 1f)
     }
 
+    private fun stranger(phase: Phase, number: String = "+919000000099", guess: Guess? = null) =
+        call(phase, null).copy(number = number, person = null, outcome = guess?.let { Outcome(number, now - 80_000, rang = true, guess = it) })
+
+    private fun small() = portrait("small", android.graphics.Color.rgb(36, 74, 82), android.graphics.Color.rgb(236, 204, 120), side = 400)
+
     @Test
-    fun aSmallPhotoStaysOnTheClassicPage() {
-        show(call(Phase.Active, portrait("small", android.graphics.Color.rgb(36, 74, 82), android.graphics.Color.rgb(236, 204, 120), side = 400)))
-        rule.onNodeWithContentDescription("End call").assertHeightIsEqualTo(72.dp)
+    fun aSmallPhotoShowsWholeOnThePhotoPage() {
+        show(call(Phase.Active, small()))
+        snap("made-small-active")
+        rule.onNodeWithContentDescription("End call").assertHeightIsAtLeast(128.dp).clearOfNavigationBar()
+    }
+
+    @Test
+    fun aSmallPhotoAtNightRinging() {
+        show(call(Phase.Ringing, small()), dark = true)
+        snap("made-small-incoming-dark")
+    }
+
+    @Test
+    fun aContactWithNoPhotoGetsTheirInitial() {
+        show(call(Phase.Ringing, null))
+        snap("made-letter-incoming")
+        rule.onNodeWithText("R").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Answer").assertHeightIsAtLeast(128.dp).clearOfNavigationBar()
+        notCut("Ravi Kumar", 1)
+    }
+
+    @Test
+    fun aContactWithNoPhotoAtNight() {
+        show(call(Phase.Active, null, name = "Simran"), dark = true)
+        snap("made-letter-active-dark")
+        rule.onNodeWithText("S").assertIsDisplayed()
+    }
+
+    @Test
+    fun aContactWithNoPhotoOnANarrowPhoneLocked() {
+        show(call(Phase.Ringing, null, name = "Anjali Sharma"), width = 360.dp, locked = true)
+        snap("made-letter-incoming-locked-360")
+        rule.onNodeWithContentDescription("Incoming call. Slide right to answer, left to decline").assertIsDisplayed().clearOfNavigationBar()
+    }
+
+    @Test
+    fun onHoldTheMadePictureGreysOut() {
+        show(call(Phase.Holding, null, name = "Munna"))
+        snap("made-letter-hold")
+    }
+
+    @Test
+    fun endedTheMadePictureLosesItsColour() {
+        show(call(Phase.Active, null, name = "Munna"), endedAt = now)
+        snap("made-letter-ended")
+    }
+
+    @Test
+    fun aDeliveryRiderInTheBrandsColour() {
+        show(stranger(Phase.Ringing, guess = Guess("Probably Swiggy delivery", brands = listOf("Swiggy"))))
+        snap("made-delivery-incoming")
+        rule.onNodeWithContentDescription("Answer").assertHeightIsAtLeast(128.dp).clearOfNavigationBar()
+    }
+
+    @Test
+    fun aDeliveryRiderAtNight() {
+        show(stranger(Phase.Active, guess = Guess("Probably Blinkit delivery", confident = true, brands = listOf("Blinkit"))), dark = true)
+        snap("made-delivery-active-dark")
+    }
+
+    @Test
+    fun aRideIsACar() {
+        show(stranger(Phase.Ringing, guess = Guess("Uber driver", ride = true, brands = listOf("Uber"))))
+        snap("made-ride-incoming")
+    }
+
+    @Test
+    fun aStrangerIsAQuietGrey() {
+        show(stranger(Phase.Ringing))
+        snap("made-stranger-incoming")
+        rule.onNodeWithText("Not in your contacts").assertIsDisplayed()
+    }
+
+    @Test
+    fun aStrangerAtNight() {
+        show(stranger(Phase.Active), dark = true)
+        snap("made-stranger-active-dark")
+    }
+
+    @Test
+    fun aPrivateNumber() {
+        show(stranger(Phase.Ringing, number = ""))
+        snap("made-private-incoming")
+        rule.onNodeWithText("Private number").assertIsDisplayed()
+    }
+
+    @Test
+    fun aGroupCallShowsEveryoneAndWhoIsIn() {
+        val people = listOf(call(Phase.Active, null, name = "Anjali"), call(Phase.Active, small(), name = "Munna"), call(Phase.Active, null, name = "Circuit"))
+        show(call(Phase.Active, null).copy(isConference = true, participants = people))
+        snap("made-group-active")
+        rule.onNodeWithText("3 people").assertIsDisplayed().performClick()
+        // the sheet opens in its own window; a talking call has nothing looping, so the clock can run free
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        rule.onNodeWithText("In this call").assertIsDisplayed()
+        snap("made-group-people")
     }
 
     @Test

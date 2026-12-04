@@ -7,10 +7,10 @@ import android.content.Intent
 /** Decline and hang up from the notification; answering opens the call screen instead. */
 class CallActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val call = Calls.primary?.call ?: return
+        // with one call ringing over another, each has its own notification: decline is the ringing one's, hang up the live one's
         when (intent.action) {
-            DECLINE -> Calls.decline(call)
-            HANG_UP -> Calls.hangUp(call)
+            DECLINE -> Calls.ringing?.let { Calls.decline(it.call) }
+            HANG_UP -> Calls.live?.let { Calls.hangUp(it.call) }
         }
     }
 

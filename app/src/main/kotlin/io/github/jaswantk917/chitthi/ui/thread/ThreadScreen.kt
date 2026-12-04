@@ -1,5 +1,6 @@
 package io.github.jaswantk917.chitthi.ui.thread
 
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Edit
@@ -134,6 +135,9 @@ interface ThreadActions {
     /** false when not allowed (not the default SMS app) */
     suspend fun delete(message: Message): Boolean
     fun call()
+    /** whether this person is on WhatsApp, so the thread can offer to carry on there */
+    suspend fun hasWhatsApp(): Boolean = false
+    fun whatsApp() {}
     fun more()
     fun contact()
     suspend fun smartReplies(chat: List<Pair<Boolean, String>>): List<String>
@@ -322,6 +326,11 @@ private fun TopBar(sender: SenderInfo, actions: ThreadActions, modifier: Modifie
                     Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
             }
+        }
+        // a person on WhatsApp: the chat often carries on there, so it's one tap away
+        val whatsApp by produceState(false, sender.key) { value = person && actions.hasWhatsApp() }
+        AnimatedVisibility(whatsApp, enter = fadeIn() + scaleIn(initialScale = 0.6f)) {
+            IconButton(onClick = { haptics.play(Haptic.Tap); actions.whatsApp() }) { Icon(Icons.Rounded.Forum, "Chat on WhatsApp") }
         }
         if (sender.key.startsWith("p:")) {
             IconButton(onClick = { haptics.play(Haptic.Tap); actions.call() }) { Icon(Icons.Rounded.Call, "Call") }

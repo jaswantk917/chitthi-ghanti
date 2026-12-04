@@ -1,0 +1,6 @@
+# Tring's own code, compiled ahead of time from the first launch after an install or update, instead
+# of only after Android has watched the app for a while. Most of all the call screen: it has to be up
+# the moment the phone rings, and a recorded profile can't reach it without a real incoming call.
+# Compose and the other libraries bring their own profiles. R8 renames these rules with the code.
+HSPLio/github/jaswantk917/**;->**(**)**
+Lio/github/jaswantk917/**;

@@ -1,5 +1,6 @@
 package io.github.jaswantk917.ghanti.incall
 
+import io.github.jaswantk917.ghanti.ui.incall.LocalDropped
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -91,19 +92,18 @@ class InCallActivity : ComponentActivity() {
         var last by remember { mutableStateOf<CallUi?>(null) }
         // a note being written keeps the screen up after the call ends
         var noting by remember { mutableStateOf(false) }
-        val primary = calls.firstOrNull { it.phase == Phase.Ringing || it.phase == Phase.ChooseSim }
-            ?: calls.firstOrNull { it.phase == Phase.Active || it.phase == Phase.Dialing }
-            ?: calls.firstOrNull()
+        val primary = Calls.mainOf(calls.map { it.phase })?.let(calls::get)
         if (primary != null) last = primary
         val shown = primary ?: last
         LaunchedEffect(primary == null, noting) {
             if (primary == null && !noting) {
                 // a declined ring just goes; a finished call holds "Call ended" for a beat
-                if (ended != null) delay(1_300)
+                // a dropped call stays up a little longer, offering to call back
+                if (ended != null) delay(if (ended?.dropped == true) 8_000 else 1_300)
                 finishAndRemoveTask()
             }
         }
-        if (shown != null) {
+        if (shown != null) CompositionLocalProvider(LocalDropped provides (primary == null && ended?.dropped == true)) {
             InCallScreen(
                 call = shown,
                 others = calls - shown,

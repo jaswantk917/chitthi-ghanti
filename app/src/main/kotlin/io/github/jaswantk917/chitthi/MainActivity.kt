@@ -1,5 +1,7 @@
 package io.github.jaswantk917.chitthi
 
+import android.widget.Toast
+import io.github.jaswantk917.ghanti.data.WhatsApp
 import io.github.jaswantk917.chitthi.send.Scheduler
 import io.github.jaswantk917.chitthi.model.Scheduled
 import androidx.compose.runtime.produceState
@@ -75,6 +77,7 @@ import io.github.jaswantk917.chitthi.ui.util.LocalBlur
 import io.github.jaswantk917.chitthi.ui.util.rememberHaptics
 import io.github.jaswantk917.chitthi.ui.welcome.WelcomeScreen
 import io.github.jaswantk917.chitthi.work.OtpSweepWorker
+import io.github.jaswantk917.sheet.SaveNumberChoice
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import kotlinx.coroutines.CancellationException
@@ -97,6 +100,8 @@ class MainActivity : ComponentActivity() {
     private val app get() = application as ChitthiApp
     private val stack = mutableStateListOf<Route>()
     private var resumed = false
+    /** a stranger's number being saved: Tring asks whether it's a new contact or goes to someone you have */
+    private var saving by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -169,7 +174,7 @@ class MainActivity : ComponentActivity() {
         else app.inbox.senderForNumber(number).let { push(Route.Thread(it.key, it, text)) }
     }
 
-    /** a saved person opens in Contacts; a stranger's number opens "new contact, or add to someone" */
+    /** a saved person opens in Contacts; a stranger's number asks: a new contact, or add it to someone */
     private fun showContact(sender: SenderInfo) {
         if (!sender.key.startsWith("p:")) return
         val number = sender.replyAddresses.firstOrNull() ?: return
@@ -181,10 +186,7 @@ class MainActivity : ComponentActivity() {
                 )?.use { c -> if (c.moveToFirst()) ContactsContract.Contacts.getLookupUri(c.getLong(0), c.getString(1)) else null }
             }.getOrNull()
         } else null
-        startActivity(
-            if (saved != null) Intent(Intent.ACTION_VIEW, saved)
-            else Intent(Intent.ACTION_INSERT_OR_EDIT).setType(ContactsContract.Contacts.CONTENT_ITEM_TYPE).putExtra(ContactsContract.Intents.Insert.PHONE, number),
-        )
+        if (saved != null) startActivity(Intent(Intent.ACTION_VIEW, saved)) else saving = number
     }
 
     /** Play allows SMS access only to the default SMS app, so being it comes before everything else */
@@ -243,6 +245,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         Screens(askForRole)
+        SaveNumberChoice(saving, onTap = { haptics.play(Haptic.Tap) }, onClose = { saving = null })
     }
 
     @Composable
@@ -447,6 +450,11 @@ class MainActivity : ComponentActivity() {
                 override fun call() {
                     sender.replyAddresses.firstOrNull()?.let { startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$it"))) }
                 }
+                override suspend fun hasWhatsApp() = withContext(Dispatchers.IO) { whatsAppChat() != null }
+                override fun whatsApp() {
+                    if (!WhatsApp.open(this@MainActivity, whatsAppChat())) Toast.makeText(this@MainActivity, "WhatsApp couldn't open it", Toast.LENGTH_SHORT).show()
+                }
+                private fun whatsAppChat() = sender.replyAddresses.firstOrNull()?.let { WhatsApp.forNumber(this@MainActivity, it)?.chat }
                 override fun more() { sheet = true }
                 override fun contact() = showContact(sender)
                 override suspend fun smartReplies(chat: List<Pair<Boolean, String>>): List<String> {

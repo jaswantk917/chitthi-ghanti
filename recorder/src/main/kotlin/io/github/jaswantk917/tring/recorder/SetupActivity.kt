@@ -261,6 +261,7 @@ private fun ScreeningSection(resumed: Int, mic: Boolean, open: (Intent) -> Unit)
                     voicemail = it
                     Screening.setVoicemail(context, it)
                 }
+                CallerHears()
             }
         }
     }

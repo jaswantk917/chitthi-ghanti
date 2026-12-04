@@ -43,6 +43,8 @@ data class HomeState(
     val loaded: Boolean = false,
     val recents: List<RecentRow> = emptyList(),
     val contacts: List<Contact> = emptyList(),
+    /** WhatsApp calls Tring started, which the call log never sees */
+    val whatsAppCalls: List<CallEntry> = emptyList(),
 )
 
 /** Recents and contacts, reloaded whenever the call log or the address book changes. */
@@ -102,6 +104,6 @@ class Home(private val context: Context, private val scope: CoroutineScope) {
                 recordings = group.entries.mapNotNull { e -> recorded[e.id]?.let { e.id to it } }.toMap(),
             )
         }
-        return HomeState(loaded = true, recents = recents, contacts = contacts)
+        return HomeState(loaded = true, recents = recents, contacts = contacts, whatsAppCalls = WhatsAppCalls.all(context))
     }
 }

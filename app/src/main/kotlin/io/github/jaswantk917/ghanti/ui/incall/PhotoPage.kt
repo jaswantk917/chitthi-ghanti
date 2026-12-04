@@ -1,5 +1,7 @@
 package io.github.jaswantk917.ghanti.ui.incall
 
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.offset
 import android.telecom.CallAudioState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -50,6 +52,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Sms
@@ -58,6 +61,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -101,13 +105,14 @@ import kotlin.math.min
 import kotlinx.coroutines.launch
 
 /**
- * The photo page: the contact's own photo across the top, fading into a colour taken from it, their
- * name large on the left, and the buttons in the photo's colours with one big round one on the right,
- * where the thumb is. The same calls, sheets and actions as the classic page; only the look differs.
+ * The photo page: the contact's own photo across the top (or, without one, a picture made for the
+ * call: [CallArt]), fading into a colour taken from it, their name large on the left, and the buttons
+ * in its colours with one big round one on the right, where the thumb is. The same calls, sheets and
+ * actions as the classic page; only the look differs.
  */
 @Composable
 internal fun PhotoPage(
-    photo: CallPhoto,
+    art: CallArt,
     call: CallUi,
     others: List<CallUi>,
     audio: CallAudioState?,
@@ -121,9 +126,11 @@ internal fun PhotoPage(
     onReplies: () -> Unit,
     onRoutes: () -> Unit,
     onAddCall: () -> Unit,
+    onPeople: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
+    val haptics = rememberHaptics()
     val ended = endedAt != null
     val speaker = audio?.route == CallAudioState.ROUTE_SPEAKER && !ended
     val waiting = (call.phase == Phase.Ringing || call.phase == Phase.Dialing) && !ended
@@ -161,12 +168,20 @@ internal fun PhotoPage(
         motion.slowEffectsSpec(), label = "colour",
     )
 
+    // a call ringing over this one: the lights go down on this page, and up on the new caller's card
+    val dim by animateFloatAsState(if (others.any { it.phase == Phase.Ringing } && !ended) 0.5f else 0f, motion.slowEffectsSpec(), label = "dim")
+
     BoxWithConstraints(Modifier.fillMaxSize().background(scheme.surface)) {
         // the button block's width: the page less its side margins
         val width = maxWidth - 48.dp
         Layout(
             contents = listOf(
-                { Hero(photo, scale = zoom * breath.value * (1.06f - 0.06f * enter.value), colour = colour, alpha = shown.value.coerceIn(0f, 1f)) },
+                {
+                    Box {
+                        Hero(art, scale = zoom * breath.value * (1.06f - 0.06f * enter.value), colour = colour, alpha = shown.value.coerceIn(0f, 1f), moving = waiting)
+                        Box(Modifier.matchParentSize().graphicsLayer { alpha = dim }.background(scheme.surface))
+                    }
+                },
                 {
                     Column(
                         Modifier
@@ -189,8 +204,20 @@ internal fun PhotoPage(
                             // a long name gets smaller to fit two lines instead of being cut
                             autoSize = TextAutoSize.StepBased(minFontSize = 28.sp, maxFontSize = 52.sp, stepSize = 2.sp),
                         )
-                        // the number's tap target is padded, so pull it back to line up under the name
-                        Secondary(call, tones, Modifier.graphicsLayer { translationX = -6.dp.toPx() })
+                        if (call.participants.isNotEmpty() && !ended) {
+                            // the button's padding pulled back, so its icon lines up under the name
+                            TextButton(
+                                onClick = { haptics.play(Haptic.Tap); onPeople() },
+                                modifier = Modifier.graphicsLayer { translationX = -12.dp.toPx() },
+                            ) {
+                                Icon(Icons.Rounded.Groups, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("${call.participants.size} people")
+                            }
+                        } else {
+                            // the number's tap target is padded, so pull it back to line up under the name
+                            Secondary(call, tones, Modifier.graphicsLayer { translationX = -6.dp.toPx() })
+                        }
                         Spacer(Modifier.height(14.dp))
                         // the note's row keeps its height while it rings (no note yet; "Add a note" stands 44 dp), and the buttons' area is
                         // the same height ringing, talking and ended: answering doesn't move the name
@@ -212,7 +239,7 @@ internal fun PhotoPage(
                                 Mode.Controls -> PhotoControls(call, callActions(call, audio, others, { onKeypad(true) }, onRoutes, onAddCall))
                                 Mode.Keypad -> KeypadArea(call, onTone, onHide = { onKeypad(false) })
                                 Mode.Sim -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SimChooser(call) }
-                                Mode.Ended -> Spacer(Modifier.height(1.dp))
+                                Mode.Ended -> if (LocalDropped.current) DroppedOffer(call) else Spacer(Modifier.height(1.dp))
                             }
                         }
                         Spacer(Modifier.height(28.dp))
@@ -229,7 +256,8 @@ internal fun PhotoPage(
             // it slides up with them so its faded edge stays behind the name instead of the name sitting on the photo
             val side = width
             val heroTop = min(0, top + OVERLAP.roundToPx() - side)
-            val hero = heroes.first().measure(Constraints.fixed(width, side))
+            // the photo's square is at the top of it; the rest reaches down behind the words to the bottom of the page
+            val hero = heroes.first().measure(Constraints.fixed(width, maxOf(side, height - heroTop)))
             layout(width, height) {
                 hero.place(0, heroTop)
                 content.place(0, top)
@@ -254,37 +282,69 @@ private val OVERLAP = 96.dp
 private val LOCKED_HEIGHT = 48.dp + 20.dp + 88.dp
 
 @Composable
-private fun Hero(photo: CallPhoto, scale: Float, colour: Float, alpha: Float) {
+private fun Hero(art: CallArt, scale: Float, colour: Float, alpha: Float, moving: Boolean) {
     val page = MaterialTheme.colorScheme.surface
-    // where the phone can blur (Pixels, by default), the photo's lower half goes soft before it turns into the
-    // page, the way the lists melt under Ghanti's header; elsewhere the colour alone fades it
+    // where the phone can blur (Pixels, by default), the photo's lower half goes soft and carries on down the
+    // page behind the name and the buttons: under the square is its own reflection, blurred past recognising,
+    // so the colours run on unbroken. Elsewhere the colour alone fades the square into the page
     val blur = LocalBlur.current
-    Box(Modifier.fillMaxSize().graphicsLayer { clip = true; this.alpha = alpha }) {
-        Box(if (blur) Modifier.fillMaxSize().melt() else Modifier.fillMaxSize()) {
-            Image(
-                photo.image,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                colorFilter = if (colour < 1f) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(colour) }) else null,
-                modifier = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    // faces sit a little above the middle of a contact photo
-                    transformOrigin = TransformOrigin(0.5f, 0.4f)
-                },
-            )
+    BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { clip = true; this.alpha = alpha }) {
+        val side = maxWidth
+        val total = maxHeight
+        // where the square ends, as a share of the whole
+        val square = (side / total).coerceIn(0f, 1f)
+        val picture: @Composable (Modifier) -> Unit = { modifier ->
+            Box(modifier.clipToBounds()) {
+                if (art is CallArt.Photo) {
+                    Image(
+                        art.image,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        colorFilter = if (colour < 1f) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(colour) }) else null,
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            // faces sit a little above the middle of a contact photo
+                            transformOrigin = TransformOrigin(0.5f, 0.4f)
+                        },
+                    )
+                } else {
+                    MadeTop(art, scale, colour, moving)
+                }
+            }
+        }
+        if (blur) {
+            Box(Modifier.fillMaxSize().melt(square)) {
+                picture(Modifier.size(side))
+                // mirrored, its top edge is the square's bottom edge: no seam under the blur
+                picture(Modifier.offset(y = side).size(side).graphicsLayer { scaleY = -1f })
+                if (total > side * 2) picture(Modifier.offset(y = side * 2).size(side))
+            }
+        } else {
+            picture(Modifier.size(side))
         }
         // the photo melts into the page; most of the change happens late, so the face stays clear. With the blur
-        // doing part of the work, the colour can come in lighter, so more of the soft photo shows through
+        // carrying the colours on, the page's colour only veils them, a little more where the words and buttons sit
         Box(
             Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    0.5f to Color.Transparent,
-                    0.72f to page.copy(alpha = if (blur) 0.3f else 0.45f),
-                    0.88f to page.copy(alpha = if (blur) 0.78f else 0.86f),
-                    1f to page,
-                ),
+                if (blur) {
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        square * 0.5f to Color.Transparent,
+                        square * 0.72f to page.copy(alpha = 0.3f),
+                        square to page.copy(alpha = 0.5f),
+                        1f to page.copy(alpha = 0.72f),
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        square * 0.5f to Color.Transparent,
+                        square * 0.72f to page.copy(alpha = 0.45f),
+                        square * 0.88f to page.copy(alpha = 0.86f),
+                        square to page,
+                        1f to page,
+                    )
+                },
             ),
         )
         // the clock and battery stay readable over a busy photo
@@ -294,11 +354,16 @@ private fun Hero(photo: CallPhoto, scale: Float, colour: Float, alpha: Float) {
     }
 }
 
-/** sharp down past the middle, then softer and softer: eased in, so the chin stays crisp and the bottom is a haze */
-private fun Modifier.melt() = blur {
+/**
+ * Sharp down past the middle of the square, then softer and softer: eased in, so the chin stays crisp and
+ * the square's bottom is a haze. Past it ([square] is where it ends, as a share of the height) the blur
+ * keeps growing a little and holds, so the reflection under it never comes into focus.
+ */
+private fun Modifier.melt(square: Float) = blur {
     blurRadiusSpec = BlurRadiusSpec.verticalGradient(
-        listOf(BlurStop(0f, 0.dp), BlurStop(MELT_FROM, 0.dp)) +
-            listOf(0.2f, 0.4f, 0.6f, 0.8f, 1f).map { f -> BlurStop(MELT_FROM + (1f - MELT_FROM) * f, (MELT_RADIUS * f * f * f).dp) },
+        listOf(BlurStop(0f, 0.dp), BlurStop(MELT_FROM * square, 0.dp)) +
+            listOf(0.2f, 0.4f, 0.6f, 0.8f, 1f).map { f -> BlurStop((MELT_FROM + (1f - MELT_FROM) * f) * square, (MELT_RADIUS * f * f * f).dp) } +
+            listOf(BlurStop((square + (1f - square) * 0.3f).coerceAtMost(1f), HELD_RADIUS.dp), BlurStop(1f, HELD_RADIUS.dp)),
     )
 }
 
@@ -306,6 +371,8 @@ private fun Modifier.melt() = blur {
 // still under 2 dp at the chin
 private const val MELT_FROM = 0.5f
 private const val MELT_RADIUS = 36f
+// what the reflection under the square is blurred to: colours, no shapes
+private const val HELD_RADIUS = 56f
 
 /** the button block's sizes from its width: three columns of pills on the left, a big circle on the right */
 private class Sizes(val big: Dp, val pill: Dp, val tall: Dp, val small: Dp, val gap: Dp, val column: Dp)

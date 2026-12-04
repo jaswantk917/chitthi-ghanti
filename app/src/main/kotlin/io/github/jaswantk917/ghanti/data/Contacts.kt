@@ -1,5 +1,8 @@
 package io.github.jaswantk917.ghanti.data
 
+import android.provider.ContactsContract.CommonDataKinds.Event
+import android.provider.ContactsContract.Data
+import java.time.MonthDay
 import android.content.Context
 import android.net.Uri
 import android.provider.ContactsContract.CommonDataKinds.Phone
@@ -8,11 +11,12 @@ import android.util.Log
 import io.github.jaswantk917.ghanti.signals.DeliveryRules
 
 /** [photo]: the small one for faces in lists; [fullPhoto]: the contact's own picture at full size, for the call screen */
-data class Person(val name: String, val photo: Uri? = null, val fullPhoto: Uri? = null)
+/** [picture]: what Tring shows when they have no photo, picked on their card (see Picks) */
+data class Person(val name: String, val photo: Uri? = null, val fullPhoto: Uri? = null, val contactId: Long? = null, val birthday: MonthDay? = null, val picture: String? = null)
 
 data class PhoneNumber(val number: String, val label: String)
 
-data class Contact(val id: Long, val name: String, val photo: Uri?, val starred: Boolean, val numbers: List<PhoneNumber>) {
+data class Contact(val id: Long, val name: String, val photo: Uri?, val starred: Boolean, val numbers: List<PhoneNumber>, val birthday: MonthDay? = null) {
     /** what a tap calls without asking: the only number, or the one you said to always use, if it still exists */
     fun usualNumber(remembered: String?): PhoneNumber? =
         remembered?.let { r -> numbers.firstOrNull { DeliveryRules.last10(it.number) == DeliveryRules.last10(r) } } ?: numbers.singleOrNull()
@@ -26,12 +30,31 @@ object Contacts {
         return try {
             context.contentResolver.query(
                 Uri.withAppendedPath(PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number)),
-                arrayOf(PhoneLookup.DISPLAY_NAME, PhoneLookup.PHOTO_THUMBNAIL_URI, PhoneLookup.PHOTO_URI), null, null, null,
-            )?.use { c -> if (c.moveToFirst()) Person(c.getString(0), c.getString(1)?.let(Uri::parse), c.getString(2)?.let(Uri::parse)) else null }
+                arrayOf(PhoneLookup.DISPLAY_NAME, PhoneLookup.PHOTO_THUMBNAIL_URI, PhoneLookup.PHOTO_URI, PhoneLookup._ID), null, null, null,
+            )?.use { c ->
+                if (!c.moveToFirst()) return@use null
+                val id = c.getLong(3)
+                Person(c.getString(0), c.getString(1)?.let(Uri::parse), c.getString(2)?.let(Uri::parse), id, birthdays(context, id)[id])
+            }
         } catch (e: SecurityException) {
             Log.w(TAG, "no contacts access", e)
             null
         }
+    }
+
+    /** each contact's birthday, from Contacts' own events; [only] narrows it to one contact */
+    fun birthdays(context: Context, only: Long? = null): Map<Long, MonthDay> = try {
+        context.contentResolver.query(
+            Data.CONTENT_URI,
+            arrayOf(Data.CONTACT_ID, Event.START_DATE),
+            "${Data.MIMETYPE} = ? AND ${Event.TYPE} = ?" + if (only != null) " AND ${Data.CONTACT_ID} = ?" else "",
+            arrayOf(Event.CONTENT_ITEM_TYPE, Event.TYPE_BIRTHDAY.toString()) + listOfNotNull(only?.toString()),
+            null,
+        )?.use { c ->
+            buildMap { while (c.moveToNext()) Birthdays.parse(c.getString(1))?.let { put(c.getLong(0), it) } }
+        }.orEmpty()
+    } catch (e: SecurityException) {
+        emptyMap()
     }
 
     fun all(context: Context): List<Contact> = try {
@@ -52,7 +75,8 @@ object Contacts {
                     byId[id] = existing.copy(numbers = existing.numbers + PhoneNumber(number, label))
                 }
             }
-            byId.values.toList()
+            val born = birthdays(context)
+            byId.values.map { c -> born[c.id]?.let { c.copy(birthday = it) } ?: c }
         }.orEmpty()
     } catch (e: SecurityException) {
         Log.w(TAG, "no contacts access", e)

@@ -70,6 +70,29 @@ class Prefs(context: Context) {
         hiddenFaceState.value = next
     }
 
+    /** the last 10 digits of each number a quick tap calls on WhatsApp instead (the contact card's "Call on WhatsApp") */
+    private val whatsAppPrefs = context.getSharedPreferences("ghanti_whatsapp_numbers", Context.MODE_PRIVATE)
+    private val whatsAppState = MutableStateFlow(whatsAppPrefs.getStringSet("numbers", null).orEmpty().toSet())
+    val whatsAppNumbers: StateFlow<Set<String>> = whatsAppState
+
+    fun setCallOnWhatsApp(numbers: List<String>, on: Boolean) {
+        val keys = numbers.map(DeliveryRules::last10).filter { it.isNotEmpty() }
+        val next = if (on) whatsAppState.value + keys else whatsAppState.value - keys.toSet()
+        whatsAppPrefs.edit().putStringSet("numbers", next).apply()
+        whatsAppState.value = next
+    }
+
+    /** contact id to the picture they show without a photo (a Picks key), picked on their card */
+    private val picturePrefs = context.getSharedPreferences("ghanti_pictures", Context.MODE_PRIVATE)
+    private val pictureState = MutableStateFlow(picturePrefs.all.mapNotNull { (k, v) -> k.toLongOrNull()?.let { id -> (v as? String)?.let { id to it } } }.toMap())
+    val pictures: StateFlow<Map<Long, String>> = pictureState
+
+    /** null goes back to their initial */
+    fun setPicture(contactId: Long, key: String?) {
+        picturePrefs.edit().apply { if (key == null) remove(contactId.toString()) else putString(contactId.toString(), key) }.apply()
+        pictureState.value = if (key == null) pictureState.value - contactId else pictureState.value + (contactId to key)
+    }
+
     /** "expecting a new number": strangers ring out loud until [until]; [hours] is the length you picked */
     data class StrangersRing(val until: Long = 0L, val hours: Int = 0) {
         fun on(now: Long) = until > now

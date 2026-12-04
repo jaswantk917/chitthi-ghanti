@@ -154,4 +154,27 @@ class SuggestionsTest {
     fun `nobody to suggest on a new phone`() {
         assertTrue(pick(emptyList(), emptyList()).isEmpty())
     }
+
+    @Test
+    fun `whoever has a birthday today comes first, with their cake, even when Recents shows them`() {
+        val bday = ravi.copy(birthday = java.time.MonthDay.of(11, 23))
+        val picked = pick(listOf(maa, didi, bday, asha), evenings, shown = setOf("9000000003"))
+        assertEquals(listOf("Ravi", "Maa", "Didi"), picked.map { it.name })
+        assertEquals(listOf(true, false, false), picked.map { it.birthday })
+    }
+
+    @Test
+    fun `a birthday you hid stays hidden`() {
+        val bday = ravi.copy(birthday = java.time.MonthDay.of(11, 23))
+        assertTrue(pick(listOf(maa, didi, bday, asha), evenings, hidden = setOf("9000000003")).none { it.birthday })
+    }
+
+    @Test
+    fun `WhatsApp calls Tring started keep someone in the faces`() {
+        // Ravi's calls moved to WhatsApp: the call log has nothing from him lately, but Tring remembers
+        val whatsApp = listOf(t(22, 10), t(21, 10), t(20, 10)).map { CallEntry(-it, "9000000003", null, Kind.Outgoing, it, 0, false, whatsApp = true) }
+        val old = rows(call("9000000001", Kind.Outgoing, t(22, 21)), call("9000000001", Kind.Outgoing, t(21, 21)), call("9000000001", Kind.Outgoing, t(20, 21)))
+        val names = Suggestions.pick(listOf(maa, didi, ravi, asha), old, emptyMap(), now, zone = zone, elsewhere = whatsApp).map { it.name }
+        assertTrue("Ravi" in names)
+    }
 }

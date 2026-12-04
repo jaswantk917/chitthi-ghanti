@@ -1,5 +1,14 @@
 package io.github.jaswantk917.ghanti.ui.incall
 
+import androidx.compose.material.icons.rounded.WifiCalling3
+import androidx.compose.material3.Button
+import android.os.Bundle
+import android.net.Uri
+import io.github.jaswantk917.ghanti.data.WhatsApp
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.material.icons.rounded.Cake
+import java.time.LocalDate
+import io.github.jaswantk917.ghanti.data.Birthdays
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.telecom.CallAudioState
@@ -45,6 +54,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -166,7 +176,7 @@ fun InCallScreen(
     noting: Boolean,
     onNoting: (Boolean) -> Unit,
     onAddCall: () -> Unit,
-    /** the whole page's look; Photo falls back to Classic for a call without a sharp photo */
+    /** the whole page's look; with Photo, a call without a sharp photo gets a picture made for it */
     style: CallStyle = CallStyle.Classic,
     /** the phone is locked: answering and declining take a swipe, so a pocket can't do either */
     locked: Boolean = false,
@@ -174,12 +184,12 @@ fun InCallScreen(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // the photo page needs the height for its square photo and the buttons under it
         val fits = maxHeight >= 600.dp && maxHeight > maxWidth
-        when (val photo = rememberCallPhoto(call, if (fits) style else CallStyle.Classic)) {
+        when (val top = rememberCallArt(call, if (fits) style else CallStyle.Classic)) {
             // read as the call arrives, before this screen opens, so this lasts a frame or two at most
-            PhotoState.Pending -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface))
-            PhotoState.None -> CallScreen(call, others, audio, endedAt, noting, onNoting, onAddCall, locked, photo = null)
-            is PhotoState.Ready -> PhotoTheme(photo.photo.seed) {
-                CallScreen(call, others, audio, endedAt, noting, onNoting, onAddCall, locked, photo.photo)
+            ArtState.Pending -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface))
+            ArtState.Classic -> CallScreen(call, others, audio, endedAt, noting, onNoting, onAddCall, locked, art = null)
+            is ArtState.Ready -> PhotoTheme(top.art.seed) {
+                CallScreen(call, others, audio, endedAt, noting, onNoting, onAddCall, locked, top.art)
             }
         }
     }
@@ -195,7 +205,7 @@ private fun CallScreen(
     onNoting: (Boolean) -> Unit,
     onAddCall: () -> Unit,
     locked: Boolean,
-    photo: CallPhoto?,
+    art: CallArt?,
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = rememberHaptics()
@@ -258,9 +268,9 @@ private fun CallScreen(
 
     var face by remember { mutableStateOf(Offset.Unspecified) }
     BoxWithConstraints(Modifier.fillMaxSize().background(scheme.surface)) {
-        if (photo != null) {
+        if (art != null) {
             PhotoPage(
-                photo, call, others, audio, endedAt, locked,
+                art, call, others, audio, endedAt, locked,
                 mode = modeOf(call, ended, keypad),
                 tones = tones,
                 hints = { hintsRow(Alignment.Start) },
@@ -269,6 +279,7 @@ private fun CallScreen(
                 onReplies = { replies = true },
                 onRoutes = { routes = true },
                 onAddCall = onAddCall,
+                onPeople = { people = true },
             )
         } else {
             Drifting(connecting = call.phase == Phase.Dialing && !ended, target = face, modifier = Modifier.fillMaxSize())
@@ -380,7 +391,7 @@ private fun CallScreen(
                         Mode.Controls -> Controls(call, audio, others, onKeypad = { keypad = true }, onRoutes = { routes = true }, onAddCall = onAddCall)
                         Mode.Keypad -> KeypadArea(call, onTone = { c -> tones += c }, onHide = { keypad = false })
                         Mode.Sim -> SimChooser(call)
-                        Mode.Ended -> Spacer(Modifier.height(1.dp))
+                        Mode.Ended -> if (LocalDropped.current) DroppedOffer(call) else Spacer(Modifier.height(1.dp))
                     }
                 }
                 Spacer(Modifier.height(if (compact) 16.dp else 28.dp))
@@ -429,6 +440,7 @@ internal fun KeypadArea(call: CallUi, onTone: (Char) -> Unit, onHide: () -> Unit
 
 @Composable
 internal fun Status(call: CallUi, endedAt: Long?) {
+    val dropped = LocalDropped.current
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(call.phase, endedAt) {
         while (endedAt == null && call.phase == Phase.Active) {
@@ -443,7 +455,7 @@ internal fun Status(call: CallUi, endedAt: Long?) {
     }
     AnimatedContent(state, label = "status") { shown ->
         val text = when {
-            shown == -1 -> "Call ended" + (if (call.connectedAt > 0 && endedAt != null) " · " + duration(endedAt - call.connectedAt) else "")
+            shown == -1 -> (if (dropped) "Call dropped" else "Call ended") + (if (call.connectedAt > 0 && endedAt != null) " · " + duration(endedAt - call.connectedAt) else "")
             call.phase == Phase.Ringing -> if (call.silenced) "Ringing silently" else "Incoming call"
             call.phase == Phase.Dialing -> "Calling…"
             call.phase == Phase.Holding -> "On hold"
@@ -536,6 +548,10 @@ private fun Hints(
                 )
                 else -> Spacer(Modifier.height(0.dp))
             }
+        }
+        // a nudge to say it before they do
+        if (!ended && Birthdays.isToday(call.person?.birthday, LocalDate.now())) {
+            Pill(Icons.Rounded.Cake, "Birthday today", strong = false)
         }
         if (call.silenced && call.phase == Phase.Ringing && !ended) {
             Pill(Icons.Rounded.NotificationsOff, "Not ringing out loud", strong = false)
@@ -1035,34 +1051,94 @@ private fun EndButton(call: CallUi) {
     ) { Icon(Icons.Rounded.CallEnd, "End call", tint = Color.White, modifier = Modifier.size(34.dp)) }
 }
 
-/** a second call: one ringing while you talk, or one waiting on hold */
+/** the call that just ended was dropped by the network: the ended screen offers to call back */
+val LocalDropped = staticCompositionLocalOf { false }
+
+/**
+ * The network dropped the call: ring them back, or try WhatsApp, which often holds up where the
+ * signal doesn't (a lift, a basement, a patchy road).
+ */
+@Composable
+internal fun DroppedOffer(call: CallUi) {
+    val context = LocalContext.current
+    val haptics = rememberHaptics()
+    if (call.number.isBlank()) return Spacer(Modifier.height(1.dp))
+    val whatsApp = remember(call.number) { WhatsApp.forNumber(context, call.number)?.voice }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(
+            onClick = {
+                haptics.play(Haptic.Send)
+                runCatching { context.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", call.number, null), Bundle()) }
+            },
+            modifier = Modifier.weight(1f).heightIn(min = 64.dp),
+        ) {
+            Icon(Icons.Rounded.Call, null)
+            Spacer(Modifier.width(10.dp))
+            Text("Call again", style = MaterialTheme.typography.titleMedium)
+        }
+        if (whatsApp != null) {
+            FilledTonalButton(
+                onClick = { haptics.play(Haptic.Send); WhatsApp.open(context, whatsApp) },
+                modifier = Modifier.weight(1f).heightIn(min = 64.dp),
+            ) {
+                Icon(Icons.Rounded.WifiCalling3, null)
+                Spacer(Modifier.width(10.dp))
+                Text("WhatsApp", style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
+}
+
+/** a second call: one ringing over the call you're on (lit, see [spotlit]), or one waiting on hold */
 @Composable
 internal fun OtherCall(other: CallUi, modifier: Modifier = Modifier) {
     val haptics = rememberHaptics()
     val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(scheme.surfaceContainerHigh).padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Avatar(other.person?.name, other.person?.photo, other.number, size = 40.dp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(other.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                if (other.phase == Phase.Ringing) other.outcome?.guess?.title ?: "Also calling" else "On hold",
-                style = MaterialTheme.typography.labelMedium,
-                color = scheme.onSurfaceVariant,
-            )
-        }
-        if (other.phase == Phase.Ringing) {
-            SmallRound(Icons.Rounded.CallEnd, DeclineRed) { haptics.play(Haptic.Delete); Calls.decline(other.call) }
-            Spacer(Modifier.width(8.dp))
-            // answering a second call puts the first on hold
-            SmallRound(Icons.Rounded.Call, AnswerGreen) { haptics.play(Haptic.Success); Calls.answer(other.call) }
-        } else {
-            TextButton(onClick = { haptics.play(Haptic.Segment); Calls.swap() }) { Text("Swap") }
+    val ringing = other.phase == Phase.Ringing
+    val shape = RoundedCornerShape(32.dp)
+    Box(modifier.fillMaxWidth().clip(shape)) {
+        // the card is lit, not the words on it: the light draws over this layer only
+        Box(
+            Modifier.matchParentSize()
+                .background(if (ringing) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                .then(if (ringing) Modifier.spotlit(shape) else Modifier),
+        )
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Avatar(other.person?.name, other.person?.photo, other.number, size = 40.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    other.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (ringing) scheme.onPrimaryContainer else scheme.onSurface,
+                )
+                Text(
+                    otherLabel(other),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (ringing) scheme.onPrimaryContainer.copy(alpha = 0.8f) else scheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (ringing) {
+                SmallRound(Icons.Rounded.CallEnd, DeclineRed) { haptics.play(Haptic.Delete); Calls.decline(other.call) }
+                Spacer(Modifier.width(8.dp))
+                // answering a second call puts the first on hold
+                SmallRound(Icons.Rounded.Call, AnswerGreen) { haptics.play(Haptic.Success); Calls.answer(other.call) }
+            } else if (other.phase == Phase.Holding) {
+                TextButton(onClick = { haptics.play(Haptic.Segment); Calls.swap() }) { Text("Swap") }
+            }
         }
     }
+}
+
+/** what the second call is doing: the one you're on isn't "on hold" just because another rings */
+internal fun otherLabel(other: CallUi) = when (other.phase) {
+    Phase.Ringing -> other.outcome?.guess?.title ?: "Also calling"
+    Phase.Holding -> "On hold"
+    Phase.Dialing, Phase.ChooseSim -> "Calling…"
+    else -> "On the call"
 }
 
 @Composable

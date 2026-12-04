@@ -15,16 +15,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.ColorUtils
 import io.github.jaswantk917.ghanti.GhantiApp
 import io.github.jaswantk917.ghanti.data.CallStyle
-import io.github.jaswantk917.ghanti.incall.CallUi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,10 +32,10 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-/** A contact's own photo, sharp enough to fill the call screen, and the colour the page takes from it. */
-class CallPhoto(val image: ImageBitmap, val seed: PhotoColors.Seed)
+/** A contact's own photo and the colour the page takes from it; [sharp] enough to fill the top of the call screen, or kept small. */
+class CallPhoto(val image: ImageBitmap, val seed: PhotoColors.Seed, val sharp: Boolean)
 
-/** Where the call screen stands on a photo: still reading it, none worth showing, or one to show. */
+/** Where the call screen stands on a photo: still reading it, none it could read, or one to show. */
 sealed interface PhotoState {
     data object Pending : PhotoState
     data object None : PhotoState
@@ -138,7 +134,7 @@ object PhotoColors {
     /**
      * the smallest full photo the page takes. Contacts keep full photos at up to 720 px, but Google's
      * synced ones mostly come down at 512 (480 for some): stretched across the screen they're a little
-     * soft, which the user chose over leaving them classic. Smaller ones and the 96 px thumbnails stay classic
+     * soft, which the user chose over leaving them classic. Smaller ones and the 96 px thumbnails show small, in a shape
      */
     const val MIN_SIDE = 480
     private const val BINS = 36
@@ -166,12 +162,12 @@ object CallPhotos {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (min(bounds.outWidth, bounds.outHeight) < PhotoColors.MIN_SIDE) return@runCatching PhotoState.None
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching PhotoState.None
         var sample = 1
         while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= LONGEST) sample *= 2
         val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
             ?: return@runCatching PhotoState.None
-        PhotoState.Ready(CallPhoto(bitmap.asImageBitmap(), seedOf(bitmap)))
+        PhotoState.Ready(CallPhoto(bitmap.asImageBitmap(), seedOf(bitmap), sharp = min(bounds.outWidth, bounds.outHeight) >= PhotoColors.MIN_SIDE))
     }.getOrDefault(PhotoState.None)
 
     fun seedOf(bitmap: Bitmap): PhotoColors.Seed {
@@ -182,15 +178,6 @@ object CallPhotos {
 
     private const val LONGEST = 1440
     private const val SAMPLE = 48
-}
-
-/** the photo for this call's screen, when the photo page is chosen and the contact has one sharp enough */
-@Composable
-fun rememberCallPhoto(call: CallUi, style: CallStyle): PhotoState {
-    val uri = call.person?.fullPhoto?.takeIf { style == CallStyle.Photo && call.participants.isEmpty() } ?: return PhotoState.None
-    val context = LocalContext.current
-    val state by produceState(CallPhotos.cached(uri) ?: PhotoState.Pending, uri) { value = CallPhotos.load(context, uri) }
-    return state
 }
 
 /** the photo page's colours over the app's own type, shapes and motion; with AMOLED on, the page is black at night */

@@ -55,7 +55,8 @@ internal fun names(all: List<String>) = when (all.size) {
     else -> all.dropLast(1).joinToString(", ") + " & " + all.last()
 }
 
-data class Ended(val title: String, val connectedAt: Long, val endedAt: Long)
+/** [dropped]: the network lost it mid-call, rather than either of you hanging up */
+data class Ended(val title: String, val connectedAt: Long, val endedAt: Long, val dropped: Boolean = false)
 
 object Calls {
     /** each call with who its number belonged to when last looked up */
@@ -77,9 +78,9 @@ object Calls {
     internal fun track(context: Context, call: Call) {
         this.context = context.applicationContext
         val number = numberOf(call)
-        tracked[call] = number to Contacts.lookup(context, number)
-        // the photo page reads the contact's full photo now, so it's ready when the call screen opens
-        CallPhotos.preload(context, tracked[call]?.second?.fullPhoto)
+        tracked[call] = number to lookup(context, number)
+        // the photo page reads the contact's photo now, so it's ready when the call screen opens
+        CallPhotos.preload(context, tracked[call]?.second?.let { it.fullPhoto ?: it.photo })
         // a contact with only their small photo gets the full one fetched, for their next call
         if (tracked[call]?.second != null) FullPhotos.askFor(context, number)
         _ended.value = null
@@ -90,7 +91,9 @@ object Calls {
         val gone = _calls.value.firstOrNull { it.call == call }
         tracked.remove(call)
         if (tracked.isEmpty() && gone != null && gone.phase != Phase.Ringing) {
-            _ended.value = Ended(conferenceNames[call] ?: gone.title, gone.connectedAt, System.currentTimeMillis())
+            val cause = call.details.disconnectCause?.code
+            val dropped = gone.connectedAt > 0 && cause == DisconnectCause.ERROR
+            _ended.value = Ended(conferenceNames[call] ?: gone.title, gone.connectedAt, System.currentTimeMillis(), dropped)
             // only when the last call goes (a merge closes the calls it swallows while the conference carries on),
             // and not when you hung up yourself: the end button already gave its thud
             val yours = call.details.disconnectCause?.code == DisconnectCause.LOCAL
@@ -111,7 +114,7 @@ object Calls {
         context?.let { context ->
             tracked.entries.forEach { entry ->
                 val number = numberOf(entry.key)
-                if (number != entry.value.first) entry.setValue(number to Contacts.lookup(context, number))
+                if (number != entry.value.first) entry.setValue(number to lookup(context, number))
             }
         }
         val before = _calls.value.associate { it.call to it.phase }
@@ -131,10 +134,25 @@ object Calls {
         if (_calls.value.any { before[it.call] == Phase.Dialing && it.phase == Phase.Active }) service?.let(CallBuzz::connected)
     }
 
-    /** the one the main screen is about */
-    val primary get() = _calls.value.firstOrNull { it.phase == Phase.Ringing || it.phase == Phase.ChooseSim }
-        ?: _calls.value.firstOrNull { it.phase == Phase.Active || it.phase == Phase.Dialing }
-        ?: _calls.value.firstOrNull()
+    /** the one the main screen is about: see [mainOf] */
+    val primary get() = _calls.value.let { calls -> mainOf(calls.map { it.phase })?.let(calls::get) }
+    /** the one ringing, alone or over another call */
+    val ringing get() = _calls.value.firstOrNull { it.phase == Phase.Ringing }
+    /** the one you're on: talking, calling out, or holding */
+    val live get() = _calls.value.firstOrNull { it.phase == Phase.Active }
+        ?: _calls.value.firstOrNull { it.phase != Phase.Ringing }
+
+    /**
+     * Which of the calls the main screen is about. The one you're talking on stays put when another
+     * rings over it: the new caller waits in a card above, so mute, speaker and the end button stay
+     * where they were. With nobody to talk to, a ringing call has the page (a held call waits above it).
+     */
+    fun mainOf(phases: List<Phase>): Int? = listOf(
+        { p: Phase -> p == Phase.Active },
+        { p: Phase -> p == Phase.Dialing || p == Phase.ChooseSim },
+        { p: Phase -> p == Phase.Ringing },
+        { _: Phase -> true },
+    ).firstNotNullOfOrNull { wanted -> phases.indexOfFirst(wanted).takeIf { it >= 0 } }
 
     fun answer(call: Call) = call.answer(VideoProfile.STATE_AUDIO_ONLY)
     // a handed-back call is already connected underneath, so it can only be hung up
@@ -170,6 +188,11 @@ object Calls {
     fun chooseSim(call: Call, sim: PhoneAccountHandle) = call.phoneAccountSelected(sim, false)
 
     private fun numberOf(call: Call) = call.details.handle?.schemeSpecificPart.orEmpty()
+
+    /** who the number belongs to, with the picture you picked for them if they have no photo */
+    private fun lookup(context: Context, number: String) = Contacts.lookup(context, number)?.let { person ->
+        person.copy(picture = person.contactId?.let { GhantiApp.instance.prefs.pictures.value[it] })
+    }
 
     private fun describe(call: Call, person: Person?): CallUi {
         val d = call.details

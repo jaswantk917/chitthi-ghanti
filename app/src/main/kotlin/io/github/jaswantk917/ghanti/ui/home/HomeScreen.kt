@@ -1,5 +1,19 @@
 package io.github.jaswantk917.ghanti.ui.home
 
+import io.github.jaswantk917.ghanti.data.CallEntry
+
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.material.icons.rounded.Cake
+import androidx.compose.foundation.border
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.EnterTransition
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -164,17 +178,17 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-interface HomeActions {
+interface HomeActions : ContactCardActions {
     fun call(number: String)
-    fun message(number: String)
-    fun copy(number: String)
+    override fun message(number: String)
+    override fun copy(number: String)
     fun block(number: String)
     fun addContact(number: String)
     fun openContact(id: Long)
     /** null: ask which number again */
     fun setUsual(contactId: Long, number: String?)
     /** auto-record this contact's calls, or stop */
-    fun setRecord(numbers: List<String>, on: Boolean)
+    override fun setRecord(numbers: List<String>, on: Boolean)
     fun saveMemo(number: String, at: Long, label: String?, note: String)
     fun delete(row: RecentRow)
     fun keypad()
@@ -185,7 +199,12 @@ interface HomeActions {
     fun allowFullScreen()
     fun recentsSeen()
     /** stop offering this number above Recents, or offer it again */
-    fun hideFace(number: String, hidden: Boolean) {}
+    override fun hideFace(number: String, hidden: Boolean) {}
+    /** a phone call, whatever "Call on WhatsApp" says: the keypad, the card's own Call button */
+    override fun phoneCall(number: String) = call(number)
+    override fun openInContacts(id: Long) = openContact(id)
+    override fun whatsApp(row: io.github.jaswantk917.ghanti.data.WhatsApp.Row) {}
+    override fun setCallOnWhatsApp(numbers: List<String>, on: Boolean) {}
 }
 
 /** [screensCalls]: Android asks the "Caller ID & spam app" whether a call rings, a separate role from the phone app */
@@ -296,7 +315,7 @@ fun HomeScreen(state: HomeState, setup: Setup, expecting: List<Signal>, usual: M
             ) { page ->
                 val padding = PaddingValues(top = headerHeight + 4.dp, bottom = navBottom + 112.dp)
                 if (page == 0) {
-                    RecentsPage(state.recents, state.contacts, usual, hiddenFaces, setup, recentsList, padding, actions) { person ->
+                    RecentsPage(state.recents, state.contacts, usual, hiddenFaces, setup, recentsList, padding, actions, state.whatsAppCalls) { person ->
                         actions.hideFace(person.number, true)
                         scope.launch {
                             snackbar.currentSnackbarData?.dismiss()
@@ -461,6 +480,7 @@ private fun RecentsPage(
     list: androidx.compose.foundation.lazy.LazyListState,
     padding: PaddingValues,
     actions: HomeActions,
+    elsewhere: List<CallEntry>,
     onHideFace: (Suggested) -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
@@ -476,11 +496,14 @@ private fun RecentsPage(
     // the rows Recents shows without scrolling, measured with the faces above them in place:
     // nobody you can already see is offered again. Only taken at rest at the top, so the faces
     // don't change under you as you scroll.
-    var shown by remember { mutableStateOf<Set<String>?>(null) }
     val numberOf = remember(recents) { recents.associate { it.group.key to DeliveryRules.last10(it.group.number) } }
+    // kept with the list it was measured on: one measured on the list before (or on "No calls yet" while the calls
+    // load) would pick faces for a frame, then swap them out once this list is measured
+    var measured by remember { mutableStateOf<Pair<Map<String, String>, Set<String>>?>(null) }
+    val shown = measured?.takeIf { it.first === numberOf }?.second
     // read once per list: opening a row pushes others down, and the faces shouldn't change under your finger
     LaunchedEffect(list, numberOf, facesPx, unseenPx) {
-        shown = snapshotFlow {
+        measured = numberOf to snapshotFlow {
             val info = list.layoutInfo
             if (list.firstVisibleItemIndex != 0 || list.firstVisibleItemScrollOffset != 0 || info.visibleItemsInfo.isEmpty()) return@snapshotFlow null
             val faces = info.visibleItemsInfo.firstOrNull { it.key == FACES_KEY }?.size ?: 0
@@ -488,9 +511,9 @@ private fun RecentsPage(
             info.visibleItemsInfo.filter { it.offset + it.size / 2 < end }.mapNotNullTo(HashSet()) { item -> numberOf[item.key]?.takeIf { it.isNotEmpty() } }
         }.filterNotNull().first()
     }
-    val anyone = remember(contacts, recents, usual, hiddenFaces) { Suggestions.pick(contacts, recents, usual, System.currentTimeMillis(), hidden = hiddenFaces).isNotEmpty() }
-    val suggested = remember(contacts, recents, usual, shown, hiddenFaces) {
-        shown?.let { Suggestions.pick(contacts, recents, usual, System.currentTimeMillis(), it, hidden = hiddenFaces) }.orEmpty()
+    val anyone = remember(contacts, recents, usual, hiddenFaces, elsewhere) { Suggestions.pick(contacts, recents, usual, System.currentTimeMillis(), hidden = hiddenFaces, elsewhere = elsewhere).isNotEmpty() }
+    val suggested = remember(contacts, recents, usual, shown, hiddenFaces, elsewhere) {
+        shown?.let { Suggestions.pick(contacts, recents, usual, System.currentTimeMillis(), it, hidden = hiddenFaces, elsewhere = elsewhere) }.orEmpty()
     }
     // the faces leaving still show who they were while they fade
     var lastSuggested by remember { mutableStateOf(suggested) }
@@ -542,8 +565,23 @@ private fun RecentsPage(
                 // room is kept while it isn't yet known who's on screen; it only folds away when nobody's left to offer
                 AnimatedVisibility(if (shown == null) anyone else suggested.isNotEmpty(), enter = expandVertically(), exit = shrinkVertically() + fadeOut()) {
                     Box(Modifier.fillMaxWidth().height(facesHeight)) {
-                        AnimatedVisibility(suggested.isNotEmpty(), enter = fadeIn() + scaleIn(initialScale = 0.92f), exit = fadeOut()) {
-                            AnimatedContent(lastSuggested, contentKey = { people -> people.map { it.number } }, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "faces") { people ->
+                        val motion = MaterialTheme.motionScheme
+                        AnimatedVisibility(
+                            suggested.isNotEmpty(),
+                            enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f),
+                            exit = fadeOut(motion.fastEffectsSpec()),
+                        ) {
+                            // the row appearing is the fade above; this only crossfades one set of faces into another,
+                            // or the first faces faded in twice over and seemed slow to come
+                            AnimatedContent(
+                                lastSuggested,
+                                contentKey = { people -> people.map { it.number } },
+                                transitionSpec = {
+                                    if (initialState.isEmpty()) EnterTransition.None togetherWith ExitTransition.None
+                                    else fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
+                                },
+                                label = "faces",
+                            ) { people ->
                                 Faces(
                                     people,
                                     onCall = { person ->
@@ -598,53 +636,89 @@ private val FACES_FIXED = 12.dp + 16.dp + 56.dp + 6.dp
 private fun Faces(people: List<Suggested>, modifier: Modifier = Modifier, onCall: (Suggested) -> Unit, onInfo: (Suggested) -> Unit, onHide: (Suggested) -> Unit) {
     val haptics = rememberHaptics()
     var menuFor by remember { mutableStateOf<String?>(null) }
-    Row(modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-        people.forEach { person ->
-            key(person.number) {
-                val interaction = remember { MutableInteractionSource() }
-                Box {
-                    Column(
-                        Modifier
-                            .width(104.dp)
-                            .pressScale(interaction, 0.92f)
-                            .clip(RoundedCornerShape(20.dp))
-                            .combinedClickable(
-                                interactionSource = interaction,
-                                indication = null,
-                                onClickLabel = "Call",
-                                onLongClickLabel = "More",
-                                onLongClick = { haptics.play(Haptic.Hold); menuFor = person.number },
-                                onClick = { onCall(person) },
+    // each face has a third of the row, however many there are, so a name has all of it before it's cut
+    BoxWithConstraints(modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        val slot = maxWidth / 3
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            people.forEach { person ->
+                key(person.number) {
+                    val interaction = remember { MutableInteractionSource() }
+                    Box {
+                        Column(
+                            Modifier
+                                .width(slot)
+                                .pressScale(interaction, 0.92f)
+                                .clip(RoundedCornerShape(20.dp))
+                                .combinedClickable(
+                                    interactionSource = interaction,
+                                    indication = null,
+                                    onClickLabel = "Call",
+                                    onLongClickLabel = "More",
+                                    onLongClick = { haptics.play(Haptic.Hold); menuFor = person.number },
+                                    onClick = { onCall(person) },
+                                )
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box {
+                                Avatar(person.name, person.photo, person.number, size = 56.dp)
+                                if (person.birthday) BirthdayCake(Modifier.align(Alignment.BottomEnd).offset(x = 6.dp, y = 4.dp))
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                person.name ?: person.number,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = if (person.name == null) TextOverflow.StartEllipsis else TextOverflow.Ellipsis,
+                                // a long name gets a little smaller before it's cut
+                                autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = MaterialTheme.typography.labelLarge.fontSize, stepSize = 0.5.sp),
                             )
-                            .padding(horizontal = 4.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Avatar(person.name, person.photo, person.number, size = 56.dp)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            person.name ?: person.number,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = if (person.name == null) TextOverflow.StartEllipsis else TextOverflow.Ellipsis,
-                        )
-                    }
-                    DropdownMenu(expanded = menuFor == person.number, onDismissRequest = { menuFor = null }, shape = RoundedCornerShape(16.dp)) {
-                        val saved = person.contactId != null
-                        DropdownMenuItem(
-                            text = { Text(if (saved) "Contact info" else "Add to contacts") },
-                            leadingIcon = { Icon(if (saved) Icons.Rounded.Person else Icons.Rounded.PersonAdd, null) },
-                            onClick = { haptics.play(Haptic.Tap); menuFor = null; onInfo(person) },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Don't suggest") },
-                            leadingIcon = { Icon(Icons.Rounded.VisibilityOff, null) },
-                            onClick = { haptics.play(Haptic.Tap); menuFor = null; onHide(person) },
-                        )
+                        }
+                        DropdownMenu(expanded = menuFor == person.number, onDismissRequest = { menuFor = null }, shape = RoundedCornerShape(16.dp)) {
+                            val saved = person.contactId != null
+                            DropdownMenuItem(
+                                text = { Text(if (saved) "Contact info" else "Add to contacts") },
+                                leadingIcon = { Icon(if (saved) Icons.Rounded.Person else Icons.Rounded.PersonAdd, null) },
+                                onClick = { haptics.play(Haptic.Tap); menuFor = null; onInfo(person) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Don't suggest") },
+                                leadingIcon = { Icon(Icons.Rounded.VisibilityOff, null) },
+                                onClick = { haptics.play(Haptic.Tap); menuFor = null; onHide(person) },
+                            )
+                        }
                     }
                 }
             }
         }
     }
+}
+
+/** it's their birthday: a cake on their face pops in with a bounce, then gives a little wiggle */
+@Composable
+internal fun BirthdayCake(modifier: Modifier = Modifier, size: Dp = 24.dp) {
+    val scheme = MaterialTheme.colorScheme
+    val pop = remember { Animatable(0f) }
+    val tilt = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(250)
+        pop.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+        repeat(2) {
+            tilt.animateTo(-12f, tween(90))
+            tilt.animateTo(12f, tween(140))
+        }
+        tilt.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
+    }
+    Box(
+        modifier
+            .graphicsLayer { scaleX = pop.value; scaleY = pop.value; rotationZ = tilt.value }
+            .size(size)
+            .clip(CircleShape)
+            .background(scheme.tertiary)
+            .border(2.dp, scheme.surface, CircleShape)
+            .semantics { contentDescription = "Birthday today" },
+        contentAlignment = Alignment.Center,
+    ) { Icon(Icons.Rounded.Cake, null, tint = scheme.onTertiary, modifier = Modifier.size(size * 0.58f)) }
 }
 
 /** what this stranger might have been: the guess at the time, and who they were before */

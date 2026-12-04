@@ -8,11 +8,13 @@ import java.time.ZonedDateTime
 import kotlin.math.abs
 
 /** Someone Recents offers to call, above its list. */
-data class Suggested(val name: String?, val number: String, val photo: Uri?, val contactId: Long? = null)
+/** [birthday]: it's their birthday today */
+data class Suggested(val name: String?, val number: String, val photo: Uri?, val contactId: Long? = null, val birthday: Boolean = false)
 
 /**
- * Who you're likely to call right now: someone you usually talk to at this hour, then a favourite,
- * then whoever you talked to last. A stranger who only ever called you is never offered, nor is
+ * Who you're likely to call right now: whoever has a birthday today, then someone you usually talk to
+ * at this hour, then a favourite, then whoever you talked to last. A birthday is offered even when
+ * Recents already shows them: the cake is the reminder, and their row doesn't have one. A stranger who only ever called you is never offered, nor is
  * anyone Recents already shows on its first screen or you asked not to see here. Three people or
  * nobody: a strip of one or two looks unfinished.
  */
@@ -24,7 +26,7 @@ object Suggestions {
     private const val RECENT_DAYS = 30L
     private const val DAY_MS = 24 * 60 * 60_000L
 
-    private class Person(val key: String, val name: String?, val number: String, val photo: Uri?, val numbers: Set<String>, val calls: List<CallEntry>, val starred: Boolean, val contactId: Long? = null) {
+    private class Person(val key: String, val name: String?, val number: String, val photo: Uri?, val numbers: Set<String>, val calls: List<CallEntry>, val starred: Boolean, val contactId: Long? = null, val birthday: Boolean = false) {
         val talks = calls.filter { it.kind == Kind.Outgoing || it.kind == Kind.Incoming && it.durationSec > 0 }
     }
 
@@ -37,8 +39,11 @@ object Suggestions {
         shown: Set<String> = emptySet(),
         zone: ZoneId = ZoneId.systemDefault(),
         hidden: Set<String> = emptySet(),
+        /** calls the call log never saw: WhatsApp calls Tring started */
+        elsewhere: List<CallEntry> = emptyList(),
     ): List<Suggested> {
-        val calls = recents.flatMap { it.group.entries }.groupBy { DeliveryRules.last10(it.number) }
+        val calls = (recents.flatMap { it.group.entries } + elsewhere).groupBy { DeliveryRules.last10(it.number) }
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val saved = HashSet<String>()
         val people = contacts.mapNotNull { c ->
             val numbers = c.numbers.map { DeliveryRules.last10(it.number) }.toSet()
@@ -47,7 +52,7 @@ object Suggestions {
                 ?: c.numbers.maxByOrNull { T9.affinity(false, calls[DeliveryRules.last10(it.number)].orEmpty(), now) }?.number
                 ?: return@mapNotNull null
             val theirs = numbers.flatMap { calls[it].orEmpty() }.sortedByDescending { it.date }
-            Person("c${c.id}", c.name, number, c.photo, numbers, theirs, c.starred, c.id)
+            Person("c${c.id}", c.name, number, c.photo, numbers, theirs, c.starred, c.id, Birthdays.isToday(c.birthday, today))
         } + recents.distinctBy { DeliveryRules.last10(it.group.number) }.mapNotNull { row ->
             val last = DeliveryRules.last10(row.group.number)
             val theirs = calls[last].orEmpty()
@@ -57,6 +62,7 @@ object Suggestions {
             else Person(last, row.label ?: row.name, row.group.number, null, setOf(last), theirs, false)
         }
         val offered = people.filter { p -> p.numbers.none { it in shown || it in hidden } }
+        val birthdays = people.filter { p -> p.birthday && p.numbers.none { it in hidden } }
 
         val moment = Instant.ofEpochMilli(now).atZone(zone)
         val usuallyNow = offered
@@ -71,8 +77,9 @@ object Suggestions {
 
         val chosen = LinkedHashMap<String, Suggested>()
         fun add(person: Person?) {
-            if (person != null && person.key !in chosen && chosen.size < MOST) chosen[person.key] = Suggested(person.name, person.number, person.photo, person.contactId)
+            if (person != null && person.key !in chosen && chosen.size < MOST) chosen[person.key] = Suggested(person.name, person.number, person.photo, person.contactId, person.birthday)
         }
+        birthdays.forEach(::add)
         // one of each kind first, so three favourites never crowd out the person you call every evening
         add(usuallyNow.firstOrNull())
         add(favourites.firstOrNull { it.key !in chosen })

@@ -111,8 +111,11 @@ class GhantiInCallService : InCallService() {
 
     /** the screen goes dark against the cheek, only while talking on the earpiece */
     private fun updateProximity() {
-        val talking = Calls.calls.value.any { it.phase == Phase.Active || it.phase == Phase.Dialing || it.phase == Phase.Holding } &&
-            Calls.calls.value.none { it.phase == Phase.Ringing }
+        // a second call ringing while you talk keeps it dark at your ear (a cheek can't answer or decline it); it lights
+        // up as you take the phone away. Ringing with only a held call, there's nobody at your ear
+        val calls = Calls.calls.value
+        val talking = calls.any { it.phase == Phase.Active || it.phase == Phase.Dialing } ||
+            calls.any { it.phase == Phase.Holding } && calls.none { it.phase == Phase.Ringing }
         val earpiece = Calls.audio.value?.route?.let { it == CallAudioState.ROUTE_EARPIECE } ?: true
         if (talking && earpiece) acquireProximity() else releaseProximity()
     }

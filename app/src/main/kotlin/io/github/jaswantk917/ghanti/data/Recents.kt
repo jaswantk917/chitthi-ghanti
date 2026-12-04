@@ -20,6 +20,8 @@ data class CallEntry(
     val date: Long,
     val durationSec: Long,
     val isNew: Boolean,
+    /** a WhatsApp call Tring started (see WhatsAppCalls), not one from the phone's call log */
+    val whatsApp: Boolean = false,
 )
 
 /** a run of calls with one number on one day, newest first; shown as one row */

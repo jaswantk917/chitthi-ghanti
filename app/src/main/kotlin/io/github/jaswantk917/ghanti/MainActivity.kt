@@ -1,5 +1,7 @@
 package io.github.jaswantk917.ghanti
 
+import io.github.jaswantk917.ghanti.ui.home.ContactCard
+import io.github.jaswantk917.ghanti.data.WhatsApp
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationManager
@@ -62,6 +64,7 @@ import io.github.jaswantk917.ghanti.ui.theme.GhantiTheme
 import io.github.jaswantk917.ghanti.ui.util.Haptic
 import io.github.jaswantk917.ghanti.ui.util.LocalBlur
 import io.github.jaswantk917.ghanti.ui.util.rememberHaptics
+import io.github.jaswantk917.sheet.SaveNumberChoice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -76,6 +79,10 @@ class MainActivity : ComponentActivity() {
     private var pendingCall: String? = null
     /** null: closed; otherwise what *#06# found */
     private var imeis by mutableStateOf<List<String>?>(null)
+    /** a number being saved: Tring asks whether it's a new contact or goes to someone you have */
+    private var saving by mutableStateOf<String?>(null)
+    /** the contact whose card is open */
+    private var card by mutableStateOf<Long?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -175,6 +182,11 @@ class MainActivity : ComponentActivity() {
         val actions = remember {
             object : HomeActions {
                 override fun call(number: String) {
+                    // someone you call on WhatsApp: a quick tap starts that, when WhatsApp can; else a phone call as always
+                    if (DeliveryRules.last10(number) in app.prefs.whatsAppNumbers.value && WhatsApp.open(this@MainActivity, WhatsApp.forNumber(this@MainActivity, number)?.voice)) return
+                    phoneCall(number)
+                }
+                override fun phoneCall(number: String) {
                     if (canCall()) place(number) else {
                         pendingCall = number
                         permissions.launch(arrayOf(Manifest.permission.CALL_PHONE))
@@ -194,16 +206,19 @@ class MainActivity : ComponentActivity() {
                     // 13+ shows its own copied chip
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(this@MainActivity, "Copied", Toast.LENGTH_SHORT).show()
                 }
-                // the contacts app asks: a new contact, or add it to someone you have
                 override fun addContact(number: String) {
-                    startActivity(
-                        Intent(Intent.ACTION_INSERT_OR_EDIT).setType(ContactsContract.Contacts.CONTENT_ITEM_TYPE)
-                            .putExtra(ContactsContract.Intents.Insert.PHONE, number),
-                    )
+                    saving = number
                 }
-                override fun openContact(id: Long) {
+                override fun openContact(id: Long) { card = id }
+                override fun openInContacts(id: Long) {
+                    card = null
                     startActivity(Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, id)))
                 }
+                override fun whatsApp(row: WhatsApp.Row) {
+                    if (!WhatsApp.open(this@MainActivity, row)) Toast.makeText(this@MainActivity, "WhatsApp couldn't open it", Toast.LENGTH_SHORT).show()
+                }
+                override fun setCallOnWhatsApp(numbers: List<String>, on: Boolean) = app.prefs.setCallOnWhatsApp(numbers, on)
+                override fun setPicture(contactId: Long, key: String?) = app.prefs.setPicture(contactId, key)
                 override fun setUsual(contactId: Long, number: String?) = app.prefs.setUsual(contactId, number)
                 override fun setRecord(numbers: List<String>, on: Boolean) = app.prefs.setRecord(numbers, on)
                 override fun hideFace(number: String, hidden: Boolean) = app.prefs.setFaceHidden(number, hidden)
@@ -249,7 +264,8 @@ class MainActivity : ComponentActivity() {
                 initial = initial,
                 contacts = state.contacts,
                 recents = state.recents,
-                onCall = { number -> keypad = null; actions.call(number) },
+                // a number typed out is a phone call, even someone you usually call on WhatsApp
+                onCall = { number -> keypad = null; actions.phoneCall(number) },
                 onSpecial = ::special,
                 onDismiss = { keypad = null },
             )
@@ -266,6 +282,25 @@ class MainActivity : ComponentActivity() {
             )
         }
         imeis?.let { found -> ImeiSheet(found, onCopy = actions::copy, onDismiss = { imeis = null }) }
+        SaveNumberChoice(saving, onTap = { haptics.play(Haptic.Tap) }, onClose = { saving = null })
+        val whatsAppNumbers by app.prefs.whatsAppNumbers.collectAsState()
+        card?.let { id ->
+            val contact = state.contacts.firstOrNull { it.id == id }
+            if (contact == null) {
+                // not loaded (or just deleted): Contacts' own page instead
+                LaunchedEffect(id) { actions.openInContacts(id) }
+            } else {
+                ContactCard(
+                    contact, usual[contact.id], state.recents, whatsAppNumbers,
+                    recording = recordNumbers.takeIf { hasRecorder && settings.autoRecord == AutoRecord.Chosen },
+                    hiddenFaces = hiddenFaces,
+                    actions = actions,
+                    onDismiss = { card = null },
+                    picture = app.prefs.pictures.value[contact.id],
+                    elsewhere = state.whatsAppCalls,
+                )
+            }
+        }
         if (expectingOpen) {
             ExpectingSheet(
                 expecting, setup,

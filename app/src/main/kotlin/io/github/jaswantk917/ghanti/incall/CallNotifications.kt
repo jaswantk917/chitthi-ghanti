@@ -79,26 +79,39 @@ object CallNotifications {
         )
     }
 
+    /**
+     * The call you're on and a call ringing over it each keep their own notification, side by side: the
+     * live one holds the foreground (and the status bar's call chip), the ringing one pops up beside it.
+     * One at a time, the second call used to replace the first, which vanished until it was dealt with.
+     */
     fun update(service: InCallService) {
-        val call = Calls.primary
+        val calls = Calls.calls.value
         val manager = NotificationManagerCompat.from(service)
-        if (call == null) {
+        val ringing = calls.firstOrNull { it.phase == Phase.Ringing }
+        val live = calls.firstOrNull { it.phase == Phase.Active } ?: calls.firstOrNull { it.phase != Phase.Ringing }
+        val first = live ?: ringing
+        if (first == null) {
             ServiceCompat.stopForeground(service, ServiceCompat.STOP_FOREGROUND_REMOVE)
             manager.cancel(ID_RINGING)
             return
         }
-        val id = idFor(call.phase)
-        val notification = build(service, call)
+        val id = idFor(first.phase)
+        val notification = build(service, first, held = calls.firstOrNull { it.phase == Phase.Holding && it != first })
         try {
             ServiceCompat.startForeground(service, id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL)
         } catch (e: Exception) {
             Log.w(TAG, "no foreground for the call", e)
             manager.notify(id, notification)
         }
-        manager.cancel(if (id == ID_RINGING) ID_CALL else ID_RINGING)
+        when {
+            live != null && ringing != null -> manager.notify(ID_RINGING, build(service, ringing))
+            id == ID_RINGING -> manager.cancel(ID_CALL)
+            else -> manager.cancel(ID_RINGING)
+        }
     }
 
-    internal fun build(context: Context, call: CallUi): android.app.Notification {
+    /** [held]: another call waiting on hold behind this one, named under it */
+    internal fun build(context: Context, call: CallUi, held: CallUi? = null): android.app.Notification {
         // the number is how Do Not Disturb's "repeat callers" knows someone called before: Android
         // remembers callers from the phone app's call notifications, and a name alone matched no one
         val person = Person.Builder()
@@ -139,7 +152,7 @@ object CallNotifications {
                         Phase.Dialing -> "Calling…"
                         Phase.Holding -> "On hold"
                         Phase.ChooseSim -> "Choose a SIM"
-                        else -> null
+                        else -> held?.let { "${it.title} on hold" }
                     }
                 )
             if (call.phase == Phase.Active && call.connectedAt > 0) builder.setUsesChronometer(true).setWhen(call.connectedAt)

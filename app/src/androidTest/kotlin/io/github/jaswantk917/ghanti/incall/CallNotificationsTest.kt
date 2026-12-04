@@ -22,20 +22,20 @@ class CallNotificationsTest {
     @Test
     fun aRingingStrangerIsListedByNumber() {
         val rider = CallUi(
-            call = blankCall(), phase = Phase.Ringing, number = "+917935048311", person = null, networkName = null,
+            call = blankCall(), phase = Phase.Ringing, number = "+919000000099", person = null, networkName = null,
             connectedAt = 0, createdAt = 0, outcome = null,
             canHold = false, canMerge = false, canSwap = false, isConference = false, sims = emptyList(),
         )
         @Suppress("DEPRECATION")
         val people = CallNotifications.build(context, rider).extras.getParcelableArrayList<Person>(Notification.EXTRA_PEOPLE_LIST).orEmpty()
         val uri = Uri.parse(people.single().uri)
-        assertEquals("tel" to "+917935048311", uri.scheme to uri.schemeSpecificPart)
+        assertEquals("tel" to "+919000000099", uri.scheme to uri.schemeSpecificPart)
     }
 
     @Test
     fun ringingAlertsOnceThoughItIsPostedAgainOnEveryChange() {
         val ringing = CallUi(
-            call = blankCall(), phase = Phase.Ringing, number = "+917935048311", person = null, networkName = null,
+            call = blankCall(), phase = Phase.Ringing, number = "+919000000099", person = null, networkName = null,
             connectedAt = 0, createdAt = 0, outcome = null,
             canHold = false, canMerge = false, canSwap = false, isConference = false, sims = emptyList(),
         )

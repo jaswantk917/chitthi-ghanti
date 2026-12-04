@@ -10,7 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RingThroughTest {
-    private val blinkit = Outcome("7935048311", 0, rang = true, guess = Guess("Probably Blinkit delivery", confident = true, brands = listOf("Blinkit")))
+    private val blinkit = Outcome("9000000099", 0, rang = true, guess = Guess("Probably Blinkit delivery", confident = true, brands = listOf("Blinkit")))
 
     @Test
     fun `an expected delivery rings through do not disturb`() {
