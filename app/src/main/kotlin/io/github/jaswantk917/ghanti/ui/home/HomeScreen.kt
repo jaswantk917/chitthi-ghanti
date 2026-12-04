@@ -1,6 +1,7 @@
 package io.github.jaswantk917.ghanti.ui.home
 
 import io.github.jaswantk917.ghanti.data.CallEntry
+import io.github.jaswantk917.ghanti.data.LocalPictures
 
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -493,22 +494,31 @@ private fun RecentsPage(
     val facesPx = with(density) { facesHeight.roundToPx() }
     // rows under the bottom edge's fade can't be read; one behind the keypad button still shows its name
     val unseenPx = with(density) { (WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp).roundToPx() }
-    // the rows Recents shows without scrolling, measured with the faces above them in place:
-    // nobody you can already see is offered again. Only taken at rest at the top, so the faces
-    // don't change under you as you scroll.
-    val numberOf = remember(recents) { recents.associate { it.group.key to DeliveryRules.last10(it.group.number) } }
+    // the rows Recents shows at its top, measured with the faces above them in place: nobody you
+    // can already see is offered again
+    // a reload with the same rows in the same order (each return to the app) keeps the faces it had,
+    // rather than fading them out and back in
+    val held = remember { arrayOfNulls<Pair<List<Pair<String, String>>, Map<String, String>>>(1) }
+    val numberOf = remember(recents) {
+        val rows = recents.map { it.group.key to DeliveryRules.last10(it.group.number) }
+        held[0]?.takeIf { it.first == rows }?.second ?: rows.toMap().also { held[0] = rows to it }
+    }
     // kept with the list it was measured on: one measured on the list before (or on "No calls yet" while the calls
     // load) would pick faces for a frame, then swap them out once this list is measured
     var measured by remember { mutableStateOf<Pair<Map<String, String>, Set<String>>?>(null) }
     val shown = measured?.takeIf { it.first === numberOf }?.second
-    // read once per list: opening a row pushes others down, and the faces shouldn't change under your finger
+    // read once per list, so opening a row (pushing others down) or scrolling doesn't change the faces
+    // under your finger. Taken as soon as the faces' row is in sight, at the top or not: waiting for the
+    // list to rest exactly at its top left an empty space a thumb's pixel or two off it (user, 12-04)
     LaunchedEffect(list, numberOf, facesPx, unseenPx) {
         measured = numberOf to snapshotFlow {
             val info = list.layoutInfo
-            if (list.firstVisibleItemIndex != 0 || list.firstVisibleItemScrollOffset != 0 || info.visibleItemsInfo.isEmpty()) return@snapshotFlow null
+            if (list.firstVisibleItemIndex != 0 || info.visibleItemsInfo.isEmpty()) return@snapshotFlow null
+            // where each row sits with the list at its top: the rows only move up by what's scrolled
+            val scrolled = list.firstVisibleItemScrollOffset
             val faces = info.visibleItemsInfo.firstOrNull { it.key == FACES_KEY }?.size ?: 0
             val end = info.viewportEndOffset - unseenPx - (facesPx - faces).coerceAtLeast(0)
-            info.visibleItemsInfo.filter { it.offset + it.size / 2 < end }.mapNotNullTo(HashSet()) { item -> numberOf[item.key]?.takeIf { it.isNotEmpty() } }
+            info.visibleItemsInfo.filter { it.offset + scrolled + it.size / 2 < end }.mapNotNullTo(HashSet()) { item -> numberOf[item.key]?.takeIf { it.isNotEmpty() } }
         }.filterNotNull().first()
     }
     val anyone = remember(contacts, recents, usual, hiddenFaces, elsewhere) { Suggestions.pick(contacts, recents, usual, System.currentTimeMillis(), hidden = hiddenFaces, elsewhere = elsewhere).isNotEmpty() }
@@ -661,7 +671,7 @@ private fun Faces(people: List<Suggested>, modifier: Modifier = Modifier, onCall
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Box {
-                                Avatar(person.name, person.photo, person.number, size = 56.dp)
+                                Avatar(person.name, person.photo, person.number, size = 56.dp, picture = LocalPictures.current.of(person.contactId, person.number))
                                 if (person.birthday) BirthdayCake(Modifier.align(Alignment.BottomEnd).offset(x = 6.dp, y = 4.dp))
                             }
                             Spacer(Modifier.height(6.dp))
@@ -772,6 +782,7 @@ private fun RecentItem(row: RecentRow, open: Boolean, onToggle: () -> Unit, onMe
             // the face opens the contact, or saves a stranger as one
             Avatar(
                 name = row.name, photo = row.photo, seed = row.group.number, size = 48.dp,
+                picture = if (row.name != null) LocalPictures.current.of(number = row.group.number) else null,
                 hint = label?.let(::hintFor) ?: guess?.let { if (it.ride) AvatarHint.Ride else AvatarHint.Delivery } ?: AvatarHint.None,
                 modifier = Modifier
                     .pressScale(face, 0.88f)
@@ -1149,7 +1160,7 @@ private fun Favorites(favorites: List<Contact>, usual: Map<Long, String>, onTap:
                     .combinedClickable(interactionSource = interaction, indication = null, onClick = { onTap(c) }, onLongClick = { onHold(c) }),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Avatar(c.name, c.photo, c.id.toString(), size = 64.dp)
+                Avatar(c.name, c.photo, c.id.toString(), size = 64.dp, picture = LocalPictures.current.of(c.id))
                 Spacer(Modifier.height(6.dp))
                 Text(c.name.substringBefore(' '), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (c.numbers.size > 1) {
@@ -1217,7 +1228,7 @@ private fun ContactItem(contact: Contact, open: Boolean, onToggle: () -> Unit, a
         ) {
             val face = remember { MutableInteractionSource() }
             Avatar(
-                contact.name, contact.photo, contact.id.toString(), size = 44.dp,
+                contact.name, contact.photo, contact.id.toString(), size = 44.dp, picture = LocalPictures.current.of(contact.id),
                 modifier = Modifier.pressScale(face, 0.88f).clip(CircleShape)
                     .combinedClickable(interactionSource = face, indication = null, onClick = { haptics.play(Haptic.Tap); actions.openContact(contact.id) }),
             )

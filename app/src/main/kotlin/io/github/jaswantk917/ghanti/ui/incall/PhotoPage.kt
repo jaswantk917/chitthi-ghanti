@@ -195,14 +195,16 @@ internal fun PhotoPage(
                     ) {
                         Status(call, endedAt)
                         Spacer(Modifier.height(2.dp))
+                        // a long name gets smaller to fit two lines instead of being cut; a number keeps to one
+                        // line, a little smaller still, rather than breaking partway (user, 12-04)
+                        val number = call.title.isNumber()
                         Text(
                             call.title,
                             style = MaterialTheme.typography.displayMediumEmphasized.copy(lineHeight = 1.06.em),
                             color = scheme.onSurface,
-                            maxLines = 2,
+                            maxLines = if (number) 1 else 2,
                             overflow = TextOverflow.Ellipsis,
-                            // a long name gets smaller to fit two lines instead of being cut
-                            autoSize = TextAutoSize.StepBased(minFontSize = 28.sp, maxFontSize = 52.sp, stepSize = 2.sp),
+                            autoSize = TextAutoSize.StepBased(minFontSize = 24.sp, maxFontSize = if (number) 44.sp else 52.sp, stepSize = 2.sp),
                         )
                         if (call.participants.isNotEmpty() && !ended) {
                             // the button's padding pulled back, so its icon lines up under the name

@@ -1,6 +1,8 @@
 package io.github.jaswantk917.ghanti
 
 import io.github.jaswantk917.ghanti.ui.home.ContactCard
+import io.github.jaswantk917.ghanti.data.rememberPictures
+import io.github.jaswantk917.ghanti.data.LocalPictures
 import io.github.jaswantk917.ghanti.data.WhatsApp
 import android.Manifest
 import android.annotation.SuppressLint
@@ -92,7 +94,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by app.prefs.settings.collectAsState()
             GhantiTheme(settings.palette, settings.amoled) {
-                CompositionLocalProvider(LocalBlur provides settings.blur) { Root() }
+                CompositionLocalProvider(LocalBlur provides settings.blur, LocalPictures provides rememberPictures()) { Root() }
             }
         }
     }

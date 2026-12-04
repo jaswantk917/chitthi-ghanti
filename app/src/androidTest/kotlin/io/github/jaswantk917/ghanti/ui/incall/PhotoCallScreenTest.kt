@@ -361,6 +361,20 @@ class PhotoCallScreenTest {
 
     private fun small() = portrait("small", android.graphics.Color.rgb(36, 74, 82), android.graphics.Color.rgb(236, 204, 120), side = 400)
 
+    /** a number keeps to one line, smaller if it must be, never broken over two (user 12-04, with the keypad open) */
+    @Test
+    fun aLongNumberStaysOnOneLine() {
+        val number = "+919000000099"
+        show(stranger(Phase.Active, number))
+        rule.onNodeWithContentDescription("Keypad").performClick()
+        rule.waitForIdle()
+        val layout = mutableListOf<TextLayoutResult>()
+        rule.onNodeWithText(number).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
+        snap("photo-keypad-number")
+        org.junit.Assert.assertEquals("on one line", 1, layout.single().lineCount)
+        assertFalse("nothing cut off", layout.single().hasVisualOverflow)
+    }
+
     @Test
     fun aSmallPhotoShowsWholeOnThePhotoPage() {
         show(call(Phase.Active, small()))

@@ -81,7 +81,7 @@ class RecentsFacesTest {
     // each face's text is its avatar's letter, then the name
     private fun faces() = rule.onAllNodes(isFace).fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].last().text }
 
-    private fun show(fontScale: Float, rows: List<RecentRow> = recents, actions: HomeActions = NoActions, hidden: () -> Set<String> = { emptySet() }) {
+    private fun show(fontScale: Float, rows: List<RecentRow> = recents, actions: HomeActions = NoActions, hidden: () -> Set<String> = { emptySet() }, live: (() -> List<RecentRow>)? = null, pictures: io.github.jaswantk917.ghanti.data.Pictures = io.github.jaswantk917.ghanti.data.Pictures.None) {
         rule.runOnUiThread {
             // the phone may lock mid-run; the test screen shows over it and keeps the screen on while it's up
             rule.activity.setShowWhenLocked(true)
@@ -91,10 +91,10 @@ class RecentsFacesTest {
         }
         rule.setContent {
             val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale), io.github.jaswantk917.ghanti.data.LocalPictures provides pictures) {
                 GhantiTheme(amoled = false) {
                     Box(Modifier.requiredWidth(360.dp)) {
-                        HomeScreen(HomeState(loaded = true, recents = rows, contacts = listOf(mummy, asha, ravi) + others + kavya), Setup(true, true, true, false), emptyList(), emptyMap(), actions, hiddenFaces = hidden())
+                        HomeScreen(HomeState(loaded = true, recents = live?.invoke() ?: rows, contacts = listOf(mummy, asha, ravi) + others + kavya), Setup(true, true, true, false), emptyList(), emptyMap(), actions, hiddenFaces = hidden())
                     }
                 }
             }
@@ -114,6 +114,12 @@ class RecentsFacesTest {
         File(dir, "$name.png").outputStream().use { rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    // the list itself, not a finger: a test swipe resumes the header's sync of the hidden Contacts list mid-layout
+    private fun recentsList(): androidx.compose.ui.test.SemanticsNodeInteraction {
+        val listId = rule.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasText("Today"))).fetchSemanticsNode().id
+        return rule.onNode(SemanticsMatcher("the Recents list") { it.id == listId })
+    }
+
     private fun check(fontScale: Float, name: String) {
         rule.mainClock.autoAdvance = false
         show(fontScale)
@@ -130,9 +136,7 @@ class RecentsFacesTest {
         assertTrue("someone far down the list is offered: $first", "Ravi" in first)
         assertFalse("the top row is never offered again: $first", "Mummy" in first)
         assertFalse("a row whose name shows, even behind the keypad button, isn't offered: $first", "Rohan" in first)
-        // the list itself, not a finger: a test swipe resumes the header's sync of the hidden Contacts list mid-layout
-        val listId = rule.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasText("Today"))).fetchSemanticsNode().id
-        val recentsList = rule.onNode(SemanticsMatcher("the Recents list") { it.id == listId })
+        val recentsList = recentsList()
         recentsList.performScrollToIndex(12)
         rule.waitForIdle()
         recentsList.performScrollToIndex(0)
@@ -224,6 +228,39 @@ class RecentsFacesTest {
         rule.onNodeWithText("Undo").performClick()
         settle()
         assertTrue("Undo brings $target back: ${faces()}", target in faces())
+    }
+
+    /**
+     * Recents loads again each time the app comes back and when a call lands. A list left a few pixels
+     * off its top (a thumb's wobble), or partway down with the faces half in sight, kept an empty space
+     * where the faces go (user's Pixel, 12-04).
+     */
+    @Test
+    fun aReloadOffTheTopStillShowsFaces() {
+        var rows by mutableStateOf(recents)
+        var all = calls
+        show(1.0f, live = { rows })
+        settle()
+        assertEquals("faces at the top", 3, faces().size)
+        listOf(3f, 140f).forEachIndexed { i, px ->
+            recentsList().performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, px) }
+            rule.waitForIdle()
+            all = all + call(kavya.numbers[0].number, "Kavya", now - (5 - i) * 60_000L)
+            rows = Recents.group(all.sortedByDescending { it.date }, zone).map { RecentRow(it, it.latest.cachedName, null, null, null) }
+            settle()
+            assertTrue("faces after a reload ${px.toInt()} px further down: ${faces()}", faces().isNotEmpty())
+        }
+        snap("recents-faces-after-reload")
+    }
+
+    /** a picture picked on someone's card shows wherever they do: here their face and their row (user 12-04) */
+    @Test
+    fun aPickedPictureShowsOnTheFacesAndRows() {
+        show(1.0f, pictures = io.github.jaswantk917.ghanti.data.Pictures(mapOf(asha.id to "portrait:1"), mapOf("9000000001" to "symbol:heart", "9000000002" to "portrait:1")))
+        settle()
+        val asha = rule.onAllNodes(isFace and hasText("Asha Didi", substring = true)).onFirst().fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text }
+        snap("recents-picked-pictures")
+        assertEquals("a portrait in place of her letter", listOf("Asha Didi"), asha)
     }
 
     @Test

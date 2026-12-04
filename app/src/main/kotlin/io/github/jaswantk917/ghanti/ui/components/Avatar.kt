@@ -28,6 +28,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.vector.ImageVector
+import io.github.jaswantk917.ghanti.ui.incall.CallArt
+import io.github.jaswantk917.ghanti.ui.incall.Picks
+import io.github.jaswantk917.ghanti.ui.incall.Portrait
 import coil.compose.AsyncImage
 import kotlin.math.abs
 
@@ -39,9 +43,12 @@ private val avatarShapes = listOf(
 
 enum class AvatarHint { None, Delivery, Ride }
 
-/** A contact's photo, or an initial on a playful shape; a stranger with a delivery guess shows a rider instead. */
+/**
+ * A contact's photo, the picture picked for them on their card ([picture], a key), or an initial on a
+ * playful shape; a stranger with a delivery guess shows a rider instead.
+ */
 @Composable
-fun Avatar(name: String?, photo: Uri?, seed: String, modifier: Modifier = Modifier, size: Dp = 48.dp, hint: AvatarHint = AvatarHint.None) {
+fun Avatar(name: String?, photo: Uri?, seed: String, modifier: Modifier = Modifier, size: Dp = 48.dp, hint: AvatarHint = AvatarHint.None, picture: String? = null) {
     var failed by remember(photo) { mutableStateOf(false) }
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         if (photo != null && !failed) {
@@ -53,13 +60,22 @@ fun Avatar(name: String?, photo: Uri?, seed: String, modifier: Modifier = Modifi
                 modifier = Modifier.fillMaxSize().clip(CircleShape),
             )
         } else {
-            Monogram(name, seed, size, hint)
+            Picked(picture, name, seed, size) ?: Monogram(name, seed, size, hint)
         }
     }
 }
 
+/** the picked picture: a portrait fills the circle, a symbol takes the initial's place; null when none is picked */
 @Composable
-private fun Monogram(name: String?, seed: String, size: Dp, hint: AvatarHint) {
+fun Picked(picture: String?, name: String?, seed: String, size: Dp): Unit? =
+    when (val art = Picks.art(picture, name.orEmpty())) {
+        is CallArt.Portrait -> Portrait(art.index, Modifier.fillMaxSize().clip(CircleShape))
+        is CallArt.Symbol -> Monogram(name, seed, size, AvatarHint.None, art.icon)
+        else -> null
+    }
+
+@Composable
+private fun Monogram(name: String?, seed: String, size: Dp, hint: AvatarHint, symbol: ImageVector? = null) {
     val hash = abs(seed.hashCode())
     val scheme = MaterialTheme.colorScheme
     val (container, content) = when (hint) {
@@ -77,6 +93,7 @@ private fun Monogram(name: String?, seed: String, size: Dp, hint: AvatarHint) {
     ) {
         val initial = name?.firstOrNull { it.isLetter() }
         when {
+            symbol != null -> Icon(symbol, null, tint = content, modifier = Modifier.size(size * 0.5f))
             hint == AvatarHint.Delivery -> Icon(Icons.Rounded.DeliveryDining, null, tint = content, modifier = Modifier.size(size * 0.55f))
             hint == AvatarHint.Ride -> Icon(Icons.Rounded.LocalTaxi, null, tint = content, modifier = Modifier.size(size * 0.5f))
             initial == null -> Icon(Icons.Rounded.Person, null, tint = content, modifier = Modifier.size(size * 0.5f))

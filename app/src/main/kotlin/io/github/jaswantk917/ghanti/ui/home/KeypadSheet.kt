@@ -1,6 +1,7 @@
 package io.github.jaswantk917.ghanti.ui.home
 
 import android.content.ClipboardManager
+import io.github.jaswantk917.ghanti.data.LocalPictures
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
@@ -173,7 +174,7 @@ private fun Suggestion(m: Match, onClick: () -> Unit) {
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(m.name, m.photo, m.number, size = 40.dp)
+        Avatar(m.name, m.photo, m.number, size = 40.dp, picture = if (m.name != null) LocalPictures.current.of(number = m.number) else null)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(m.name ?: m.number, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

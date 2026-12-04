@@ -1,6 +1,7 @@
 package io.github.jaswantk917.ghanti.ui.home
 
 import androidx.compose.animation.AnimatedVisibility
+import io.github.jaswantk917.ghanti.data.LocalPictures
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -166,7 +167,7 @@ fun FavoriteSheet(
 @Composable
 private fun Heading(contact: Contact, line: String?) {
     Row(Modifier.padding(start = 4.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Avatar(contact.name, contact.photo, contact.id.toString(), size = 44.dp)
+        Avatar(contact.name, contact.photo, contact.id.toString(), size = 44.dp, picture = LocalPictures.current.of(contact.id))
         Spacer(Modifier.width(14.dp))
         Column {
             Text(line ?: contact.name, style = MaterialTheme.typography.headlineSmallEmphasized)

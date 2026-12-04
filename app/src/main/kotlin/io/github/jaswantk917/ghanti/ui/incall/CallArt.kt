@@ -228,7 +228,7 @@ internal fun MadeTop(art: CallArt, scale: Float, colour: Float, moving: Boolean)
                     val step = each * 0.62f
                     Box(Modifier.size(width = each + step * (shown.size - 1), height = each)) {
                         shown.forEachIndexed { i, p ->
-                            Avatar(p.person?.name, p.person?.photo, p.number, Modifier.offset(x = step * i), size = each)
+                            Avatar(p.person?.name, p.person?.photo, p.number, Modifier.offset(x = step * i), size = each, picture = p.person?.picture)
                         }
                     }
                 }

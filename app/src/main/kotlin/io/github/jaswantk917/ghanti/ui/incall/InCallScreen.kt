@@ -15,6 +15,8 @@ import android.telecom.CallAudioState
 import android.telecom.TelecomManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.unit.sp
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -346,6 +348,7 @@ private fun CallScreen(
                                     else Avatar(
                                         name = call.person?.name,
                                         photo = call.person?.photo,
+                                        picture = call.person?.picture,
                                         seed = call.number,
                                         size = backdrop * (if (framed) 0.82f else 0.55f),
                                         hint = call.outcome?.guess?.let { if (it.ride) AvatarHint.Ride else AvatarHint.Delivery } ?: AvatarHint.None,
@@ -360,8 +363,9 @@ private fun CallScreen(
                     call.title,
                     style = MaterialTheme.typography.displaySmallEmphasized,
                     textAlign = TextAlign.Center,
-                    maxLines = 2,
+                    maxLines = if (call.title.isNumber()) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
+                    autoSize = if (call.title.isNumber()) TextAutoSize.StepBased(minFontSize = 22.sp, maxFontSize = 36.sp, stepSize = 2.sp) else null,
                 )
                 if (call.participants.isNotEmpty() && !ended) {
                     TextButton(onClick = { haptics.play(Haptic.Tap); people = true }) {
@@ -782,7 +786,7 @@ private fun Faces(participants: List<CallUi>, size: androidx.compose.ui.unit.Dp)
     val each = size * 0.72f
     Box(Modifier.size(width = each + each * 0.55f * (shown.size - 1), height = each), contentAlignment = Alignment.CenterStart) {
         shown.forEachIndexed { i, p ->
-            Avatar(p.person?.name, p.person?.photo, p.number, Modifier.offset(x = each * 0.55f * i), size = each)
+            Avatar(p.person?.name, p.person?.photo, p.number, Modifier.offset(x = each * 0.55f * i), size = each, picture = p.person?.picture)
         }
     }
 }
@@ -797,7 +801,7 @@ private fun PeopleSheet(participants: List<CallUi>, onDismiss: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             participants.forEach { p ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(p.person?.name, p.person?.photo, p.number, size = 44.dp)
+                    Avatar(p.person?.name, p.person?.photo, p.number, size = 44.dp, picture = p.person?.picture)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(p.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1107,7 +1111,7 @@ internal fun OtherCall(other: CallUi, modifier: Modifier = Modifier) {
             Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Avatar(other.person?.name, other.person?.photo, other.number, size = 40.dp)
+            Avatar(other.person?.name, other.person?.photo, other.number, size = 40.dp, picture = other.person?.picture)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -1223,3 +1227,6 @@ private fun RouteSheet(audio: CallAudioState, onDismiss: () -> Unit) {
         }
     }
 }
+
+/** a caller with no name: digits, spaces and + only, shown on one line */
+internal fun String.isNumber() = isNotEmpty() && none { it.isLetter() }

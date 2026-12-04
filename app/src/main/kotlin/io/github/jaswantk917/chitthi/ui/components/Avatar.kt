@@ -1,6 +1,8 @@
 package io.github.jaswantk917.chitthi.ui.components
 
 import androidx.compose.foundation.background
+import io.github.jaswantk917.ghanti.ui.components.Picked
+import io.github.jaswantk917.ghanti.data.LocalPictures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -66,7 +68,10 @@ fun Avatar(sender: SenderInfo, modifier: Modifier = Modifier, size: Dp = 52.dp) 
                     modifier = Modifier.fillMaxSize().padding(size * 0.2f).clip(MaterialTheme.shapes.small),
                 )
             }
-            else -> Monogram(sender, size)
+            else -> {
+                val picture = sender.replyAddresses.firstOrNull()?.let { LocalPictures.current.of(number = it) }
+                Picked(picture, sender.title, sender.key, size) ?: Monogram(sender, size)
+            }
         }
     }
 }

@@ -1,6 +1,8 @@
 package io.github.jaswantk917.chitthi
 
 import android.widget.Toast
+import io.github.jaswantk917.ghanti.data.rememberPictures
+import io.github.jaswantk917.ghanti.data.LocalPictures
 import io.github.jaswantk917.ghanti.data.WhatsApp
 import io.github.jaswantk917.chitthi.send.Scheduler
 import io.github.jaswantk917.chitthi.model.Scheduled
@@ -109,7 +111,7 @@ class MainActivity : ComponentActivity() {
         handle(intent)
         setContent {
             val settings by app.prefs.settings.collectAsState()
-            ChitthiTheme(settings.palette, settings.amoled) { CompositionLocalProvider(LocalBlur provides settings.blur) { Root() } }
+            ChitthiTheme(settings.palette, settings.amoled) { CompositionLocalProvider(LocalBlur provides settings.blur, LocalPictures provides rememberPictures()) { Root() } }
         }
     }
 
