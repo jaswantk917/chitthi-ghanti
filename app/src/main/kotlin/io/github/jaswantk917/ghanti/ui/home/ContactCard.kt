@@ -9,6 +9,10 @@ import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.material3.SheetValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import io.github.jaswantk917.ghanti.ui.util.motionDelay
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.layout.boundsInRoot
@@ -246,12 +250,18 @@ fun ContactCard(
     if (trip != null) {
         trip.offset = { runCatching { sheet.requireOffset() }.getOrDefault(Float.NaN) }
         LaunchedEffect(trip) {
-            trip.p.animateTo(1f, motion.slowSpatialSpec())
-            trip.leg = CardTrip.Leg.Landed
+            trip.flyIn(motion.slowSpatialSpec())
         }
-        // where the card stays when it's up: the highest it's been. Down from there, the picture heads for the face
+        // where the card rests when it's up: where it comes to a stop, open, with no finger on it. It springs up past
+        // there as it opens, so not the highest it's been. Down from where it rests, the picture heads for the face
         LaunchedEffect(trip) {
-            snapshotFlow { trip.offset() }.collect { if (!it.isNaN() && (trip.rest.isNaN() || it < trip.rest)) trip.rest = it }
+            snapshotFlow { Triple(trip.offset(), trip.held, sheet.currentValue == SheetValue.Expanded && sheet.targetValue == SheetValue.Expanded) }
+                .collectLatest { (now, held, up) ->
+                    if (now.isNaN() || held || !up) return@collectLatest
+                    // still for a moment: a spring passing the top of its swing is still for less than a frame
+                    delay(150)
+                    trip.rested(now)
+                }
         }
         // the face shows again once the picture's back over it, and steps aside again if the card's pulled back up
         LaunchedEffect(trip) {
@@ -369,7 +379,14 @@ private fun Card(
     val showActions by remember { derivedStateOf { tucked() > 0.02f } }
     val nameStyle = MaterialTheme.typography.displaySmallEmphasized
     val small = MaterialTheme.typography.titleLarge.fontSize.value / nameStyle.fontSize.value
-    BoxWithConstraints {
+    BoxWithConstraints(
+        // a finger on the card, holding it still mid-drag, isn't the card resting; watched, never taken
+        if (trip == null) Modifier else Modifier.pointerInput(trip) {
+            awaitPointerEventScope {
+                while (true) trip.held = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
+            }
+        },
+    ) {
     // the name is laid out narrow enough that, shrunk into the bar, it ends before the bar's buttons
     val nameWidth = minOf(maxWidth - 48.dp, (maxWidth - BAR_NAME_X - BAR_ACTIONS) / small)
     LazyColumn(Modifier.fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = bottom)) {

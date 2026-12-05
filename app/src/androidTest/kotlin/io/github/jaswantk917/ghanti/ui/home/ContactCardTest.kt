@@ -245,6 +245,43 @@ class ContactCardTest {
         assertFalse("the card has gone", open)
     }
 
+    /** every frame of the picture landing in the card, to check by eye or by measure that it never snaps into place */
+    @Test
+    fun thePictureLandsWithoutASnap() {
+        val photo = madeUpPhoto()
+        val face = madeUpBitmap().asImageBitmap()
+        var open by mutableStateOf(false)
+        rule.runOnUiThread { rule.activity.setShowWhenLocked(true); rule.activity.setTurnScreenOn(true) }
+        rule.setContent {
+            GhantiTheme(amoled = false) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+                    var at by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+                    Image(
+                        face, "Asha", contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.padding(start = 20.dp, top = 520.dp).size(48.dp)
+                            .onGloballyPositioned { at = it }
+                            .graphicsLayer { if (CardOrigin.away == "face") alpha = 0f }
+                            .clip(CircleShape)
+                            .clickable { CardOrigin.start("face", at); open = true },
+                    )
+                    if (open) ContactCard(asha, null, recents, emptySet(), record = null, hiddenFaces = emptySet(), actions = actions, onDismiss = { open = false }, picture = photo)
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithContentDescription("Asha").performClick()
+        repeat(40) { if (rule.onAllNodesWithTag("card-name", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) { Thread.sleep(25); rule.mainClock.advanceTimeByFrame() } }
+        repeat(140) { rule.mainClock.advanceTimeByFrame(); frame("land-%03d".format(it)) }
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        assertEquals("the face steps aside while its picture is in the card", "face", CardOrigin.away)
+        // closed, so no card's left open behind the next test
+        open = false
+        rule.waitForIdle()
+        assertEquals("the face is back", null, CardOrigin.away)
+    }
+
     /** the screen as drawn now: the card is its own window; a moment for it to reach the screen */
     private fun frame(name: String) {
         Thread.sleep(150)

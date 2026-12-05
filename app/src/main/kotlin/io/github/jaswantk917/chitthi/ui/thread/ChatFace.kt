@@ -1,6 +1,7 @@
 package io.github.jaswantk917.chitthi.ui.thread
 
 import androidx.compose.animation.core.Animatable
+import io.github.jaswantk917.ghanti.ui.util.landing
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -69,7 +70,7 @@ internal fun FlyingFace(sender: SenderInfo, landing: FaceLanding) {
     val travel = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         snapshotFlow { landing.rest }.filterNotNull().first()
-        travel.animateTo(1f, motion.slowSpatialSpec())
+        travel.animateTo(1f, motion.slowSpatialSpec<Float>().landing())
         ChatFace.landed()
     }
     // the page slides in; the picture keeps to its own path on screen

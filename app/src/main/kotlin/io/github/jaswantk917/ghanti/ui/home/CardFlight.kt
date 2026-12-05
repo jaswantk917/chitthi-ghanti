@@ -4,6 +4,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import android.view.WindowManager
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -38,8 +40,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.flow.first
 import io.github.jaswantk917.ghanti.ui.incall.CallArt
 import io.github.jaswantk917.ghanti.ui.incall.MadeTop
+import io.github.jaswantk917.ghanti.ui.util.landing
 import kotlin.math.roundToInt
 
 /**
@@ -96,26 +100,51 @@ internal class CardTrip(val key: String, val face: Rect) {
     val p = Animatable(0f)
     var leg by mutableStateOf(Leg.Out)
 
+    /**
+     * In from the face on the card's own spring, made to settle rather than snap the last bit of the way, then the
+     * card's picture takes over. Landed, it sits right on the card's own picture and moves with it, and it's handed
+     * over only once the card has come to rest: until then where the card rests isn't known, and handing over sooner
+     * puts it in the wrong place.
+     */
+    suspend fun flyIn(spec: FiniteAnimationSpec<Float>) {
+        p.animateTo(1f, spec.landing())
+        snapshotFlow { !rest.isNaN() }.first { it }
+        leg = Leg.Landed
+    }
+
     /** the card's big picture, where it lands; it moves as the card slides, and the picture follows it */
     var photo: LayoutCoordinates? = null
 
-    /** how far down the card is now, and where it stays when it's up, in the same pixels; the screen's foot is gone */
+    /** how far down the card is now, in the same pixels as where it rests; the screen's foot is gone */
     var offset: () -> Float = { Float.NaN }
-    var rest by mutableFloatStateOf(Float.NaN)
     var foot = Float.NaN
+
+    /** a finger's on the card: wherever it holds the card still isn't where the card rests */
+    var held by mutableStateOf(false)
+
+    /**
+     * Where the card rests when it's up: where it last came to a stop, open, with no finger on it. Not the highest it's
+     * been: it springs up past where it rests as it opens, and comes back down.
+     */
+    var rest by mutableFloatStateOf(Float.NaN)
+        private set
+
+    fun rested(offset: Float) {
+        if (!offset.isNaN()) rest = offset
+    }
 
     /** whether the big picture is out at the top of the card, not tucked up in the bar */
     var open: () -> Boolean = { true }
 
-    /** how far up the card still is: 1 where it stays, 0 gone */
+    /** how far up the card still is: 1 where it rests (or above, springing past), 0 gone */
     fun up(): Float {
         val now = offset()
         if (now.isNaN() || rest.isNaN() || foot.isNaN() || foot <= rest) return 1f
         return ((foot - now) / (foot - rest)).coerceIn(0f, 1f)
     }
 
-    /** the picture is out of the card, on its own */
-    fun flying(): Boolean = leg == Leg.Out || (open() && up() < 0.999f)
+    /** the picture is out of the card, on its own; once the card's scrolled the card's own picture takes over */
+    fun flying(): Boolean = open() && (leg == Leg.Out || up() < 0.999f)
 
     fun rect(): Rect {
         val card = photo?.takeIf { it.isAttached }?.screenRect() ?: return face

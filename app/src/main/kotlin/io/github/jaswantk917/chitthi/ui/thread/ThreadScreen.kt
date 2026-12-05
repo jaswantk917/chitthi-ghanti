@@ -30,6 +30,7 @@ import io.github.jaswantk917.chitthi.ui.util.laterLabel
 import io.github.jaswantk917.chitthi.ui.components.pressMorph
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import io.github.jaswantk917.ghanti.ui.util.landing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -818,7 +819,7 @@ private fun FlyingText(flight: Flight) {
     LaunchedEffect(flight.id) {
         // waits for its bubble; if none shows (the send failed straight away), the words just go
         val found = withTimeoutOrNull(3_000) { snapshotFlow { flight.target }.filterNotNull().first() }
-        if (found != null) progress.animateTo(1f, motion.slowSpatialSpec())
+        if (found != null) progress.animateTo(1f, motion.slowSpatialSpec<Float>().landing())
         flight.land()
     }
     var origin by remember { mutableStateOf(Offset.Zero) }
