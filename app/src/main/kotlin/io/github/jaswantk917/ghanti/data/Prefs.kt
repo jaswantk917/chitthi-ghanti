@@ -5,6 +5,7 @@ import android.os.Build
 import io.github.jaswantk917.ghanti.signals.DeliveryRules
 import io.github.jaswantk917.ghanti.signals.ScreenSettings
 import io.github.jaswantk917.ghanti.ui.theme.Palette
+import io.github.jaswantk917.ghanti.ui.incall.Picks
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -27,16 +28,38 @@ enum class CallStyle { Classic, Photo }
 enum class AutoRecord {
     Off, Chosen, Strangers, Everyone;
 
-    /** [chosen]: the last 10 digits of the numbers you switched on, for [Chosen] */
-    fun wants(number: String, isContact: Boolean, chosen: Set<String>) = when (this) {
-        Off -> false
-        Chosen -> number.isNotBlank() && DeliveryRules.last10(number) in chosen
-        Strangers -> !isContact
-        Everyone -> true
+    /**
+     * Whether a call records by itself once it connects. A person's own rule ([rules], by the last 10 digits of their
+     * number) beats the setting; [Chosen] is the people set to Always and no one else.
+     */
+    fun wants(number: String, isContact: Boolean, rules: Map<String, RecordRule>): Boolean {
+        val rule = number.takeIf { it.isNotBlank() }?.let { rules[DeliveryRules.last10(it)] }
+        if (rule != null) return rule == RecordRule.Always
+        return when (this) {
+            Off, Chosen -> false
+            Strangers -> !isContact
+            Everyone -> true
+        }
     }
 }
 
+/** what a person's card says about recording their calls; no rule follows the setting */
+enum class RecordRule { Always, Never }
+
+/** what the record choice on a card needs: everyone's rules and the setting they fall back on */
+class RecordChoice(val rules: Map<String, RecordRule>, val mode: AutoRecord)
+
+object RecordRules {
+    /**
+     * The people switched on under "People I pick" before rules: Always, unless they already have a rule. Only while
+     * that's the setting: under any other, the old list recorded no one, so it's dropped rather than starting to.
+     */
+    fun migrate(old: Set<String>, current: Map<String, RecordRule>, mode: AutoRecord): Map<String, RecordRule> =
+        if (mode != AutoRecord.Chosen) current else old.filter { it.isNotEmpty() }.associateWith { RecordRule.Always } + current
+}
+
 class Prefs(context: Context) {
+    private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("ghanti_settings", Context.MODE_PRIVATE)
     private val state = MutableStateFlow(read())
     val settings: StateFlow<Settings> = state
@@ -46,16 +69,29 @@ class Prefs(context: Context) {
     private val usualState = MutableStateFlow(usualPrefs.all.mapNotNull { (k, v) -> k.toLongOrNull()?.let { id -> (v as? String)?.let { id to it } } }.toMap())
     val usual: StateFlow<Map<Long, String>> = usualState
 
-    /** the last 10 digits of each number whose calls record by themselves, when [AutoRecord.Chosen] */
-    private val recordPrefs = context.getSharedPreferences("ghanti_record_numbers", Context.MODE_PRIVATE)
-    private val recordState = MutableStateFlow(recordPrefs.getStringSet("numbers", null).orEmpty().toSet())
-    val recordNumbers: StateFlow<Set<String>> = recordState
+    /** the last 10 digits of a number to that person's rule: Always or Never; anyone else follows the setting */
+    private val rulePrefs = context.getSharedPreferences("ghanti_record_rules", Context.MODE_PRIVATE)
+    private val ruleState = MutableStateFlow(readRules(context))
+    val recordRules: StateFlow<Map<String, RecordRule>> = ruleState
 
-    fun setRecord(numbers: List<String>, on: Boolean) {
+    private fun readRules(context: Context): Map<String, RecordRule> {
+        val saved = rulePrefs.all.mapNotNull { (key, value) -> RecordRule.entries.firstOrNull { it.name == value }?.let { key to it } }.toMap()
+        // once: the people switched on before rules came in
+        val old = context.getSharedPreferences("ghanti_record_numbers", Context.MODE_PRIVATE)
+        val chosen = old.getStringSet("numbers", null).orEmpty()
+        if (chosen.isEmpty()) return saved
+        val rules = RecordRules.migrate(chosen, saved, state.value.autoRecord)
+        rulePrefs.edit().apply { rules.forEach { (key, rule) -> putString(key, rule.name) } }.apply()
+        old.edit().clear().apply()
+        return rules
+    }
+
+    /** null: back to following the setting */
+    fun setRecordRule(numbers: List<String>, rule: RecordRule?) {
         val keys = numbers.map(DeliveryRules::last10).filter { it.isNotEmpty() }
-        val next = if (on) recordState.value + keys else recordState.value - keys.toSet()
-        recordPrefs.edit().putStringSet("numbers", next).apply()
-        recordState.value = next
+        val next = if (rule == null) ruleState.value - keys.toSet() else ruleState.value + keys.associateWith { rule }
+        rulePrefs.edit().apply { keys.forEach { if (rule == null) remove(it) else putString(it, rule.name) } }.apply()
+        ruleState.value = next
     }
 
     /** the last 10 digits of each number you said not to suggest above Recents */
@@ -89,6 +125,8 @@ class Prefs(context: Context) {
 
     /** null goes back to their initial */
     fun setPicture(contactId: Long, key: String?) {
+        // the photo it replaces isn't needed any more
+        pictureState.value[contactId]?.takeIf { it != key }?.let { Picks.deletePhoto(appContext, it) }
         picturePrefs.edit().apply { if (key == null) remove(contactId.toString()) else putString(contactId.toString(), key) }.apply()
         pictureState.value = if (key == null) pictureState.value - contactId else pictureState.value + (contactId to key)
     }

@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import io.github.jaswantk917.chitthi.model.SenderInfo
+import io.github.jaswantk917.ghanti.ui.incall.Picks
 import kotlin.math.abs
 
 fun logoUrl(domain: String) =
@@ -48,8 +49,11 @@ private val avatarShapes = listOf(
 fun Avatar(sender: SenderInfo, modifier: Modifier = Modifier, size: Dp = 52.dp) {
     var photoFailed by remember(sender.photo) { mutableStateOf(false) }
     var logoFailed by remember(sender.logoDomain) { mutableStateOf(false) }
+    val picture = sender.replyAddresses.firstOrNull()?.let { LocalPictures.current.of(number = it) }
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         when {
+            // a photo you framed for them on their card wins over a small one of their own
+            Picks.isPhoto(picture) && Picked(picture, sender.title, sender.key, size) != null -> Unit
             sender.photo != null && !photoFailed -> AsyncImage(
                 model = sender.photo,
                 contentDescription = null,
@@ -68,10 +72,7 @@ fun Avatar(sender: SenderInfo, modifier: Modifier = Modifier, size: Dp = 52.dp) 
                     modifier = Modifier.fillMaxSize().padding(size * 0.2f).clip(MaterialTheme.shapes.small),
                 )
             }
-            else -> {
-                val picture = sender.replyAddresses.firstOrNull()?.let { LocalPictures.current.of(number = it) }
-                Picked(picture, sender.title, sender.key, size) ?: Monogram(sender, size)
-            }
+            else -> Picked(picture, sender.title, sender.key, size) ?: Monogram(sender, size)
         }
     }
 }

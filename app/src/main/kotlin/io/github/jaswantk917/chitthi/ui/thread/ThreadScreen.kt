@@ -1,5 +1,22 @@
 package io.github.jaswantk917.chitthi.ui.thread
 
+import io.github.jaswantk917.ghanti.ui.util.motionDelay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.Stable
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material.icons.rounded.Schedule
@@ -197,6 +214,9 @@ fun ThreadScreen(
     var sendLater by remember { mutableStateOf(false) }
     var openPending by remember { mutableStateOf<Scheduled?>(null) }
     var retime by remember { mutableStateOf<Scheduled?>(null) }
+    val flight = remember { Flight() }
+    val landing = remember { FaceLanding() }
+    flight.newestMine = messages.lastOrNull { !it.incoming }?.key
 
     val newest = messages.lastOrNull()
     LaunchedEffect(newest?.key) {
@@ -211,7 +231,8 @@ fun ThreadScreen(
         pendingCount = scheduled.size
     }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    CompositionLocalProvider(LocalFlight provides flight) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).onGloballyPositioned { landing.page = it }) {
         LazyColumn(
             state = list,
             reverseLayout = true,
@@ -237,6 +258,7 @@ fun ThreadScreen(
         TopBar(
             sender = sender,
             actions = actions,
+            landing = landing,
             modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { topHeight = with(density) { it.height.toDp() } },
         )
 
@@ -253,6 +275,9 @@ fun ThreadScreen(
                 NoReplies(sender)
             }
         }
+        FlyingText(flight)
+        FlyingFace(sender, landing)
+    }
     }
 
     if (sendLater) {
@@ -289,7 +314,7 @@ fun ThreadScreen(
 }
 
 @Composable
-private fun TopBar(sender: SenderInfo, actions: ThreadActions, modifier: Modifier = Modifier) {
+private fun TopBar(sender: SenderInfo, actions: ThreadActions, modifier: Modifier = Modifier, landing: FaceLanding? = null) {
     val haptics = rememberHaptics()
     val surface = MaterialTheme.colorScheme.surface
     Row(
@@ -318,7 +343,13 @@ private fun TopBar(sender: SenderInfo, actions: ThreadActions, modifier: Modifie
                 .combinedClickable(interactionSource = face, indication = null, enabled = person, onClick = { haptics.play(Haptic.Tap); actions.contact() }),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Avatar(sender, size = 42.dp)
+            // unseen while the picture you tapped is still travelling up here
+            Avatar(
+                sender, size = 42.dp,
+                modifier = Modifier
+                    .onGloballyPositioned { landing?.measure(it) }
+                    .graphicsLayer { alpha = if (ChatFace.key == sender.key) 0f else 1f },
+            )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(sender.title, style = MaterialTheme.typography.titleLargeEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -386,7 +417,10 @@ private fun Bubble(
         mine -> scheme.onPrimary
         else -> scheme.onSurface
     }
-    val entrance = remember(m.key) { Animatable(if (fresh) 0f else 1f) }
+    val flight = LocalFlight.current
+    // the text you just sent: its words are flying here from the box, so the bubble waits for them unseen
+    val flown = fresh && flight.carries(m)
+    val entrance = remember(m.key) { Animatable(if (fresh && !flown) 0f else 1f) }
     LaunchedEffect(m.key) { entrance.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow)) }
     val interaction = remember { MutableInteractionSource() }
 
@@ -396,7 +430,7 @@ private fun Bubble(
             .padding(top = if (row.joinsAbove) 2.dp else 8.dp)
             .graphicsLayer {
                 val p = entrance.value
-                alpha = p.coerceIn(0f, 1f)
+                alpha = if (flown) 0f else p.coerceIn(0f, 1f)
                 scaleX = 0.7f + 0.3f * p
                 scaleY = 0.7f + 0.3f * p
                 transformOrigin = TransformOrigin(if (mine) 1f else 0f, 1f)
@@ -408,6 +442,7 @@ private fun Bubble(
                 Modifier
                     .widthIn(max = 300.dp)
                     .pressScale(interaction, 0.97f)
+                    .onGloballyPositioned { if (flown) flight.target = it.boundsInRoot() }
                     .clip(shape)
                     .background(container)
                     .combinedClickable(
@@ -543,6 +578,7 @@ private fun Composer(
     actions: ThreadActions,
 ) {
     val haptics = rememberHaptics()
+    val flight = LocalFlight.current
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     val last = messages.lastOrNull()
     LaunchedEffect(last?.key) {
@@ -572,7 +608,7 @@ private fun Composer(
                 Icon(Icons.Rounded.AutoAwesome, "Suggested by Gemini Nano", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                 suggestions.forEachIndexed { i, suggestion ->
                     var shown by remember(suggestion) { mutableStateOf(false) }
-                    LaunchedEffect(suggestion) { kotlinx.coroutines.delay(i * 70L); shown = true }
+                    LaunchedEffect(suggestion) { motionDelay(i * 70L); shown = true }
                     val s by animateFloatAsState(if (shown) 1f else 0.6f, spring(dampingRatio = 0.5f), label = "chip")
                     SuggestionChip(
                         onClick = { haptics.play(Haptic.Tap); onText(suggestion) },
@@ -596,7 +632,7 @@ private fun Composer(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ),
-                modifier = Modifier.weight(1f).heightIn(min = 56.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 56.dp).onGloballyPositioned { flight.field = it.boundsInRoot() },
             )
             Spacer(Modifier.width(8.dp))
             val canSend = text.isNotBlank()
@@ -606,6 +642,7 @@ private fun Composer(
             FilledIconButton(
                 onClick = {
                     haptics.play(Haptic.Send)
+                    flight.launch(text.trim())
                     actions.send(text.trim())
                     onText("")
                 },
@@ -731,3 +768,86 @@ private fun PendingSheet(
         }
     }
 }
+
+/**
+ * A text you've just sent, on its way from the box you typed it in to its bubble: the words lift off where they
+ * were, rise and reshape into the bubble, warming to its colour, and the real bubble takes over as they land.
+ */
+@Stable
+internal class Flight {
+    var text by mutableStateOf<String?>(null)
+        private set
+    var id by mutableIntStateOf(0)
+        private set
+    /** the typing box, on screen */
+    var field by mutableStateOf(Rect.Zero)
+    var from by mutableStateOf(Rect.Zero)
+        private set
+    /** the bubble it's landing in, on screen; it moves as the list scrolls, and the words follow */
+    var target by mutableStateOf<Rect?>(null)
+    /** the newest text you'd sent, kept up to date by the screen */
+    var newestMine: String? = null
+    private var before: String? = null
+
+    fun launch(words: String) {
+        before = newestMine
+        from = field
+        target = null
+        text = words
+        id++
+    }
+
+    fun land() {
+        text = null
+        target = null
+    }
+
+    /** the bubble for the text in flight: yours, newer than any before it was sent, saying the same */
+    fun carries(m: Message) = text != null && !m.incoming && m.key != before && m.key == newestMine && m.body.trim() == text
+}
+
+internal val LocalFlight = staticCompositionLocalOf { Flight() }
+
+@Composable
+private fun FlyingText(flight: Flight) {
+    val text = flight.text ?: return
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val density = LocalDensity.current
+    val progress = remember(flight.id) { Animatable(0f) }
+    LaunchedEffect(flight.id) {
+        // waits for its bubble; if none shows (the send failed straight away), the words just go
+        val found = withTimeoutOrNull(3_000) { snapshotFlow { flight.target }.filterNotNull().first() }
+        if (found != null) progress.animateTo(1f, motion.slowSpatialSpec())
+        flight.land()
+    }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    Box(Modifier.fillMaxSize().onPlaced { origin = it.positionInRoot() }) {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyLarge,
+            // its colours change a little behind its move, so it's clearly the same words arriving
+            color = lerp(scheme.onSurface, scheme.onPrimary, ((progress.value - 0.15f) / 0.6f).coerceIn(0f, 1f)),
+            modifier = Modifier
+                .widthIn(max = 300.dp)
+                .graphicsLayer {
+                    val p = progress.value
+                    val from = flight.from
+                    val to = flight.target
+                    // the words start where they sat in the box (its text starts 2 dp further in than a bubble's)
+                    val startX = from.left + with(density) { 2.dp.toPx() }
+                    val startY = from.top + (from.height - size.height) / 2f
+                    val endX = to?.left ?: startX
+                    val endY = to?.top ?: startY
+                    translationX = androidx.compose.ui.util.lerp(startX, endX, p) - origin.x
+                    translationY = androidx.compose.ui.util.lerp(startY, endY, p) - origin.y
+                }
+                .drawBehind {
+                    val c = ((progress.value - 0.15f) / 0.6f).coerceIn(0f, 1f)
+                    drawRoundRect(lerp(scheme.surfaceContainerHigh, scheme.primary, c), cornerRadius = CornerRadius(22.dp.toPx()))
+                }
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        )
+    }
+}
+

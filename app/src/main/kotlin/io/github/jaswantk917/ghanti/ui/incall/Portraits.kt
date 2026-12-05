@@ -1,5 +1,9 @@
 package io.github.jaswantk917.ghanti.ui.incall
 
+import java.io.File
+import android.net.Uri
+import android.graphics.Bitmap
+import android.content.Context
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material.icons.rounded.Home
@@ -118,10 +122,33 @@ private fun DrawScope.drawPortrait(p: Portraits.Style) {
 }
 
 /**
- * What a contact with no photo can show instead, picked on their card: their initial (nothing
- * saved), a drawn portrait, or a symbol. Saved as a key: "portrait:3", "symbol:home".
+ * What a contact with no photo (or only a small one) can show instead, picked on their card: their initial or own
+ * photo (nothing saved), a drawn portrait, a symbol, or a photo from your own photos framed on the card. Saved as a
+ * key: "portrait:3", "symbol:home", "photo:12-1733300000000.jpg" (a file in Tring's own storage, never Contacts).
  */
 object Picks {
+    private const val PHOTO = "photo:"
+
+    fun isPhoto(key: String?) = key?.startsWith(PHOTO) == true
+
+    /** a photo pick's file, while it's still there */
+    fun photoFile(context: Context, key: String?): File? =
+        key?.takeIf(::isPhoto)?.removePrefix(PHOTO)?.takeIf { '/' !in it }?.let { File(File(context.filesDir, "pictures"), it) }?.takeIf { it.isFile }
+
+    fun photoUri(context: Context, key: String?): Uri? = photoFile(context, key)?.let(Uri::fromFile)
+
+    /** keeps a framed square for [contactId] and returns its key */
+    fun savePhoto(context: Context, contactId: Long, square: Bitmap): String {
+        val dir = File(context.filesDir, "pictures").apply { mkdirs() }
+        val name = "$contactId-${System.currentTimeMillis()}.jpg"
+        File(dir, name).outputStream().use { square.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        return PHOTO + name
+    }
+
+    fun deletePhoto(context: Context, key: String?) {
+        photoFile(context, key)?.delete()
+    }
+
     val symbols = listOf(
         "heart" to Icons.Rounded.Favorite,
         "home" to Icons.Rounded.Home,

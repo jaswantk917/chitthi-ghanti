@@ -1,5 +1,46 @@
 package io.github.jaswantk917.ghanti.ui.home
 
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.layout.findRootCoordinates
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.SheetValue
+import io.github.jaswantk917.ghanti.ui.util.motionDelay
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import kotlinx.coroutines.flow.filter
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.foundation.shape.GenericShape
+import android.widget.Toast
+import io.github.jaswantk917.ghanti.data.CallRecording
+import io.github.jaswantk917.ghanti.ui.components.Avatar
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.lazy.rememberLazyListState
+import io.github.jaswantk917.ghanti.ui.components.PhotoCap
+import androidx.compose.runtime.rememberCoroutineScope
+import coil.compose.AsyncImage
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.clickable
+import android.content.Context
 import io.github.jaswantk917.ghanti.ui.incall.Portrait
 import io.github.jaswantk917.ghanti.ui.incall.Picks
 import androidx.compose.ui.semantics.semantics
@@ -97,6 +138,9 @@ import io.github.jaswantk917.ghanti.ui.incall.CallArt
 import io.github.jaswantk917.ghanti.ui.incall.CallPhotos
 import io.github.jaswantk917.ghanti.ui.incall.MadeTop
 import io.github.jaswantk917.ghanti.ui.incall.PhotoState
+import io.github.jaswantk917.ghanti.data.RecordChoice
+import io.github.jaswantk917.ghanti.data.RecordRule
+import io.github.jaswantk917.ghanti.ui.components.SpringSegments
 import io.github.jaswantk917.ghanti.ui.incall.PhotoTheme
 import io.github.jaswantk917.ghanti.ui.util.Haptic
 import io.github.jaswantk917.ghanti.ui.util.dayLabel
@@ -121,21 +165,30 @@ interface ContactCardActions {
     fun whatsApp(row: WhatsApp.Row)
     fun openInContacts(id: Long)
     fun setCallOnWhatsApp(numbers: List<String>, on: Boolean)
-    fun setRecord(numbers: List<String>, on: Boolean)
+    /** null: their calls follow the setting again */
+    fun setRecordRule(numbers: List<String>, rule: RecordRule?)
     fun hideFace(number: String, hidden: Boolean)
     /** what they show with no photo: a Picks key, or null for their initial */
     fun setPicture(contactId: Long, key: String?) {}
 }
 
 /** their photo (null without one) and WhatsApp rows, read together so the card opens once, in its final colours */
-private class CardLook(val photo: CallArt?, val whatsApp: WhatsApp.Reach?)
+private class CardLook(val photo: CallArt?, val whatsApp: WhatsApp.Reach?, val texts: List<CardText> = emptyList(), val framed: CallArt? = null)
+
+/** a photo you framed for them, read as a picture the way their own photo would be */
+private suspend fun framedArt(context: Context, key: String?): CallArt? = Picks.photoUri(context, key)?.let { uri ->
+    when (val read = CallPhotos.load(context, uri)) {
+        is PhotoState.Ready -> if (read.photo.sharp) CallArt.Photo(read.photo.image, read.photo.seed) else CallArt.Small(read.photo.image, read.photo.seed)
+        else -> null
+    }
+}
 
 /**
  * A person, before their Contacts page: their picture blooming from a circle into the top of the
  * card, in their own colours, with how to reach them and what Tring does for them. Contacts is
  * one tap further, at the bottom.
  *
- * [recording]: the numbers that record by themselves, or null when Tring isn't recording chosen people.
+ * [record]: everyone's record rules and the setting, or null without Tring++ (then there's nothing to choose).
  */
 @Composable
 fun ContactCard(
@@ -143,15 +196,19 @@ fun ContactCard(
     usual: String?,
     recents: List<RecentRow>,
     callOnWhatsApp: Set<String>,
-    recording: Set<String>?,
+    record: RecordChoice?,
     hiddenFaces: Set<String>,
     actions: ContactCardActions,
     onDismiss: () -> Unit,
     picture: String? = null,
     /** WhatsApp calls Tring started, for their history */
     elsewhere: List<CallEntry> = emptyList(),
+    /** your last few texts with them */
+    texts: (Context, List<String>) -> List<CardText> = CardTexts::load,
 ) {
     val context = LocalContext.current
+    // the face you tapped to open this, if you did: its picture grows into the card's top
+    val origin = remember(contact.id) { CardOrigin.take() }
     // picked here, shown at once: the top and the card's colours change as you tap
     var pick by rememberSaveable(contact.id) { mutableStateOf(picture) }
     val look by produceState<CardLook?>(null, contact.id) {
@@ -164,26 +221,63 @@ fun ContactCard(
                     else -> null
                 }
             }
-            CardLook(art, WhatsApp.forContact(context, contact.id, contact.usualNumber(usual)?.number))
+            CardLook(art, WhatsApp.forContact(context, contact.id, contact.usualNumber(usual)?.number), texts(context, contact.numbers.map { it.number }), framedArt(context, picture))
         }
     }
     // a few milliseconds of reading: the tap's tick already answered it, and the card opens once, in its own colours
     val ready = look ?: return
-    val art = ready.photo ?: Picks.art(pick, contact.name)
-        ?: CallArt.Letter(contact.name.firstOrNull { it.isLetter() }?.uppercase(), ArtColors.forName(contact.name))
+    // their own sharp photo always wins; a photo you framed beats a small one of theirs; drawn picks only stand in for none
+    val ownSharp = ready.photo is CallArt.Photo
+    var framed by remember(contact.id) { mutableStateOf(ready.framed) }
+    LaunchedEffect(pick) {
+        framed = if (Picks.isPhoto(pick)) withContext(Dispatchers.IO) { framedArt(context, pick) } else null
+        // a contact that's since got a sharp photo of their own doesn't need the framed one
+        if (ownSharp && Picks.isPhoto(pick)) { pick = null; actions.setPicture(contact.id, null) }
+    }
+    val art = when {
+        ownSharp -> ready.photo
+        framed != null && Picks.isPhoto(pick) -> framed
+        ready.photo != null -> ready.photo
+        else -> Picks.art(pick, contact.name)
+    } ?: CallArt.Letter(contact.name.firstOrNull { it.isLetter() }?.uppercase(), ArtColors.forName(contact.name))
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val trip = remember(contact.id) { origin?.let { CardTrip(it.first, it.second) } }
+    val motion = MaterialTheme.motionScheme
+    if (trip != null) {
+        trip.offset = { runCatching { sheet.requireOffset() }.getOrDefault(Float.NaN) }
+        LaunchedEffect(trip) {
+            trip.p.animateTo(1f, motion.slowSpatialSpec())
+            trip.leg = CardTrip.Leg.Landed
+        }
+        // where the card stays when it's up: the highest it's been. Down from there, the picture heads for the face
+        LaunchedEffect(trip) {
+            snapshotFlow { trip.offset() }.collect { if (!it.isNaN() && (trip.rest.isNaN() || it < trip.rest)) trip.rest = it }
+        }
+        // the face shows again once the picture's back over it, and steps aside again if the card's pulled back up
+        LaunchedEffect(trip) {
+            var home = false
+            snapshotFlow { trip.leg == CardTrip.Leg.Landed && trip.up() <= 0.001f }.collect { now ->
+                if (now) CardOrigin.back(trip.key) else if (home) CardOrigin.leave(trip.key)
+                home = now
+            }
+        }
+        DisposableEffect(trip) { onDispose { CardOrigin.back(trip.key) } }
+    }
     PhotoTheme(art.seed) {
         ModalBottomSheet(
             onDismissRequest = onDismiss,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetState = sheet,
             containerColor = MaterialTheme.colorScheme.surface,
             dragHandle = null,
         ) {
             Card(
-                contact, usual, ready, art, recents, elsewhere, callOnWhatsApp, recording, hiddenFaces, actions,
-                // only someone with no photo of their own gets a picture picked for them
-                pick = if (ready.photo == null) pick else NO_PICKING,
+                contact, usual, ready, art, recents, elsewhere, callOnWhatsApp, record, hiddenFaces, actions,
+                // someone with a sharp photo of their own needs no other
+                pick = if (ownSharp) NO_PICKING else pick,
                 onPick = { key -> pick = key; actions.setPicture(contact.id, key) },
+                trip = trip,
             )
+            trip?.let { TripPicture(it, art) }
         }
     }
 }
@@ -197,11 +291,12 @@ private fun Card(
     recents: List<RecentRow>,
     elsewhere: List<CallEntry>,
     callOnWhatsApp: Set<String>,
-    recording: Set<String>?,
+    record: RecordChoice?,
     hiddenFaces: Set<String>,
     actions: ContactCardActions,
     pick: String?,
     onPick: (String?) -> Unit,
+    trip: CardTrip? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
@@ -213,11 +308,16 @@ private fun Card(
     val bloom = remember { Animatable(0f) }
     val words = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        launch { bloom.animateTo(1f, motion.slowSpatialSpec()) }
-        launch { kotlinx.coroutines.delay(120); words.animateTo(1f, motion.slowSpatialSpec()) }
+        launch {
+            // flown in from the face you tapped: it lands already open
+            if (trip != null) { snapshotFlow { trip.leg }.first { it != CardTrip.Leg.Out }; bloom.snapTo(1f) }
+            else bloom.animateTo(1f, motion.slowSpatialSpec())
+        }
+        launch { motionDelay(120); words.animateTo(1f, motion.slowSpatialSpec()) }
     }
     val today = LocalDate.now()
     val talk = remember(recents, elsewhere, keys) { CardLines.lastTalk((recents.flatMap { it.group.entries } + elsewhere).filter { DeliveryRules.last10(it.number) in keys }, System.currentTimeMillis()) }
+    val best = remember(recents, keys) { CardLines.bestTime(recents.flatMap { it.group.entries }.filter { DeliveryRules.last10(it.number) in keys }) }
     // every call with them, newest first, with the note you wrote on it
     val history = remember(recents, keys) {
         recents.filter { DeliveryRules.last10(it.group.number) in keys }
@@ -225,16 +325,68 @@ private fun Card(
             .plus(elsewhere.filter { DeliveryRules.last10(it.number) in keys }.map { it to null })
             .sortedByDescending { it.first.date }
     }
+    // the calls Tring++ recorded, by call id: they play right here, as under Recents; one at a time, stopped when the card goes
+    val recordings = remember(recents, keys) {
+        recents.filter { DeliveryRules.last10(it.group.number) in keys }.fold(emptyMap<Long, CallRecording>()) { all, row -> all + row.recordings }
+    }
+    val playback = rememberRecentsPlayback()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
-    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = bottom)) {
-        item(key = "bloom") { Bloom(art, bloom.value) }
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    // how far the big picture and name have gone up into the bar: 0 open, 1 in the bar. Follows the finger both ways,
+    // no timer; read only where it's drawn, so scrolling redraws the moving parts without recomposing the card
+    val collapse: () -> Float = remember(list, density) {
+        { if (list.firstVisibleItemIndex > 0) 1f else with(density) { (list.firstVisibleItemScrollOffset / (BLOOM_HEIGHT - HEADER).toPx()).coerceIn(0f, 1f) } }
+    }
+    val inBar by remember { derivedStateOf { collapse() > 0f } }
+    val docked by remember { derivedStateOf { collapse() >= 0.98f } }
+    // let go halfway and it settles: open, or all the way into the bar
+    val settle = motion.defaultSpatialSpec<Float>()
+    LaunchedEffect(list) {
+        // only after your finger moved it: a scroll that brings a row into view for a screen reader (or anything
+        // else that scrolls it for you) is left where it put the row, or the two would pull it back and forth for ever
+        var dragged = false
+        launch { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) dragged = true } }
+        snapshotFlow { list.isScrollInProgress }.filter { !it }.collect {
+            if (!dragged) return@collect
+            dragged = false
+            val c = collapse()
+            if (c <= 0f || c >= 1f) return@collect
+            val range = with(density) { (BLOOM_HEIGHT - HEADER).toPx() }
+            // up into the bar only if there's list enough below to get it all the way there
+            val up = c >= 0.5f && CardSettle.room(list.layoutInfo) >= (1f - c) * range
+            // its own job: a finger landing mid-settle stops it, and that mustn't stop settling for good
+            launch { list.animateScrollBy(if (up) (1f - c) * range else -c * range, settle) }
+        }
+    }
+    // where the big Call pill is and where the bar ends, on screen: the bar's own small buttons come in only as the
+    // big ones tuck under it, so there's never two of each
+    var callTop by remember { mutableFloatStateOf(Float.MAX_VALUE) }
+    var callHeight by remember { mutableFloatStateOf(1f) }
+    var barBottom by remember { mutableFloatStateOf(0f) }
+    val tucked: () -> Float = { if (!inBar) 0f else ((barBottom - callTop) / callHeight).coerceIn(0f, 1f) }
+    val showActions by remember { derivedStateOf { tucked() > 0.02f } }
+    val nameStyle = MaterialTheme.typography.displaySmallEmphasized
+    val small = MaterialTheme.typography.titleLarge.fontSize.value / nameStyle.fontSize.value
+    BoxWithConstraints {
+    // the name is laid out narrow enough that, shrunk into the bar, it ends before the bar's buttons
+    val nameWidth = minOf(maxWidth - 48.dp, (maxWidth - BAR_NAME_X - BAR_ACTIONS) / small)
+    LazyColumn(Modifier.fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = bottom)) {
+        // room for the picture, drawn over the list so it can shrink up into the bar
+        item(key = "bloom") { Spacer(Modifier.fillMaxWidth().height(BLOOM_HEIGHT)) }
         item(key = "card") { Column(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp).graphicsLayer {
                 alpha = words.value.coerceIn(0f, 1f)
                 translationY = (1f - words.value) * 24.dp.toPx()
             },
         ) {
-            Text(contact.name, style = MaterialTheme.typography.displaySmallEmphasized, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // the name's room: the name itself is drawn over the list, so it can move up into the bar. A screen
+            // reader reads it here, in its place among the rest
+            Text(
+                contact.name, style = nameStyle, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width(nameWidth).alpha(0f).semantics { heading() },
+            )
             Spacer(Modifier.height(6.dp))
             contact.birthday?.let { birthday ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -247,12 +399,16 @@ private fun Card(
                 Spacer(Modifier.height(2.dp))
             }
             if (talk != null) Text(talk, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+            if (best != null) Text(best, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
             Spacer(Modifier.height(20.dp))
 
             if (number != null) {
                 val voice = look.whatsApp?.voice
                 val chat = look.whatsApp?.chat
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.onGloballyPositioned { val r = it.boundsInRoot(); callTop = r.top; callHeight = r.height.coerceAtLeast(1f) },
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     Way(Icons.Rounded.Call, "Call", strong = true, tall = true, index = 0) { haptics.play(Haptic.Send); actions.phoneCall(number) }
                     if (voice != null) Way(Icons.Rounded.WifiCalling3, "WhatsApp call", strong = false, tall = true, index = 1) { haptics.play(Haptic.Send); actions.whatsApp(voice) }
                 }
@@ -308,9 +464,12 @@ private fun Card(
                     val on = keys.any { it in callOnWhatsApp }
                     add { shape -> Toggle(shape, Icons.Rounded.WifiCalling3, "Call on WhatsApp", "A tap on their face or call starts a WhatsApp call", on) { actions.setCallOnWhatsApp(numbers, !on) } }
                 }
-                if (recording != null) {
-                    val on = keys.any { it in recording }
-                    add { shape -> Toggle(shape, Icons.Rounded.FiberManualRecord, "Record their calls", null, on) { actions.setRecord(numbers, !on) } }
+                if (record != null) {
+                    add { shape ->
+                        Box(Modifier.fillMaxWidth().clip(shape).background(scheme.surfaceContainerHigh).padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 12.dp)) {
+                            RecordChoiceRow(record, numbers, onRule = { actions.setRecordRule(numbers, it) })
+                        }
+                    }
                 }
                 val suggested = keys.none { it in hiddenFaces }
                 add { shape -> Toggle(shape, Icons.Rounded.Face, "Suggest above Recents", null, suggested) { numbers.forEach { actions.hideFace(it, suggested) } } }
@@ -320,7 +479,7 @@ private fun Card(
                 Spacer(Modifier.height(22.dp))
                 Text("Picture", style = MaterialTheme.typography.titleSmall, color = scheme.primary)
                 Spacer(Modifier.height(10.dp))
-                Picker(contact, pick, onPick)
+                Picker(contact, pick, onPick, own = look.photo)
             }
             Spacer(Modifier.height(12.dp))
             TextButton(onClick = { haptics.play(Haptic.Tap); actions.openInContacts(contact.id) }) {
@@ -330,6 +489,15 @@ private fun Card(
             }
         }
         }
+        if (look.texts.isNotEmpty()) {
+            item(key = "texts") {
+                Text(
+                    "Texts", style = MaterialTheme.typography.titleSmall, color = scheme.primary,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 6.dp),
+                )
+            }
+            items(look.texts, key = { "text-${it.at}-${it.body.hashCode()}" }) { text -> TextRow(text) { actions.message(text.number) } }
+        }
         if (history.isNotEmpty()) {
             item(key = "history") {
                 Text(
@@ -337,14 +505,128 @@ private fun Card(
                     modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 6.dp),
                 )
             }
-            items(history, key = { it.first.id }) { (entry, note) -> HistoryRow(entry, note) }
+            items(history, key = { it.first.id }) { (entry, note) ->
+                HistoryRow(entry, note) { recordings[entry.id]?.let { RecordingPlayer(it, playback) } }
+            }
         }
+    }
+    // the bar's shade comes in under the picture and name as they arrive; a tap on it goes back to the top
+    if (inBar) {
+        Box(
+            Modifier.fillMaxWidth().height(HEADER)
+                .graphicsLayer {
+                    val t = ((collapse() - 0.7f) / 0.3f).coerceIn(0f, 1f)
+                    alpha = t
+                    shadowElevation = 3.dp.toPx() * t
+                }
+                .background(scheme.surfaceContainer)
+                .onGloballyPositioned { barBottom = it.boundsInRoot().bottom }
+                .clickable(enabled = docked, interactionSource = null, indication = null) {
+                    haptics.play(Haptic.Segment)
+                    scope.launch { list.animateScrollToItem(0) }
+                }
+                .testTag("pinned"),
+        )
+    }
+    // the big picture itself shrinks into the bar's round picture: the square in its middle closes in to a
+    // circle and flies to the bar's start. It gets small a little ahead of the list, so the two never cross
+    trip?.open = { collapse() < 0.01f }
+    Box(
+        Modifier.fillMaxWidth().height(BLOOM_HEIGHT).onGloballyPositioned {
+            if (trip != null) {
+                trip.photo = it
+                // the card's gone when it's down past the foot of its window
+                if (trip.foot.isNaN()) trip.foot = it.findRootCoordinates().size.height.toFloat()
+            }
+        }.graphicsLayer {
+            // out on its own, on its way back into the face you opened it from
+            if (trip != null && trip.flying()) alpha = 0f
+            val c = collapse()
+            val e = 1f - (1f - c) * (1f - c)
+            val w = size.width
+            val h = size.height
+            val side = minOf(w, h)
+            val left = androidx.compose.ui.util.lerp(0f, (w - side) / 2f, e)
+            val top = androidx.compose.ui.util.lerp(0f, (h - side) / 2f, e)
+            val radius = androidx.compose.ui.util.lerp(32.dp.toPx(), side / 2f, e)
+            shape = GenericShape { _, _ -> addRoundRect(RoundRect(left, top, w - left, h - top, CornerRadius(radius))) }
+            clip = true
+            val scale = androidx.compose.ui.util.lerp(1f, BAR_AVATAR.toPx() / side, e)
+            scaleX = scale
+            scaleY = scale
+            transformOrigin = TransformOrigin.Center
+            translationX = androidx.compose.ui.util.lerp(0f, (BAR_PAD + BAR_AVATAR / 2).toPx() - w / 2f, e)
+            translationY = androidx.compose.ui.util.lerp(0f, HEADER.toPx() / 2f - h / 2f, e)
+        },
+    ) { Bloom(art, bloom.value, birthday = Birthdays.isToday(contact.birthday, today), fade = { 1f - collapse() }) }
+    // the big name itself shrinks and slides into the bar beside the picture
+    Text(
+        contact.name, style = nameStyle, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.width(nameWidth).clearAndSetSemantics { testTag = "card-name" }.graphicsLayer {
+            val c = collapse()
+            val scale = androidx.compose.ui.util.lerp(1f, small, c)
+            transformOrigin = TransformOrigin(0f, 0f)
+            scaleX = scale
+            scaleY = scale
+            alpha = words.value.coerceIn(0f, 1f)
+            translationX = androidx.compose.ui.util.lerp(24.dp.toPx(), BAR_NAME_X.toPx(), c)
+            translationY = androidx.compose.ui.util.lerp(BLOOM_HEIGHT.toPx(), (HEADER.toPx() - size.height * small) / 2f, c) +
+                (1f - words.value) * 24.dp.toPx()
+        },
+    )
+    // once the big Call and Text have gone under the bar, the bar keeps them a thumb away: they grow in as the big
+    // ones tuck under, and go back as they come out
+    if (showActions && number != null) {
+        Row(
+            Modifier.align(Alignment.TopEnd).height(HEADER).padding(end = 8.dp).testTag("bar-actions").graphicsLayer {
+                val t = tucked()
+                alpha = t
+                scaleX = 0.6f + 0.4f * t
+                scaleY = 0.6f + 0.4f * t
+                // they rise into the bar from below, where the big ones went
+                translationY = (1f - t) * 16.dp.toPx()
+            },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(onClick = { haptics.play(Haptic.Tap); actions.message(number) }) { Icon(Icons.Rounded.Sms, "Text") }
+            FilledTonalIconButton(onClick = { haptics.play(Haptic.Send); actions.phoneCall(number) }) { Icon(Icons.Rounded.Call, "Call") }
+        }
+    }
+    }
+}
+
+/** the bar the picture and name go up into, and where they sit in it */
+private val HEADER = 64.dp
+private val BAR_PAD = 20.dp
+private val BAR_AVATAR = 40.dp
+private val BAR_NAME_X = BAR_PAD + BAR_AVATAR + 14.dp
+/** the bar's two buttons and their gaps */
+private val BAR_ACTIONS = 116.dp
+
+/** one of your texts with them, on a line; a tap opens the chat */
+@Composable
+private fun TextRow(text: CardText, onOpen: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val haptics = rememberHaptics()
+    Row(
+        Modifier.fillMaxWidth().clickable { haptics.play(Haptic.Tap); onOpen() }.padding(horizontal = 24.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Sms, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(16.dp))
+        Text(
+            if (text.mine) "You: ${text.body}" else text.body,
+            style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(dayLabel(text.at), style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
     }
 }
 
 /** one call with them: which way it went, when, how long, and its note */
 @Composable
-private fun HistoryRow(entry: CallEntry, note: String?) {
+private fun HistoryRow(entry: CallEntry, note: String?, recording: @Composable () -> Unit = {}) {
     val scheme = MaterialTheme.colorScheme
     val (icon, tint, what) = if (entry.whatsApp) Triple(Icons.Rounded.WifiCalling3, scheme.primary, "WhatsApp call") else when (entry.kind) {
         Kind.Outgoing -> Triple(Icons.Rounded.CallMade, scheme.primary, if (entry.durationSec > 0) CardLines.length(entry.durationSec) else "No answer")
@@ -361,6 +643,7 @@ private fun HistoryRow(entry: CallEntry, note: String?) {
                 Text("${dayLabel(entry.date)}, ${clockTime(entry.date)}", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 Text(what, style = MaterialTheme.typography.labelLarge, color = if (entry.kind == Kind.Missed) scheme.error else scheme.onSurfaceVariant)
             }
+            recording()
             if (note != null) Text(note, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -369,12 +652,35 @@ private fun HistoryRow(entry: CallEntry, note: String?) {
 /** stands for "this card can't pick a picture": they have a photo of their own */
 private const val NO_PICKING = "-"
 
-/** their initial, the drawn portraits and the symbols, in a row running to the card's edges */
+/**
+ * Their initial (or their own small photo), a photo from yours, then the drawn portraits and the symbols, in a row
+ * running to the card's edges. Someone with a small photo of their own gets only that and a photo from yours: a
+ * drawing over a real face would be odd.
+ */
 @Composable
-private fun Picker(contact: Contact, pick: String?, onPick: (String?) -> Unit) {
+private fun Picker(contact: Contact, pick: String?, onPick: (String?) -> Unit, own: CallArt?) {
     val scheme = MaterialTheme.colorScheme
     val haptics = rememberHaptics()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val choose = { key: String? -> if (key != pick) { haptics.play(Haptic.Segment); onPick(key) } }
+    var framing by remember { mutableStateOf<Uri?>(null) }
+    // the phone's own photo picker: on Pixels it searches your Google Photos, people by name too; no permission asked
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> framing = uri }
+    framing?.let { source ->
+        FrameSheet(
+            source,
+            onDone = { square ->
+                framing = null
+                scope.launch {
+                    // a full phone can't keep it: nothing changes, and it says so
+                    val key = withContext(Dispatchers.IO) { runCatching { Picks.savePhoto(context, contact.id, square) }.getOrNull() }
+                    if (key != null) onPick(key) else Toast.makeText(context, "Couldn't keep that photo", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onCancel = { framing = null },
+        )
+    }
     LazyRow(
         // out to the card's edges, past its side margins
         Modifier.layout { measurable, constraints ->
@@ -386,13 +692,36 @@ private fun Picker(contact: Contact, pick: String?, onPick: (String?) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item(key = "initial") {
-            Option("Their initial", pick == null, { choose(null) }) {
-                Box(Modifier.fillMaxSize().background(scheme.primaryContainer), contentAlignment = Alignment.Center) {
-                    Text(contact.name.firstOrNull { it.isLetter() }?.uppercase() ?: "?", style = MaterialTheme.typography.titleLarge, color = scheme.onPrimaryContainer)
+            if (own is CallArt.Small) {
+                Option("Their photo", pick == null, { choose(null) }) {
+                    Image(own.image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+            } else {
+                Option("Their initial", pick == null, { choose(null) }) {
+                    Box(Modifier.fillMaxSize().background(scheme.primaryContainer), contentAlignment = Alignment.Center) {
+                        Text(contact.name.firstOrNull { it.isLetter() }?.uppercase() ?: "?", style = MaterialTheme.typography.titleLarge, color = scheme.onPrimaryContainer)
+                    }
                 }
             }
         }
-        items(Picks.keys, key = { it }) { key ->
+        item(key = "photo") {
+            val framedPick = Picks.isPhoto(pick)
+            // picked, it shows the photo you framed; a tap again frames another
+            Option("From your photos", framedPick, {
+                haptics.play(Haptic.Tap)
+                photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }) {
+                val file = remember(pick) { if (framedPick) Picks.photoUri(context, pick) else null }
+                if (file != null) {
+                    AsyncImage(model = file, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                } else {
+                    Box(Modifier.fillMaxSize().background(scheme.tertiaryContainer), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.AddPhotoAlternate, null, tint = scheme.onTertiaryContainer, modifier = Modifier.size(26.dp))
+                    }
+                }
+            }
+        }
+        if (own !is CallArt.Small) items(Picks.keys, key = { it }) { key ->
             Option(if (key.startsWith("portrait:")) "Drawn portrait" else key.substringAfter(':').replaceFirstChar(Char::uppercase), pick == key, { choose(key) }) {
                 when (val art = Picks.art(key, contact.name)) {
                     is CallArt.Portrait -> Portrait(art.index, Modifier.fillMaxSize())
@@ -426,7 +755,7 @@ private fun Option(label: String, picked: Boolean, onClick: () -> Unit, content:
 
 /** the picture, from a circle in the middle to the full width of the card's top, fading into the card at its foot */
 @Composable
-private fun Bloom(art: CallArt, p: Float) {
+private fun Bloom(art: CallArt, p: Float, birthday: Boolean = false, fade: () -> Float = { 1f }) {
     val page = MaterialTheme.colorScheme.surface
     BoxWithConstraints(Modifier.fillMaxWidth().height(BLOOM_HEIGHT)) {
         val f = p.coerceIn(0f, 1.05f)
@@ -441,11 +770,14 @@ private fun Bloom(art: CallArt, p: Float) {
             Crossfade(art, animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(), label = "picture") { shown ->
                 if (shown is CallArt.Photo) {
                     Image(shown.image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    // on their birthday, a party cap on their head, once the picture has opened out
+                    if (birthday && p >= 0.98f) PhotoCap(shown.image)
                 } else {
                     MadeTop(shown, scale = 1f, colour = 1f, moving = false)
                 }
             }
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to page.copy(alpha = 0.9f * f.coerceIn(0f, 1f)))))
+            // gone by the time it's a small round picture in the bar
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = fade() }.background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to page.copy(alpha = 0.9f * f.coerceIn(0f, 1f)))))
         }
     }
 }
@@ -461,7 +793,7 @@ private fun RowScope.Way(icon: ImageVector, label: String, strong: Boolean, tall
     val enter = remember { Animatable(0.85f) }
     val motion = MaterialTheme.motionScheme
     LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(160L + index * 50L)
+        motionDelay(160L + index * 50L)
         enter.animateTo(1f, motion.fastSpatialSpec())
     }
     Row(
@@ -483,6 +815,59 @@ private fun RowScope.Way(icon: ImageVector, label: String, strong: Boolean, tall
 }
 
 /** rows joined into one rounded block: round at its ends, nearly square where they meet */
+/**
+ * Record their calls: as the setting says, always, or never. The line under it says what that means for them, so
+ * "as the setting says" isn't a guess.
+ */
+@Composable
+internal fun RecordChoiceRow(record: RecordChoice, numbers: List<String>, onRule: (RecordRule?) -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val haptics = rememberHaptics()
+    val rule = numbers.firstNotNullOfOrNull { record.rules[DeliveryRules.last10(it)] }
+    val picked = when (rule) {
+        null -> 0
+        RecordRule.Always -> 1
+        RecordRule.Never -> 2
+    }
+    val number = numbers.firstOrNull().orEmpty()
+    val records = record.mode.wants(number, isContact = true, record.rules)
+    Column(modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.FiberManualRecord, null, tint = if (records) scheme.error else scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("Record their calls", style = MaterialTheme.typography.bodyLarge)
+        }
+        Spacer(Modifier.height(10.dp))
+        SpringSegments(
+            labels = listOf("Follow", "Always", "Never"),
+            selected = picked,
+            onSelect = { i ->
+                if (i != picked) {
+                    haptics.play(Haptic.Segment)
+                    onRule(
+                        when (i) {
+                            1 -> RecordRule.Always
+                            2 -> RecordRule.Never
+                            else -> null
+                        },
+                    )
+                }
+            },
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            when (rule) {
+                null -> if (records) "Your setting records them" else "Your setting doesn't record them"
+                RecordRule.Always -> "Every call records by itself"
+                RecordRule.Never -> "Never records by itself"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+            maxLines = 2,
+        )
+    }
+}
+
 @Composable
 private fun Group(rows: List<@Composable (RoundedCornerShape) -> Unit>) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -527,6 +912,25 @@ object CardLines {
         else -> "Birthday · ${birthday.atYear(2000).format(dayMonth)}"
     }
 
+    /**
+     * When they pick up, from your calls to them that they answered: "Usually picks up in the evening". Only with 5 or
+     * more answered and one part of the day holding at least half of them; their calls to you don't count.
+     */
+    fun bestTime(calls: List<CallEntry>, zone: ZoneId = ZoneId.systemDefault()): String? {
+        val answered = calls.filter { it.kind == Kind.Outgoing && it.durationSec > 0 && !it.whatsApp }
+        if (answered.size < 5) return null
+        val parts = answered.groupingBy { call ->
+            when (Instant.ofEpochMilli(call.date).atZone(zone).hour) {
+                in 5..11 -> "in the morning"
+                in 12..16 -> "in the afternoon"
+                in 17..20 -> "in the evening"
+                else -> "at night"
+            }
+        }.eachCount()
+        val (part, count) = parts.maxBy { it.value }
+        return if (count * 2 >= answered.size) "Usually picks up $part" else null
+    }
+
     /** the last time you two spoke, or tried to: "Talked yesterday · 12 min", "Missed their call today", "You called on Mon, 3 Nov" */
     fun lastTalk(entries: List<CallEntry>, now: Long, zone: ZoneId = ZoneId.systemDefault()): String? {
         val last = entries.maxByOrNull { it.date } ?: return null
@@ -553,3 +957,13 @@ object CardLines {
         else -> "${seconds / 3_600} h ${(seconds % 3_600) / 60} min"
     }
 }
+
+internal object CardSettle {
+    /** how much further the list can scroll down from here, in pixels */
+    fun room(info: LazyListLayoutInfo): Float {
+        val last = info.visibleItemsInfo.lastOrNull() ?: return 0f
+        if (last.index < info.totalItemsCount - 1) return Float.MAX_VALUE
+        return (last.offset + last.size + info.afterContentPadding - info.viewportEndOffset).toFloat().coerceAtLeast(0f)
+    }
+}
+

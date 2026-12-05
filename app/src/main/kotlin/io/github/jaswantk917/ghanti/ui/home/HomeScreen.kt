@@ -1,5 +1,16 @@
 package io.github.jaswantk917.ghanti.ui.home
 
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
+import io.github.jaswantk917.ghanti.ui.util.motionDelay
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import io.github.jaswantk917.ghanti.data.Birthdays
+import java.time.LocalDate
+import androidx.compose.runtime.CompositionLocalProvider
+import io.github.jaswantk917.ghanti.ui.components.LocalBirthdays
 import io.github.jaswantk917.ghanti.data.CallEntry
 import io.github.jaswantk917.ghanti.data.LocalPictures
 
@@ -163,6 +174,8 @@ import io.github.jaswantk917.ghanti.ui.components.Avatar
 import io.github.jaswantk917.ghanti.ui.components.AvatarHint
 import io.github.jaswantk917.ghanti.ui.components.MemoSheet
 import io.github.jaswantk917.ghanti.ui.components.pressMorph
+import io.github.jaswantk917.ghanti.data.RecordChoice
+import io.github.jaswantk917.ghanti.data.RecordRule
 import io.github.jaswantk917.ghanti.ui.components.springPick
 import io.github.jaswantk917.ghanti.ui.util.Haptic
 import io.github.jaswantk917.ghanti.ui.util.clockTime
@@ -189,7 +202,7 @@ interface HomeActions : ContactCardActions {
     /** null: ask which number again */
     fun setUsual(contactId: Long, number: String?)
     /** auto-record this contact's calls, or stop */
-    override fun setRecord(numbers: List<String>, on: Boolean)
+    override fun setRecordRule(numbers: List<String>, rule: RecordRule?)
     fun saveMemo(number: String, at: Long, label: String?, note: String)
     fun delete(row: RecentRow)
     fun keypad()
@@ -216,8 +229,17 @@ data class Setup(val isPhoneApp: Boolean, val screensCalls: Boolean, val readsNo
 private val tabs = listOf("Recents", "Contacts")
 
 @Composable
-/** [recording]: the numbers whose calls record by themselves, or null when you don't pick people */
-fun HomeScreen(state: HomeState, setup: Setup, expecting: List<Signal>, usual: Map<Long, String>, actions: HomeActions, recording: Set<String>? = null, hiddenFaces: Set<String> = emptySet(), strangersRingUntil: Long = 0L) {
+/** [record]: everyone's record rules and the setting, or null without Tring++ */
+fun HomeScreen(state: HomeState, setup: Setup, expecting: List<Signal>, usual: Map<Long, String>, actions: HomeActions, record: RecordChoice? = null, hiddenFaces: Set<String> = emptySet(), strangersRingUntil: Long = 0L) {
+    val today = LocalDate.now()
+    val birthdays = remember(state.contacts, today) { state.contacts.filter { Birthdays.isToday(it.birthday, today) }.map { it.id }.toSet() }
+    CompositionLocalProvider(LocalBirthdays provides birthdays) {
+        HomeBody(state, setup, expecting, usual, actions, record, hiddenFaces, strangersRingUntil)
+    }
+}
+
+@Composable
+private fun HomeBody(state: HomeState, setup: Setup, expecting: List<Signal>, usual: Map<Long, String>, actions: HomeActions, record: RecordChoice?, hiddenFaces: Set<String>, strangersRingUntil: Long) {
     val pager = rememberPagerState { tabs.size }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -326,7 +348,7 @@ fun HomeScreen(state: HomeState, setup: Setup, expecting: List<Signal>, usual: M
                     }
                 } else {
                     val searchDp = with(density) { searchHeight.toDp() }
-                    ContactsPage(state.contacts, query, usual, contactsList, PaddingValues(top = headerHeight + searchDp - 8.dp, bottom = navBottom + 112.dp), actions, recording)
+                    ContactsPage(state.contacts, query, usual, contactsList, PaddingValues(top = headerHeight + searchDp - 8.dp, bottom = navBottom + 112.dp), actions, record)
                 }
             }
             // slides in with the Contacts page and tucks under the header as you scroll down
@@ -653,12 +675,13 @@ private fun Faces(people: List<Suggested>, modifier: Modifier = Modifier, onCall
             people.forEach { person ->
                 key(person.number) {
                     val interaction = remember { MutableInteractionSource() }
+                    val faceKey = "face:" + person.number
+                    val faceAt = remember { mutableStateOf<LayoutCoordinates?>(null) }
                     Box {
                         Column(
                             Modifier
                                 .width(slot)
                                 .pressScale(interaction, 0.92f)
-                                .clip(RoundedCornerShape(20.dp))
                                 .combinedClickable(
                                     interactionSource = interaction,
                                     indication = null,
@@ -670,8 +693,8 @@ private fun Faces(people: List<Suggested>, modifier: Modifier = Modifier, onCall
                                 .padding(horizontal = 4.dp, vertical = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Box {
-                                Avatar(person.name, person.photo, person.number, size = 56.dp, picture = LocalPictures.current.of(person.contactId, person.number))
+                            Box(Modifier.onGloballyPositioned { faceAt.value = it }.graphicsLayer { if (CardOrigin.away == faceKey) alpha = 0f }) {
+                                Avatar(person.name, person.photo, person.number, size = 56.dp, picture = LocalPictures.current.of(person.contactId, person.number), birthday = person.birthday)
                                 if (person.birthday) BirthdayCake(Modifier.align(Alignment.BottomEnd).offset(x = 6.dp, y = 4.dp))
                             }
                             Spacer(Modifier.height(6.dp))
@@ -689,7 +712,12 @@ private fun Faces(people: List<Suggested>, modifier: Modifier = Modifier, onCall
                             DropdownMenuItem(
                                 text = { Text(if (saved) "Contact info" else "Add to contacts") },
                                 leadingIcon = { Icon(if (saved) Icons.Rounded.Person else Icons.Rounded.PersonAdd, null) },
-                                onClick = { haptics.play(Haptic.Tap); menuFor = null; onInfo(person) },
+                                onClick = {
+                                    haptics.play(Haptic.Tap)
+                                    menuFor = null
+                                    if (saved) CardOrigin.start(faceKey, faceAt.value)
+                                    onInfo(person)
+                                },
                             )
                             DropdownMenuItem(
                                 text = { Text("Don't suggest") },
@@ -711,7 +739,7 @@ internal fun BirthdayCake(modifier: Modifier = Modifier, size: Dp = 24.dp) {
     val pop = remember { Animatable(0f) }
     val tilt = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        delay(250)
+        motionDelay(250)
         pop.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
         repeat(2) {
             tilt.animateTo(-12f, tween(90))
@@ -763,8 +791,9 @@ private fun RecentItem(row: RecentRow, open: Boolean, onToggle: () -> Unit, onMe
         modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(if (open) scheme.surfaceContainer else Color.Transparent),
+            // the open row's shade comes and goes with the opening, not in one frame; rounded, not clipping the
+            // row: a birthday cap may stand above its picture
+            .rowShade(open),
     ) {
         Row(
             Modifier
@@ -780,11 +809,17 @@ private fun RecentItem(row: RecentRow, open: Boolean, onToggle: () -> Unit, onMe
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // the face opens the contact, or saves a stranger as one
+            val faceKey = "recent:" + row.group.number
+            val faceAt = remember { mutableStateOf<LayoutCoordinates?>(null) }
             Avatar(
                 name = row.name, photo = row.photo, seed = row.group.number, size = 48.dp,
                 picture = if (row.name != null) LocalPictures.current.of(number = row.group.number) else null,
+                birthday = row.contactId != null && row.contactId in LocalBirthdays.current,
                 hint = label?.let(::hintFor) ?: guess?.let { if (it.ride) AvatarHint.Ride else AvatarHint.Delivery } ?: AvatarHint.None,
                 modifier = Modifier
+                    .onGloballyPositioned { faceAt.value = it }
+                    // its picture is up in the card just now
+                    .graphicsLayer { if (CardOrigin.away == faceKey) alpha = 0f }
                     .pressScale(face, 0.88f)
                     .clip(CircleShape)
                     .combinedClickable(
@@ -793,7 +828,7 @@ private fun RecentItem(row: RecentRow, open: Boolean, onToggle: () -> Unit, onMe
                         enabled = row.contactId != null || row.group.number.isNotBlank(),
                         onClick = {
                             haptics.play(Haptic.Tap)
-                            row.contactId?.let(actions::openContact) ?: actions.addContact(row.group.number)
+                            row.contactId?.let { CardOrigin.start(faceKey, faceAt.value); actions.openContact(it) } ?: actions.addContact(row.group.number)
                         },
                     ),
             )
@@ -848,7 +883,7 @@ private fun RecentItem(row: RecentRow, open: Boolean, onToggle: () -> Unit, onMe
             }
         }
         AnimatedVisibility(open, enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()), exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())) {
-            Column(Modifier.padding(bottom = 12.dp)) {
+            Column(Modifier.padding(bottom = 12.dp).inViewOnOpen()) {
                 Column(Modifier.padding(start = 70.dp, end = 12.dp)) {
                     // titled by who it was, so the number moves down here
                     if (row.name == null && label != null && row.group.number.isNotBlank()) {
@@ -997,7 +1032,7 @@ private fun ContactsPage(
     list: androidx.compose.foundation.lazy.LazyListState,
     padding: PaddingValues,
     actions: HomeActions,
-    recording: Set<String>?,
+    record: RecordChoice?,
 ) {
     val haptics = rememberHaptics()
     var open by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -1049,7 +1084,7 @@ private fun ContactsPage(
                     item(key = "letter-$letter-${contact.id}") { DayHeader(letter.toString()) }
                 }
                 item(key = contact.id) {
-                    ContactItem(contact, open == contact.id, onToggle = { open = if (open == contact.id) null else contact.id }, actions = actions, recording = recording, modifier = Modifier.animateItem())
+                    ContactItem(contact, open == contact.id, onToggle = { open = if (open == contact.id) null else contact.id }, actions = actions, record = record, modifier = Modifier.animateItem())
                 }
             }
         }
@@ -1160,7 +1195,7 @@ private fun Favorites(favorites: List<Contact>, usual: Map<Long, String>, onTap:
                     .combinedClickable(interactionSource = interaction, indication = null, onClick = { onTap(c) }, onLongClick = { onHold(c) }),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Avatar(c.name, c.photo, c.id.toString(), size = 64.dp, picture = LocalPictures.current.of(c.id))
+                Avatar(c.name, c.photo, c.id.toString(), size = 64.dp, picture = LocalPictures.current.of(c.id), birthday = c.id in LocalBirthdays.current)
                 Spacer(Modifier.height(6.dp))
                 Text(c.name.substringBefore(' '), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (c.numbers.size > 1) {
@@ -1212,13 +1247,12 @@ private fun ContactSearch(query: String, onQuery: (String) -> Unit, backdrop: Co
 private val FADE_STRIP = 12.dp
 
 @Composable
-private fun ContactItem(contact: Contact, open: Boolean, onToggle: () -> Unit, actions: HomeActions, recording: Set<String>?, modifier: Modifier = Modifier) {
+private fun ContactItem(contact: Contact, open: Boolean, onToggle: () -> Unit, actions: HomeActions, record: RecordChoice?, modifier: Modifier = Modifier) {
     val haptics = rememberHaptics()
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     Column(
-        modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(24.dp))
-            .background(if (open) scheme.surfaceContainer else Color.Transparent),
+        modifier.fillMaxWidth().padding(horizontal = 8.dp).rowShade(open),
     ) {
         Row(
             Modifier.fillMaxWidth().pressScale(interaction, 0.98f)
@@ -1227,16 +1261,26 @@ private fun ContactItem(contact: Contact, open: Boolean, onToggle: () -> Unit, a
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val face = remember { MutableInteractionSource() }
+            val faceKey = "contact:" + contact.id
+            val faceAt = remember { mutableStateOf<LayoutCoordinates?>(null) }
             Avatar(
                 contact.name, contact.photo, contact.id.toString(), size = 44.dp, picture = LocalPictures.current.of(contact.id),
-                modifier = Modifier.pressScale(face, 0.88f).clip(CircleShape)
-                    .combinedClickable(interactionSource = face, indication = null, onClick = { haptics.play(Haptic.Tap); actions.openContact(contact.id) }),
+                birthday = contact.id in LocalBirthdays.current,
+                modifier = Modifier
+                    .onGloballyPositioned { faceAt.value = it }
+                    .graphicsLayer { if (CardOrigin.away == faceKey) alpha = 0f }
+                    .pressScale(face, 0.88f).clip(CircleShape)
+                    .combinedClickable(interactionSource = face, indication = null, onClick = {
+                        haptics.play(Haptic.Tap)
+                        CardOrigin.start(faceKey, faceAt.value)
+                        actions.openContact(contact.id)
+                    }),
             )
             Spacer(Modifier.width(14.dp))
             Text(contact.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         }
         AnimatedVisibility(open, enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()), exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())) {
-            Column(Modifier.padding(start = 66.dp, end = 8.dp, bottom = 8.dp)) {
+            Column(Modifier.padding(start = 66.dp, end = 8.dp, bottom = 8.dp).inViewOnOpen()) {
                 contact.numbers.forEach { n ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(
@@ -1256,19 +1300,40 @@ private fun ContactItem(contact: Contact, open: Boolean, onToggle: () -> Unit, a
                         ) { Icon(Icons.Rounded.Call, "Call") }
                     }
                 }
-                if (recording != null && contact.numbers.isNotEmpty()) {
-                    val on = contact.numbers.any { DeliveryRules.last10(it.number) in recording }
-                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.FiberManualRecord, null, tint = if (on) scheme.error else scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text("Record calls", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                        Switch(on, onCheckedChange = { next ->
-                            haptics.play(if (next) Haptic.ToggleOn else Haptic.ToggleOff)
-                            actions.setRecord(contact.numbers.map { it.number }, next)
-                        })
-                    }
+                if (record != null && contact.numbers.isNotEmpty()) {
+                    RecordChoiceRow(record, contact.numbers.map { it.number }, onRule = { actions.setRecordRule(contact.numbers.map { it.number }, it) }, Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp, bottom = 4.dp))
                 }
             }
         }
     }
 }
+
+/** an open row's rounded shade, fading in with the opening and out as fast as it folds */
+@Composable
+private fun Modifier.rowShade(open: Boolean): Modifier {
+    val colour = MaterialTheme.colorScheme.surfaceContainer
+    val motion = MaterialTheme.motionScheme
+    val shade = animateFloatAsState(if (open) 1f else 0f, if (open) motion.defaultEffectsSpec() else motion.fastEffectsSpec(), label = "shade")
+    return drawBehind {
+        if (shade.value > 0f) drawRoundRect(colour.copy(alpha = colour.alpha * shade.value), cornerRadius = CornerRadius(24.dp.toPx()))
+    }
+}
+
+/**
+ * A row opening near the bottom scrolls up as it opens, so its buttons end up above the keypad button rather than
+ * under it. Asked once, for the size it's opening to.
+ */
+@Composable
+private fun Modifier.inViewOnOpen(): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    var asked by remember { mutableStateOf(false) }
+    val room = with(LocalDensity.current) { 96.dp.toPx() }
+    return bringIntoViewRequester(requester).onPlaced { coords ->
+        if (!asked) {
+            asked = true
+            scope.launch { requester.bringIntoView(Rect(0f, 0f, coords.size.width.toFloat(), coords.size.height + room)) }
+        }
+    }
+}
+

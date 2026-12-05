@@ -51,6 +51,25 @@ import io.github.jaswantk917.ghanti.ui.util.Haptic
 import io.github.jaswantk917.ghanti.ui.util.rememberHaptics
 import kotlinx.coroutines.delay
 
+/** Of every player on screen (Recents, a contact's card), the one sounding, so starting another pauses it. Main thread only. */
+internal object OnePlaying {
+    private var owner: Any? = null
+    private var pause: (() -> Unit)? = null
+
+    fun start(who: Any, pauseIt: () -> Unit) {
+        if (owner !== who) pause?.invoke()
+        owner = who
+        pause = pauseIt
+    }
+
+    fun stopped(who: Any) {
+        if (owner === who) {
+            owner = null
+            pause = null
+        }
+    }
+}
+
 /**
  * The one recording playing in Recents, held by the page rather than the row: a row scrolled off
  * the list is dropped, and the sound used to go with it.
@@ -70,8 +89,19 @@ internal class RecentsPlayback(private val context: Context) {
 
     fun toggle(recording: CallRecording) {
         val p = playerFor(recording) ?: return
-        if (p.isPlaying) p.pause() else p.start()
+        if (p.isPlaying) {
+            p.pause()
+        } else {
+            // a recording playing elsewhere (Recents under a contact's card) pauses first
+            OnePlaying.start(this) { pause() }
+            p.start()
+        }
         playing = p.isPlaying
+    }
+
+    private fun pause() {
+        player?.takeIf { it.isPlaying }?.pause()
+        playing = false
     }
 
     fun seek(recording: CallRecording, to: Int) {
@@ -86,6 +116,7 @@ internal class RecentsPlayback(private val context: Context) {
     }
 
     fun stop() {
+        OnePlaying.stopped(this)
         player?.release()
         player = null
         id = null

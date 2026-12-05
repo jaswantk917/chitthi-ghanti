@@ -1,5 +1,10 @@
 package io.github.jaswantk917.ghanti.ui.incall
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import java.time.LocalDate
+import io.github.jaswantk917.ghanti.data.Birthdays
+import io.github.jaswantk917.ghanti.ui.components.PhotoCap
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.offset
 import android.telecom.CallAudioState
@@ -48,6 +53,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
@@ -69,11 +75,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.blur.BlurRadiusSpec
 import androidx.compose.ui.graphics.blur.BlurStop
@@ -171,14 +183,17 @@ internal fun PhotoPage(
     // a call ringing over this one: the lights go down on this page, and up on the new caller's card
     val dim by animateFloatAsState(if (others.any { it.phase == Phase.Ringing } && !ended) 0.5f else 0f, motion.slowEffectsSpec(), label = "dim")
 
+    // how far down the photo the page's bottom is: it changes as the words climb, and only the veil follows it
+    val reach = remember { mutableIntStateOf(0) }
     BoxWithConstraints(Modifier.fillMaxSize().background(scheme.surface)) {
         // the button block's width: the page less its side margins
         val width = maxWidth - 48.dp
+        val pageHeight = maxHeight
         Layout(
             contents = listOf(
                 {
                     Box {
-                        Hero(art, scale = zoom * breath.value * (1.06f - 0.06f * enter.value), colour = colour, alpha = shown.value.coerceIn(0f, 1f), moving = waiting)
+                        Hero(art, scale = zoom * breath.value * (1.06f - 0.06f * enter.value), colour = colour, alpha = shown.value.coerceIn(0f, 1f), moving = waiting, pageHeight = pageHeight, reach = { reach.intValue }, birthday = Birthdays.isToday(call.person?.birthday, LocalDate.now()))
                         Box(Modifier.matchParentSize().graphicsLayer { alpha = dim }.background(scheme.surface))
                     }
                 },
@@ -226,6 +241,7 @@ internal fun PhotoPage(
                         Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { hints() }
                         Spacer(Modifier.height(24.dp))
                         val reserve = max(sizes(width).big, LOCKED_HEIGHT)
+                        Box(Modifier.fillMaxWidth().heightIn(min = reserve)) {
                         AnimatedContent(
                             targetState = mode,
                             modifier = Modifier.fillMaxWidth().heightIn(min = reserve),
@@ -244,6 +260,23 @@ internal fun PhotoPage(
                                 Mode.Ended -> if (LocalDropped.current) DroppedOffer(call) else Spacer(Modifier.height(1.dp))
                             }
                         }
+                        // one big round button for the whole call, at the same spot ringing and talking: Answer, and
+                        // answered, the same button turns red as its handset tips down into End. The rest changes around it
+                        val answering = when {
+                            mode == Mode.Incoming && !locked -> true
+                            mode == Mode.Controls -> false
+                            else -> null
+                        }
+                        var lastAnswering by remember { mutableStateOf(answering ?: true) }
+                        if (answering != null) lastAnswering = answering
+                        androidx.compose.animation.AnimatedVisibility(
+                            answering != null,
+                            modifier = Modifier.align(Alignment.BottomEnd),
+                            enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.8f),
+                            // ending, it sinks away
+                            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.8f),
+                        ) { MorphRound(call, lastAnswering, sizes(width).big) }
+                        }
                         Spacer(Modifier.height(28.dp))
                     }
                 },
@@ -257,10 +290,14 @@ internal fun PhotoPage(
             // the photo is square at the top; when the words climb higher (a short phone, the keypad open),
             // it slides up with them so its faded edge stays behind the name instead of the name sitting on the photo
             val side = width
-            val heroTop = min(0, top + OVERLAP.roundToPx() - side)
-            // the photo's square is at the top of it; the rest reaches down behind the words to the bottom of the page
-            val hero = heroes.first().measure(Constraints.fixed(width, maxOf(side, height - heroTop)))
+            // the photo's square is at the top of it; the rest reaches down behind the words to the bottom of the page.
+            // It's measured once at the tallest it can need and only moves: resized as the keypad slid in, the blur
+            // was redone over the whole photo every frame, 250 ms and more a frame (user, 12-04: "the ui lags a lot")
+            val tallest = height + maxOf(0, side - OVERLAP.roundToPx())
+            val heroTop = min(0, top + OVERLAP.roundToPx() - side).coerceAtLeast(height - tallest)
+            val hero = heroes.first().measure(Constraints.fixed(width, tallest))
             layout(width, height) {
+                reach.intValue = height - heroTop
                 hero.place(0, heroTop)
                 content.place(0, top)
             }
@@ -284,17 +321,27 @@ private val OVERLAP = 96.dp
 private val LOCKED_HEIGHT = 48.dp + 20.dp + 88.dp
 
 @Composable
-private fun Hero(art: CallArt, scale: Float, colour: Float, alpha: Float, moving: Boolean) {
+private fun Hero(art: CallArt, scale: Float, colour: Float, alpha: Float, moving: Boolean, pageHeight: Dp, reach: () -> Int, birthday: Boolean = false) {
     val page = MaterialTheme.colorScheme.surface
     // where the phone can blur (Pixels, by default), the photo's lower half goes soft and carries on down the
     // page behind the name and the buttons: under the square is its own reflection, blurred past recognising,
     // so the colours run on unbroken. Elsewhere the colour alone fades the square into the page
     val blur = LocalBlur.current
-    BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { clip = true; this.alpha = alpha }) {
+    // once it's still, drawn whole into its own layer: the blur is worked out inside it, where nothing moves, so
+    // sliding the photo up with the words moves a finished picture instead of blurring it again every frame. While
+    // it breathes (ringing, connecting) it's redrawn every frame anyway, and the layer would only add to that
+    BoxWithConstraints(
+        Modifier.fillMaxSize().graphicsLayer {
+            clip = true
+            this.alpha = alpha
+            compositingStrategy = if (moving) CompositingStrategy.Auto else CompositingStrategy.Offscreen
+        },
+    ) {
         val side = maxWidth
         val total = maxHeight
-        // where the square ends, as a share of the whole
+        // where the square ends, and the page's bottom when the photo sits at the top, as shares of the whole
         val square = (side / total).coerceIn(0f, 1f)
+        val bottom = (pageHeight / total).coerceIn(square, 1f)
         val picture: @Composable (Modifier) -> Unit = { modifier ->
             Box(modifier.clipToBounds()) {
                 if (art is CallArt.Photo) {
@@ -316,38 +363,67 @@ private fun Hero(art: CallArt, scale: Float, colour: Float, alpha: Float, moving
             }
         }
         if (blur) {
-            Box(Modifier.fillMaxSize().melt(square)) {
+            val stops = meltStops(square, bottom)
+            // the soft part is worked out on a sixteenth of the pixels and stretched back: blurred that far it's only
+            // colours, so it looks the same. At full size it was blurred again every frame while the photo breathes,
+            // 450 ms of the GPU a frame on the Realme (user, 12-04: "waiting screen still has the problem")
+            Box(Modifier.fillMaxSize().shrunk(SHRINK, Modifier.melt(stops, shrink = SHRINK))) {
                 picture(Modifier.size(side))
                 // mirrored, its top edge is the square's bottom edge: no seam under the blur
                 picture(Modifier.offset(y = side).size(side).graphicsLayer { scaleY = -1f })
                 if (total > side * 2) picture(Modifier.offset(y = side * 2).size(side))
             }
+            // the face stays full size: a sharp copy of the top of the square over the soft one, giving way to it
+            // where the blur is past showing any detail, and ending there: the full-size blur costs the most lower down
+            val sharp = side * SHARP_TO
+            Box(
+                Modifier.fillMaxWidth().height(sharp)
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(Brush.verticalGradient(0f to Color.Black, GIVE_WAY / SHARP_TO to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+                    }
+                    .melt(stops, share = sharp / total),
+            ) {
+                // the whole square, cut off by the layer: squeezed into it, the photo was cropped again and sat higher
+                picture(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).size(side))
+            }
         } else {
             picture(Modifier.size(side))
         }
+        // on their birthday, a party cap on the head the phone finds, breathing with the photo
+        if (birthday && art is CallArt.Photo) {
+            Box(Modifier.size(side).graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0.5f, 0.4f) }) {
+                PhotoCap(art.image)
+            }
+        }
         // the photo melts into the page; most of the change happens late, so the face stays clear. With the blur
-        // carrying the colours on, the page's colour only veils them, a little more where the words and buttons sit
+        // carrying the colours on, the page's colour only veils them, a little more where the words and buttons sit.
+        // The veil ends at the page's bottom wherever the photo sits; it's only drawn, so following it costs nothing
         Box(
-            Modifier.fillMaxSize().background(
-                if (blur) {
-                    Brush.verticalGradient(
+            Modifier.fillMaxSize().drawBehind {
+                val end = reach().toFloat().coerceAtLeast(size.width)
+                val sq = size.width / end
+                val stops = if (blur) {
+                    arrayOf(
                         0f to Color.Transparent,
-                        square * 0.5f to Color.Transparent,
-                        square * 0.72f to page.copy(alpha = 0.3f),
-                        square to page.copy(alpha = 0.5f),
+                        sq * 0.5f to Color.Transparent,
+                        sq * 0.72f to page.copy(alpha = 0.3f),
+                        sq to page.copy(alpha = 0.5f),
                         1f to page.copy(alpha = 0.72f),
                     )
                 } else {
-                    Brush.verticalGradient(
+                    arrayOf(
                         0f to Color.Transparent,
-                        square * 0.5f to Color.Transparent,
-                        square * 0.72f to page.copy(alpha = 0.45f),
-                        square * 0.88f to page.copy(alpha = 0.86f),
-                        square to page,
+                        sq * 0.5f to Color.Transparent,
+                        sq * 0.72f to page.copy(alpha = 0.45f),
+                        sq * 0.88f to page.copy(alpha = 0.86f),
+                        sq to page,
                         1f to page,
                     )
-                },
-            ),
+                }
+                drawRect(Brush.verticalGradient(*stops, startY = 0f, endY = end))
+            },
         )
         // the clock and battery stay readable over a busy photo
         Box(
@@ -359,15 +435,55 @@ private fun Hero(art: CallArt, scale: Float, colour: Float, alpha: Float, moving
 /**
  * Sharp down past the middle of the square, then softer and softer: eased in, so the chin stays crisp and
  * the square's bottom is a haze. Past it ([square] is where it ends, as a share of the height) the blur
- * keeps growing a little and holds, so the reflection under it never comes into focus.
+ * keeps growing a little, a third of the way to the page's bottom ([bottom]), and holds, so the reflection
+ * under it never comes into focus.
  */
-private fun Modifier.melt(square: Float) = blur {
-    blurRadiusSpec = BlurRadiusSpec.verticalGradient(
-        listOf(BlurStop(0f, 0.dp), BlurStop(MELT_FROM * square, 0.dp)) +
-            listOf(0.2f, 0.4f, 0.6f, 0.8f, 1f).map { f -> BlurStop((MELT_FROM + (1f - MELT_FROM) * f) * square, (MELT_RADIUS * f * f * f).dp) } +
-            listOf(BlurStop((square + (1f - square) * 0.3f).coerceAtMost(1f), HELD_RADIUS.dp), BlurStop(1f, HELD_RADIUS.dp)),
-    )
+private fun meltStops(square: Float, bottom: Float): List<Pair<Float, Float>> =
+    listOf(0f to 0f, MELT_FROM * square to 0f) +
+        listOf(0.2f, 0.4f, 0.6f, 0.8f, 1f).map { f -> (MELT_FROM + (1f - MELT_FROM) * f) * square to MELT_RADIUS * f * f * f } +
+        listOf((square + (bottom - square) * 0.3f).coerceAtMost(1f) to HELD_RADIUS, 1f to HELD_RADIUS)
+
+/**
+ * The melt's [stops] (where, as a share of the whole picture's height, and how soft in dp) on a layer that holds
+ * only the top [share] of the picture, drawn [shrink] times smaller than it shows.
+ */
+private fun Modifier.melt(stops: List<Pair<Float, Float>>, share: Float = 1f, shrink: Int = 1): Modifier {
+    val inside = stops.filter { it.first < share }
+    // where the layer ends, the softness there, between the stops either side of it
+    val end = stops.firstOrNull { it.first >= share }?.let { next ->
+        val last = inside.last()
+        share to last.second + (next.second - last.second) * (share - last.first) / (next.first - last.first)
+    }
+    val spec = BlurRadiusSpec.verticalGradient((inside + listOfNotNull(end)).map { (at, radius) -> BlurStop(at / share, (radius / shrink).dp) })
+    return blur { blurRadiusSpec = spec }
 }
+
+/**
+ * The content laid out full size but drawn [by] times smaller into its own layer, which [effect] works on at that
+ * size, and the layer stretched back over the whole box.
+ */
+private fun Modifier.shrunk(by: Int, effect: Modifier) = this
+    .layout { measurable, constraints ->
+        val small = measurable.measure(Constraints.fixed((constraints.maxWidth + by - 1) / by, (constraints.maxHeight + by - 1) / by))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            small.placeWithLayer(0, 0) {
+                scaleX = by.toFloat()
+                scaleY = by.toFloat()
+                transformOrigin = TransformOrigin(0f, 0f)
+            }
+        }
+    }
+    .then(effect)
+    .layout { measurable, constraints ->
+        val full = measurable.measure(Constraints.fixed(constraints.maxWidth * by, constraints.maxHeight * by))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            full.placeWithLayer(0, 0) {
+                scaleX = 1f / by
+                scaleY = 1f / by
+                transformOrigin = TransformOrigin(0f, 0f)
+            }
+        }
+    }
 
 // the face sits around 40% down a contact photo and the chin near 65%: the blur starts at half and is
 // still under 2 dp at the chin
@@ -375,6 +491,12 @@ private const val MELT_FROM = 0.5f
 private const val MELT_RADIUS = 36f
 // what the reflection under the square is blurred to: colours, no shapes
 private const val HELD_RADIUS = 56f
+// how much smaller the soft layer is drawn, each way
+private const val SHRINK = 4
+// how far down the square the sharp copy starts giving way to the soft one (the blur is under 5 dp there), and
+// where it's gone (18 dp)
+private const val GIVE_WAY = 0.75f
+private const val SHARP_TO = 0.9f
 
 /** the button block's sizes from its width: three columns of pills on the left, a big circle on the right */
 private class Sizes(val big: Dp, val pill: Dp, val tall: Dp, val small: Dp, val gap: Dp, val column: Dp)
@@ -410,7 +532,8 @@ private fun PhotoControls(call: CallUi, actions: List<CallAction>) {
                 }
             }
             Spacer(Modifier.width(SPLIT))
-            BigRound(Icons.Rounded.CallEnd, "End call", DeclineRed, s.big) { haptics.play(Haptic.Delete); Calls.hangUp(call.call) }
+            // the big round button is drawn over this room, the same one that answered
+            Spacer(Modifier.size(s.big))
         }
     }
 }
@@ -440,7 +563,6 @@ private fun PhotoIncoming(call: CallUi, locked: Boolean, onMessage: () -> Unit) 
                 SwipeToAnswer(onAnswer = { Calls.answer(call.call) }, onDecline = { Calls.decline(call.call) })
             }
         } else {
-            val bob = rememberInfiniteTransition(label = "bob").animateFloat(0f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "bob")
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val s = sizes(maxWidth)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -456,20 +578,39 @@ private fun PhotoIncoming(call: CallUi, locked: Boolean, onMessage: () -> Unit) 
                         }
                     }
                     Spacer(Modifier.width(SPLIT))
-                    BigRound(
-                        Icons.Rounded.Call, "Answer", AnswerGreen, s.big,
-                        Modifier.graphicsLayer { translationY = -6.dp.toPx() * bob.value },
-                    ) { haptics.play(Haptic.Success); Calls.answer(call.call) }
+                    // the big round Answer is drawn over this room, and stays to become End
+                    Spacer(Modifier.size(s.big))
                 }
             }
         }
     }
 }
 
+/**
+ * The call's big round button, ringing and talking alike: green with the handset up to answer (bobbing as it
+ * rings), and once answered the same button warms to red as the handset tips down 135° into End.
+ */
+@Composable
+private fun MorphRound(call: CallUi, answering: Boolean, size: Dp) {
+    val haptics = rememberHaptics()
+    val motion = MaterialTheme.motionScheme
+    val colour by animateColorAsState(if (answering) AnswerGreen else DeclineRed, motion.slowEffectsSpec(), label = "round colour")
+    val tip by animateFloatAsState(if (answering) 0f else 135f, motion.slowSpatialSpec(), label = "handset")
+    val bob = rememberInfiniteTransition(label = "bob").animateFloat(0f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "bob")
+    val bobbing by animateFloatAsState(if (answering) 1f else 0f, motion.defaultSpatialSpec(), label = "bobbing")
+    BigRound(
+        Icons.Rounded.Call, if (answering) "Answer" else "End call", colour, size,
+        Modifier.graphicsLayer { translationY = -6.dp.toPx() * bob.value * bobbing },
+        iconModifier = Modifier.graphicsLayer { rotationZ = tip },
+    ) {
+        if (answering) { haptics.play(Haptic.Success); Calls.answer(call.call) } else { haptics.play(Haptic.Delete); Calls.hangUp(call.call) }
+    }
+}
+
 /** the big round button: end while talking, answer while it rings */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun BigRound(icon: ImageVector, label: String, color: Color, size: Dp, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun BigRound(icon: ImageVector, label: String, color: Color, size: Dp, modifier: Modifier = Modifier, iconModifier: Modifier = Modifier, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier
@@ -479,7 +620,7 @@ private fun BigRound(icon: ImageVector, label: String, color: Color, size: Dp, m
             .background(color)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, label, tint = Color.White, modifier = Modifier.size(size * 0.3f)) }
+    ) { Icon(icon, label, tint = Color.White, modifier = iconModifier.size(size * 0.3f)) }
 }
 
 /** a pill as wide as the left column, with its words: decline, or a message */

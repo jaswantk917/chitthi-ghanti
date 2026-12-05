@@ -12,6 +12,7 @@ import io.github.jaswantk917.ghanti.data.FullPhotos
 import io.github.jaswantk917.ghanti.data.Person
 import io.github.jaswantk917.ghanti.screen.Outcome
 import io.github.jaswantk917.ghanti.ui.incall.CallPhotos
+import io.github.jaswantk917.ghanti.ui.incall.Picks
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -191,7 +192,10 @@ object Calls {
 
     /** who the number belongs to, with the picture you picked for them if they have no photo */
     private fun lookup(context: Context, number: String) = Contacts.lookup(context, number)?.let { person ->
-        person.copy(picture = person.contactId?.let { GhantiApp.instance.prefs.pictures.value[it] })
+        val picture = person.contactId?.let { GhantiApp.instance.prefs.pictures.value[it] }
+        // a photo you framed for them on their card stands in for their own (none, or a small one)
+        val framed = Picks.photoUri(context, picture)
+        if (framed != null) person.copy(picture = picture, photo = framed, fullPhoto = framed) else person.copy(picture = picture)
     }
 
     private fun describe(call: Call, person: Person?): CallUi {

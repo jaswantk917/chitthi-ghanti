@@ -16,6 +16,10 @@ data class Settings(
     val blur: Boolean = Build.MANUFACTURER.equals("Google", ignoreCase = true),
     val palette: Palette = Palette.Chitthi,
     val amoled: Boolean = false,
+    /** one Important tab for your chats and the texts that matter */
+    val mergePersonal: Boolean = false,
+    /** with the tabs apart, Personal first: the tab Chitthi opens on */
+    val personalFirst: Boolean = false,
 )
 
 class Prefs(context: Context) {
@@ -31,6 +35,8 @@ class Prefs(context: Context) {
         blur = prefs.getBoolean("blur", Settings().blur),
         palette = Palette.entries.firstOrNull { it.name == prefs.getString("palette", null) } ?: Palette.Chitthi,
         amoled = prefs.getBoolean("amoled", false),
+        mergePersonal = prefs.getBoolean("merge_personal", false),
+        personalFirst = prefs.getBoolean("personal_first", false),
     )
 
     fun update(change: (Settings) -> Settings) {
@@ -43,6 +49,8 @@ class Prefs(context: Context) {
             .putBoolean("blur", next.blur)
             .putString("palette", next.palette.name)
             .putBoolean("amoled", next.amoled)
+            .putBoolean("merge_personal", next.mergePersonal)
+            .putBoolean("personal_first", next.personalFirst)
             .apply()
         state.value = next
     }

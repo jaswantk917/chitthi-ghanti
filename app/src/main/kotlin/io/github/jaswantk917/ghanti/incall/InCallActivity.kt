@@ -1,5 +1,7 @@
 package io.github.jaswantk917.ghanti.incall
 
+import io.github.jaswantk917.chitthi.R
+import android.os.Build
 import io.github.jaswantk917.ghanti.ui.incall.LocalDropped
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
@@ -42,9 +44,11 @@ class InCallActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // leaving, the screen sinks back and fades rather than vanishing: a finished call and a declined ring alike
+        if (Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, R.anim.call_leave)
         handle(intent)
         // back leaves the call running in its notification instead of closing anything
-        onBackPressedDispatcher.addCallback(this) { if (Calls.calls.value.isEmpty()) finishAndRemoveTask() else moveTaskToBack(true) }
+        onBackPressedDispatcher.addCallback(this) { if (Calls.calls.value.isEmpty()) leave() else moveTaskToBack(true) }
         locked.value = keyguard.isKeyguardLocked
         ContextCompat.registerReceiver(
             this, lockChanges,
@@ -100,7 +104,7 @@ class InCallActivity : ComponentActivity() {
                 // a declined ring just goes; a finished call holds "Call ended" for a beat
                 // a dropped call stays up a little longer, offering to call back
                 if (ended != null) delay(if (ended?.dropped == true) 8_000 else 1_300)
-                finishAndRemoveTask()
+                leave()
             }
         }
         if (shown != null) CompositionLocalProvider(LocalDropped provides (primary == null && ended?.dropped == true)) {
@@ -118,6 +122,12 @@ class InCallActivity : ComponentActivity() {
                 locked = locked.value,
             )
         }
+    }
+
+    private fun leave() {
+        finishAndRemoveTask()
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < 34) overridePendingTransition(0, R.anim.call_leave)
     }
 
     companion object {

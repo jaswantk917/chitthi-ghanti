@@ -1,5 +1,8 @@
 package io.github.jaswantk917.ghanti.ui.components
 
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.platform.LocalContext
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -43,15 +46,31 @@ private val avatarShapes = listOf(
 
 enum class AvatarHint { None, Delivery, Ride }
 
+/** the contacts (by id) whose birthday is today, for the cap on their picture in lists */
+val LocalBirthdays = compositionLocalOf { emptySet<Long>() }
+
 /**
  * A contact's photo, the picture picked for them on their card ([picture], a key), or an initial on a
  * playful shape; a stranger with a delivery guess shows a rider instead.
  */
 @Composable
-fun Avatar(name: String?, photo: Uri?, seed: String, modifier: Modifier = Modifier, size: Dp = 48.dp, hint: AvatarHint = AvatarHint.None, picture: String? = null) {
+fun Avatar(name: String?, photo: Uri?, seed: String, modifier: Modifier = Modifier, size: Dp = 48.dp, hint: AvatarHint = AvatarHint.None, picture: String? = null, birthday: Boolean = false) {
+    if (!birthday) return Face(name, photo, seed, modifier, size, hint, picture)
+    // on their birthday a party cap sits on the circle's top-left, tilted; outside the face, so a caller's clip to
+    // the circle doesn't cut it off
+    Box {
+        Face(name, photo, seed, modifier, size, hint, picture)
+        // worn on the head's top-left rather than floating above it: lists keep only a few dp above a picture
+        BirthdayCap(Modifier.align(Alignment.TopStart).offset(x = -size * 0.05f, y = -size * 0.22f), size = size * 0.46f)
+    }
+}
+
+@Composable
+private fun Face(name: String?, photo: Uri?, seed: String, modifier: Modifier, size: Dp, hint: AvatarHint, picture: String?) {
     var failed by remember(photo) { mutableStateOf(false) }
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
-        if (photo != null && !failed) {
+        // a photo you framed for them is only ever picked over no photo or a small one, so it wins
+        if (photo != null && !failed && !Picks.isPhoto(picture)) {
             AsyncImage(
                 model = photo,
                 contentDescription = null,
@@ -68,7 +87,11 @@ fun Avatar(name: String?, photo: Uri?, seed: String, modifier: Modifier = Modifi
 /** the picked picture: a portrait fills the circle, a symbol takes the initial's place; null when none is picked */
 @Composable
 fun Picked(picture: String?, name: String?, seed: String, size: Dp): Unit? =
-    when (val art = Picks.art(picture, name.orEmpty())) {
+    if (Picks.isPhoto(picture)) {
+        val context = LocalContext.current
+        val file = remember(picture) { Picks.photoUri(context, picture) }
+        if (file == null) null else AsyncImage(model = file, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(CircleShape))
+    } else when (val art = Picks.art(picture, name.orEmpty())) {
         is CallArt.Portrait -> Portrait(art.index, Modifier.fillMaxSize().clip(CircleShape))
         is CallArt.Symbol -> Monogram(name, seed, size, AvatarHint.None, art.icon)
         else -> null

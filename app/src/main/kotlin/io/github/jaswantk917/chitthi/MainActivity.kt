@@ -1,5 +1,6 @@
 package io.github.jaswantk917.chitthi
 
+import io.github.jaswantk917.ghanti.ui.util.motionDelay
 import android.widget.Toast
 import io.github.jaswantk917.ghanti.data.rememberPictures
 import io.github.jaswantk917.ghanti.data.LocalPictures
@@ -79,6 +80,8 @@ import io.github.jaswantk917.chitthi.ui.util.LocalBlur
 import io.github.jaswantk917.chitthi.ui.util.rememberHaptics
 import io.github.jaswantk917.chitthi.ui.welcome.WelcomeScreen
 import io.github.jaswantk917.chitthi.work.OtpSweepWorker
+import io.github.jaswantk917.ghanti.CardActions
+import io.github.jaswantk917.ghanti.ui.home.CardHost
 import io.github.jaswantk917.sheet.SaveNumberChoice
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -104,6 +107,8 @@ class MainActivity : ComponentActivity() {
     private var resumed = false
     /** a stranger's number being saved: Tring asks whether it's a new contact or goes to someone you have */
     private var saving by mutableStateOf<String?>(null)
+    /** a saved person's card, over the chat: the same card Ghanti shows */
+    private var cardFor by mutableStateOf<Long?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -176,7 +181,7 @@ class MainActivity : ComponentActivity() {
         else app.inbox.senderForNumber(number).let { push(Route.Thread(it.key, it, text)) }
     }
 
-    /** a saved person opens in Contacts; a stranger's number asks: a new contact, or add it to someone */
+    /** a saved person opens their card (Ghanti's); a stranger's number asks: a new contact, or add it to someone */
     private fun showContact(sender: SenderInfo) {
         if (!sender.key.startsWith("p:")) return
         val number = sender.replyAddresses.firstOrNull() ?: return
@@ -184,11 +189,22 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 contentResolver.query(
                     Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number)),
-                    arrayOf(ContactsContract.PhoneLookup._ID, ContactsContract.PhoneLookup.LOOKUP_KEY), null, null, null,
-                )?.use { c -> if (c.moveToFirst()) ContactsContract.Contacts.getLookupUri(c.getLong(0), c.getString(1)) else null }
+                    arrayOf(ContactsContract.PhoneLookup._ID), null, null, null,
+                )?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }
             }.getOrNull()
         } else null
-        if (saved != null) startActivity(Intent(Intent.ACTION_VIEW, saved)) else saving = number
+        if (saved != null) cardFor = saved else saving = number
+    }
+
+    /** the card's taps, from Chitthi: Text goes to their chat here, not out to another app */
+    private val cardActions by lazy {
+        object : CardActions(this, onLeave = { cardFor = null }) {
+            override fun message(number: String) {
+                cardFor = null
+                val target = app.inbox.senderForNumber(number)
+                if ((stack.lastOrNull() as? Route.Thread)?.key != target.key) push(Route.Thread(target.key, target))
+            }
+        }
     }
 
     /** Play allows SMS access only to the default SMS app, so being it comes before everything else */
@@ -248,6 +264,7 @@ class MainActivity : ComponentActivity() {
         }
         Screens(askForRole)
         SaveNumberChoice(saving, onTap = { haptics.play(Haptic.Tap) }, onClose = { saving = null })
+        cardFor?.let { id -> CardHost(id, cardActions, onDismiss = { cardFor = null }) }
     }
 
     @Composable
@@ -304,7 +321,8 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(leaving, stack.size) {
             if (leaving != null && leaving !in stack) {
-                delay(450)
+                // the leaving page's slide, at the phone's animation speed
+                motionDelay(450)
                 backProgress = 0f
                 leaving = null
             }
@@ -324,7 +342,8 @@ class MainActivity : ComponentActivity() {
                 val scheduledKeys by produceState(emptySet<String>(), scheduleTick) {
                     value = withContext(Dispatchers.IO) { Scheduler.pending().mapTo(HashSet()) { it.senderKey } }
                 }
-                InboxScreen(state, inboxActions, snackbar, scheduledKeys)
+                val tabs by app.prefs.settings.collectAsState()
+                InboxScreen(state, inboxActions, snackbar, scheduledKeys, merge = tabs.mergePersonal, personalFirst = tabs.personalFirst)
             }
 
             var popping by remember { mutableStateOf(false) }
@@ -490,6 +509,7 @@ class MainActivity : ComponentActivity() {
                 onPin = { scope.launch { inbox.setPinned(sender.key, !inbox.isPinned(sender.key)) } },
                 onMarkRead = {},
                 onMove = { scope.launch { inbox.moveTo(sender.key, it) } },
+                merge = app.prefs.settings.value.mergePersonal,
                 onDelete = { scope.launch { if (inbox.deleteSender(sender.key)) pop() } },
             )
         }

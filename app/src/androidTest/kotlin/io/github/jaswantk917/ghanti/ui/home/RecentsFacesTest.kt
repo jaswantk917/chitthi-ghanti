@@ -1,5 +1,6 @@
 package io.github.jaswantk917.ghanti.ui.home
 
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
@@ -81,7 +82,7 @@ class RecentsFacesTest {
     // each face's text is its avatar's letter, then the name
     private fun faces() = rule.onAllNodes(isFace).fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].last().text }
 
-    private fun show(fontScale: Float, rows: List<RecentRow> = recents, actions: HomeActions = NoActions, hidden: () -> Set<String> = { emptySet() }, live: (() -> List<RecentRow>)? = null, pictures: io.github.jaswantk917.ghanti.data.Pictures = io.github.jaswantk917.ghanti.data.Pictures.None) {
+    private fun show(fontScale: Float, rows: List<RecentRow> = recents, actions: HomeActions = NoActions, hidden: () -> Set<String> = { emptySet() }, live: (() -> List<RecentRow>)? = null, pictures: io.github.jaswantk917.ghanti.data.Pictures = io.github.jaswantk917.ghanti.data.Pictures.None, people: List<Contact> = listOf(mummy, asha, ravi) + others + kavya) {
         rule.runOnUiThread {
             // the phone may lock mid-run; the test screen shows over it and keeps the screen on while it's up
             rule.activity.setShowWhenLocked(true)
@@ -94,7 +95,7 @@ class RecentsFacesTest {
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale), io.github.jaswantk917.ghanti.data.LocalPictures provides pictures) {
                 GhantiTheme(amoled = false) {
                     Box(Modifier.requiredWidth(360.dp)) {
-                        HomeScreen(HomeState(loaded = true, recents = live?.invoke() ?: rows, contacts = listOf(mummy, asha, ravi) + others + kavya), Setup(true, true, true, false), emptyList(), emptyMap(), actions, hiddenFaces = hidden())
+                        HomeScreen(HomeState(loaded = true, recents = live?.invoke() ?: rows, contacts = people), Setup(true, true, true, false), emptyList(), emptyMap(), actions, hiddenFaces = hidden())
                     }
                 }
             }
@@ -263,6 +264,43 @@ class RecentsFacesTest {
         assertEquals("a portrait in place of her letter", listOf("Asha Didi"), asha)
     }
 
+    /** a birthday cap pokes above the picture; the row it's in mustn't cut its top off (review 12-04) */
+    @Test
+    fun aBirthdayCapIsWholeOnTheFacesAndRows() {
+        val today = java.time.MonthDay.now()
+        val neha = others[0].copy(birthday = today)
+        val people = listOf(mummy, asha.copy(birthday = today), ravi, neha) + others.drop(1) + kavya
+        val rows = recents.map { if (it.name == "Neha") it.copy(contactId = neha.id) else it }
+        show(1.0f, rows = rows, people = people)
+        rule.mainClock.advanceTimeBy(3_000)
+        rule.waitForIdle()
+        snap("birthday-caps-in-lists")
+        val shot = rule.onRoot().captureToImage().asAndroidBitmap()
+        // the Contacts page beside it is drawn too, off screen: only the caps on screen
+        val caps = rule.onAllNodesWithContentDescription("Birthday cap").fetchSemanticsNodes()
+            .filter { it.positionInRoot.x in 0f..shot.width.toFloat() && it.positionInRoot.y in 0f..shot.height.toFloat() }
+        assertEquals("a cap on Asha's and Neha's faces and on Neha's row", 3, caps.size)
+        caps.forEach { cap ->
+            val left = cap.positionInRoot.x.toInt()
+            val top = cap.positionInRoot.y.toInt()
+            // the cap's top third: its tip and pom-pom, the part a row's edge would cut off
+            val bg = shot.getPixel((left - 6).coerceAtLeast(0), (top + cap.size.height * 0.15f).toInt().coerceIn(0, shot.height - 1))
+            var drawn = 0
+            var all = 0
+            for (y in top.coerceAtLeast(0) until (top + cap.size.height * 0.35f).toInt().coerceAtMost(shot.height)) {
+                for (x in left.coerceAtLeast(0) until (left + cap.size.width).coerceAtMost(shot.width)) {
+                    val p = shot.getPixel(x, y)
+                    val d = kotlin.math.abs(android.graphics.Color.red(p) - android.graphics.Color.red(bg)) +
+                        kotlin.math.abs(android.graphics.Color.green(p) - android.graphics.Color.green(bg)) +
+                        kotlin.math.abs(android.graphics.Color.blue(p) - android.graphics.Color.blue(bg))
+                    if (d > 60) drawn++
+                    all++
+                }
+            }
+            assertTrue("the cap's top is drawn, not cut off: $drawn of $all", drawn > all * 0.08f)
+        }
+    }
+
     @Test
     fun atTextSize13() = check(1.3f, "recents-faces-1.3")
 
@@ -277,7 +315,7 @@ class RecentsFacesTest {
         override fun addContact(number: String) {}
         override fun openContact(id: Long) {}
         override fun setUsual(contactId: Long, number: String?) {}
-        override fun setRecord(numbers: List<String>, on: Boolean) {}
+        override fun setRecordRule(numbers: List<String>, rule: io.github.jaswantk917.ghanti.data.RecordRule?) {}
         override fun saveMemo(number: String, at: Long, label: String?, note: String) {}
         override fun delete(row: RecentRow) {}
         override fun keypad() {}

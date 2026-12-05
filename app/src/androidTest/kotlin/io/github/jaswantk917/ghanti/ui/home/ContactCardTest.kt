@@ -1,5 +1,40 @@
 package io.github.jaswantk917.ghanti.ui.home
 
+import org.junit.Assert.assertFalse
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Modifier
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.ui.test.hasAnyAncestor
+import org.junit.Assert.assertTrue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.onNodeWithContentDescription
+import io.github.jaswantk917.ghanti.data.CallRecording
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithTag
 import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertIsSelected
@@ -51,7 +86,7 @@ class ContactCardTest {
         override fun whatsApp(row: WhatsApp.Row) {}
         override fun openInContacts(id: Long) {}
         override fun setCallOnWhatsApp(numbers: List<String>, on: Boolean) {}
-        override fun setRecord(numbers: List<String>, on: Boolean) {}
+        override fun setRecordRule(numbers: List<String>, rule: io.github.jaswantk917.ghanti.data.RecordRule?) {}
         override fun hideFace(number: String, hidden: Boolean) {}
     }
 
@@ -64,7 +99,7 @@ class ContactCardTest {
         }
         rule.setContent {
             GhantiTheme(amoled = false) {
-                ContactCard(asha, null, recents, emptySet(), recording = emptySet(), hiddenFaces = emptySet(), actions = actions, onDismiss = {})
+                ContactCard(asha, null, recents, emptySet(), record = io.github.jaswantk917.ghanti.data.RecordChoice(emptyMap(), io.github.jaswantk917.ghanti.data.AutoRecord.Chosen), hiddenFaces = emptySet(), actions = actions, onDismiss = {})
             }
         }
         rule.waitForIdle()
@@ -93,7 +128,7 @@ class ContactCardTest {
         rule.runOnUiThread { rule.activity.setShowWhenLocked(true); rule.activity.setTurnScreenOn(true) }
         rule.setContent {
             GhantiTheme(amoled = false) {
-                ContactCard(asha, null, recents, emptySet(), recording = null, hiddenFaces = emptySet(), actions = picking, onDismiss = {})
+                ContactCard(asha, null, recents, emptySet(), record = null, hiddenFaces = emptySet(), actions = picking, onDismiss = {})
             }
         }
         rule.waitForIdle()
@@ -106,6 +141,212 @@ class ContactCardTest {
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
         snap("contact-card-portrait")
+    }
+
+    @Test
+    fun recentTextsShowAndOpenTheChat() {
+        val opened = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val texting = object : ContactCardActions by actions {
+            override fun message(number: String) { opened.set(number) }
+        }
+        val texts = listOf(
+            CardText("See you at 7", now - day, mine = true, number = "+919000000004"),
+            CardText("Reached home", now - 2 * day, mine = false, number = "+919000000004"),
+            CardText("Call me when free", now - 4 * day, mine = false, number = "+919000000004"),
+        )
+        rule.runOnUiThread { rule.activity.setShowWhenLocked(true); rule.activity.setTurnScreenOn(true) }
+        rule.setContent {
+            GhantiTheme(amoled = false) {
+                ContactCard(asha, null, recents, emptySet(), record = null, hiddenFaces = emptySet(), actions = texting, onDismiss = {}, texts = { _, _ -> texts })
+            }
+        }
+        rule.waitForIdle()
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Call me when free"))
+        rule.onNodeWithText("Texts").assertIsDisplayed()
+        rule.onNodeWithText("You: See you at 7").assertIsDisplayed()
+        rule.onNodeWithText("Reached home").assertIsDisplayed()
+        snap("contact-card-texts")
+        rule.onNodeWithText("Reached home").performClick()
+        assertEquals("+919000000004", opened.get())
+    }
+
+    /** a made-up photo (colour bands and a round "head"), kept as a picked photo for the card to show */
+    private fun madeUpPhoto(): String = io.github.jaswantk917.ghanti.ui.incall.Picks.savePhoto(rule.activity, asha.id, madeUpBitmap())
+
+    private fun madeUpBitmap(): Bitmap {
+        val bitmap = Bitmap.createBitmap(720, 720, Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(bitmap).apply {
+            val paint = android.graphics.Paint()
+            listOf(0xFF2E6F95.toInt(), 0xFF5FA8D3.toInt(), 0xFFF4A259.toInt(), 0xFF8CB369.toInt()).forEachIndexed { i, c ->
+                paint.color = c; drawRect(0f, i * 180f, 720f, (i + 1) * 180f, paint)
+            }
+            paint.color = 0xFFF2D0A9.toInt(); drawCircle(360f, 300f, 150f, paint)
+            paint.color = 0xFF3D2B1F.toInt(); drawCircle(305f, 280f, 16f, paint); drawCircle(415f, 280f, 16f, paint)
+        }
+        return bitmap
+    }
+
+    /** a face in a list opens the card: its picture grows out of the face into the card's top, and goes back as it closes */
+    @Test
+    fun theFaceGrowsIntoTheCardAndBack() {
+        val photo = madeUpPhoto()
+        val face = madeUpBitmap().asImageBitmap()
+        var open by mutableStateOf(false)
+        rule.runOnUiThread { rule.activity.setShowWhenLocked(true); rule.activity.setTurnScreenOn(true) }
+        rule.setContent {
+            GhantiTheme(amoled = false) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+                    var at by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+                    Image(
+                        face, "Asha", contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.padding(start = 20.dp, top = 520.dp).size(48.dp)
+                            .onGloballyPositioned { at = it }
+                            .graphicsLayer { if (CardOrigin.away == "face") alpha = 0f }
+                            .clip(CircleShape)
+                            .clickable { CardOrigin.start("face", at); open = true },
+                    )
+                    if (open) ContactCard(asha, null, recents, emptySet(), record = null, hiddenFaces = emptySet(), actions = actions, onDismiss = { open = false }, picture = photo)
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithContentDescription("Asha").performClick()
+        // the card reads their photo first, off the main thread
+        repeat(40) { if (rule.onAllNodesWithTag("card-name", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) { Thread.sleep(25); rule.mainClock.advanceTimeByFrame() } }
+        listOf(16L, 48L, 64L, 80L, 96L, 128L).forEachIndexed { i, ms -> rule.mainClock.advanceTimeBy(ms); frame("fly-${i + 1}") }
+        rule.mainClock.advanceTimeBy(1_500)
+        frame("fly-open")
+        assertEquals("the face steps aside while its picture is in the card", "face", CardOrigin.away)
+        // pulled part way down, the picture heads for the face; pulled back up, it's back in the card
+        val list = rule.onAllNodes(hasScrollAction()).onFirst()
+        list.performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(0f, 300f)); moveBy(androidx.compose.ui.geometry.Offset(0f, 300f)) }
+        repeat(3) { rule.mainClock.advanceTimeByFrame() }
+        frame("drag-down")
+        list.performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(0f, -300f)); moveBy(androidx.compose.ui.geometry.Offset(0f, -300f)); advanceEventTime(400); up() }
+        rule.mainClock.advanceTimeBy(1_500)
+        frame("drag-up")
+        assertTrue("still open", open)
+        // swiped away: the picture goes back down into the face
+        list.performTouchInput { down(center) }
+        for (i in 1..3) {
+            list.performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(0f, 220f)) }
+            rule.mainClock.advanceTimeByFrame()
+            frame("back-drag-$i")
+        }
+        // let go moving down: it goes, and the picture lands back in the face
+        list.performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(0f, 120f)); up() }
+        listOf(16L, 48L, 64L, 80L, 96L, 128L).forEachIndexed { i, ms -> rule.mainClock.advanceTimeBy(ms); frame("back-${i + 1}") }
+        rule.mainClock.autoAdvance = true
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.waitForIdle()
+        frame("back-home")
+        assertEquals("the face is back", null, CardOrigin.away)
+        assertFalse("the card has gone", open)
+    }
+
+    /** the screen as drawn now: the card is its own window; a moment for it to reach the screen */
+    private fun frame(name: String) {
+        Thread.sleep(150)
+        snap(name)
+    }
+
+    @Test
+    fun theBigPictureAndNameGoUpIntoTheBar() {
+        val called = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val calling = object : ContactCardActions by actions {
+            override fun phoneCall(number: String) { called.set(number) }
+        }
+        val photo = madeUpPhoto()
+        val texts = (1..6).map { CardText("Text number $it", now - it * day, mine = it % 2 == 0, number = "+919000000004") }
+        rule.runOnUiThread { rule.activity.setShowWhenLocked(true); rule.activity.setTurnScreenOn(true) }
+        rule.setContent {
+            GhantiTheme(amoled = false) {
+                ContactCard(asha, null, recents, emptySet(), record = null, hiddenFaces = emptySet(), actions = calling, onDismiss = {}, picture = photo, texts = { _, _ -> texts })
+            }
+        }
+        // the card reads the photo off the main thread first
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("card-name", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.waitForIdle()
+        rule.onNodeWithTag("pinned").assertDoesNotExist()
+        val nameAtTop = rule.onNodeWithTag("card-name", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+        frame("bar-0")
+        // the finger moves up and stops (no fling): each step drawn as it is, before it settles
+        rule.mainClock.autoAdvance = false
+        val list = rule.onAllNodes(hasScrollAction()).onFirst()
+        val step = with(rule.density) { 54.dp.toPx() }
+        for (i in 1..4) {
+            list.performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(0f, -step)); advanceEventTime(400); moveBy(androidx.compose.ui.geometry.Offset(0f, 0f)); up() }
+            rule.mainClock.advanceTimeByFrame()
+            frame("bar-$i")
+            // put the finger back down where it stopped: the next step carries on from here
+        }
+        rule.mainClock.autoAdvance = true
+        rule.mainClock.advanceTimeBy(1_500)
+        rule.waitForIdle()
+        frame("bar-docked")
+        // in the bar: the name sits in it, and its call button calls
+        val bar = rule.onNodeWithTag("pinned").fetchSemanticsNode().boundsInRoot
+        val name = rule.onNodeWithTag("card-name", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("the name moved up into the bar: $name in $bar (it began at $nameAtTop)", name.top >= bar.top && name.top < bar.bottom)
+        // the big Call is still in sight: no second one in the bar yet
+        rule.onNodeWithTag("bar-actions").assertDoesNotExist()
+        // further down, it's gone under the bar, and the bar's own Call calls
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("History"))
+        rule.waitForIdle()
+        frame("bar-actions")
+        rule.onNode(hasContentDescription("Call") and hasAnyAncestor(hasTestTag("bar-actions"))).performClick()
+        assertEquals(asha.numbers[0].number, called.get())
+        // a tap on the bar takes it all back down
+        rule.onNodeWithTag("pinned").performClick()
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.waitForIdle()
+        rule.onNodeWithTag("pinned").assertDoesNotExist()
+        assertEquals(nameAtTop, rule.onNodeWithTag("card-name", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top, 2f)
+    }
+
+    @Test
+    fun lettingGoHalfwaySettles() {
+        rule.runOnUiThread { rule.activity.setShowWhenLocked(true); rule.activity.setTurnScreenOn(true) }
+        val texts = (1..6).map { CardText("Text number $it", now - it * day, mine = false, number = "+919000000004") }
+        rule.setContent {
+            GhantiTheme(amoled = false) {
+                ContactCard(asha, null, recents, emptySet(), record = null, hiddenFaces = emptySet(), actions = actions, onDismiss = {}, texts = { _, _ -> texts })
+            }
+        }
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.waitForIdle()
+        val list = rule.onAllNodes(hasScrollAction()).onFirst()
+        // a little past halfway: it goes the rest of the way into the bar
+        val most = with(rule.density) { 140.dp.toPx() }
+        list.performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(0f, -most)); advanceEventTime(400); moveBy(androidx.compose.ui.geometry.Offset(0f, 0f)); up() }
+        rule.mainClock.advanceTimeBy(1_500)
+        rule.waitForIdle()
+        val bar = rule.onNodeWithTag("pinned").fetchSemanticsNode().boundsInRoot
+        val name = rule.onNodeWithTag("card-name", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("settled in the bar: $name in $bar", name.top < bar.bottom)
+    }
+
+    @Test
+    fun aRecordedCallPlaysFromTheCard() {
+        // the made-up call 1 was recorded; its file isn't real, so only the player's look is checked
+        val recorded = Recents.group(calls).map {
+            RecentRow(it, "Asha Verma", null, asha.id, null, recordings = mapOf(1L to CallRecording(1L, now - day, 12 * 60_000L, "We said seven at the station")))
+        }
+        rule.runOnUiThread { rule.activity.setShowWhenLocked(true); rule.activity.setTurnScreenOn(true) }
+        rule.setContent {
+            GhantiTheme(amoled = false) {
+                ContactCard(asha, null, recorded, emptySet(), record = null, hiddenFaces = emptySet(), actions = actions, onDismiss = {}, texts = { _, _ -> emptyList() })
+            }
+        }
+        rule.waitForIdle()
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasContentDescription("Play recording"))
+        rule.onNodeWithContentDescription("Play recording").assertIsDisplayed()
+        rule.onNodeWithText("We said seven at the station", substring = true).assertIsDisplayed()
+        // only the recorded call has a player
+        assertEquals(1, rule.onAllNodesWithContentDescription("Play recording").fetchSemanticsNodes().size)
+        snap("contact-card-recording")
     }
 
     /** the whole screen as it is: the card is its own window over the test's */

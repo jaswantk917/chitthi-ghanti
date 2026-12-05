@@ -349,6 +349,7 @@ private fun CallScreen(
                                         name = call.person?.name,
                                         photo = call.person?.photo,
                                         picture = call.person?.picture,
+                                        birthday = Birthdays.isToday(call.person?.birthday, LocalDate.now()),
                                         seed = call.number,
                                         size = backdrop * (if (framed) 0.82f else 0.55f),
                                         hint = call.outcome?.guess?.let { if (it.ride) AvatarHint.Ride else AvatarHint.Delivery } ?: AvatarHint.None,
@@ -1111,7 +1112,7 @@ internal fun OtherCall(other: CallUi, modifier: Modifier = Modifier) {
             Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Avatar(other.person?.name, other.person?.photo, other.number, size = 40.dp, picture = other.person?.picture)
+            Avatar(other.person?.name, other.person?.photo, other.number, size = 40.dp, picture = other.person?.picture, birthday = Birthdays.isToday(other.person?.birthday, LocalDate.now()))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(

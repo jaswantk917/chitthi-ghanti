@@ -1,5 +1,11 @@
 package io.github.jaswantk917.ghanti.ui.home
 
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.isSpecified
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
 import android.content.ClipboardManager
 import io.github.jaswantk917.ghanti.data.LocalPictures
 import androidx.compose.animation.scaleIn
@@ -90,16 +96,28 @@ fun KeypadSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Column(Modifier.fillMaxWidth().heightIn(min = 168.dp).padding(horizontal = 16.dp), verticalArrangement = Arrangement.Bottom) {
-                matches.forEach { m ->
-                    Suggestion(m, onClick = { haptics.play(Haptic.Send); onCall(m.number) })
+            val motion = MaterialTheme.motionScheme
+            LazyColumn(
+                Modifier.fillMaxWidth().heightIn(min = 168.dp).padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.Bottom,
+                userScrollEnabled = false,
+            ) {
+                items(matches, key = { DeliveryRules.last10(it.number) }) { m ->
+                    // as you type, a match that stays slides to its new place; new ones fade in where they land
+                    Suggestion(
+                        m,
+                        Modifier.animateItem(fadeInSpec = motion.defaultEffectsSpec(), placementSpec = motion.defaultSpatialSpec(), fadeOutSpec = motion.fastEffectsSpec()),
+                        onClick = { haptics.play(Haptic.Send); onCall(m.number) },
+                    )
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.width(48.dp))
+                // a long number eases down a size instead of snapping smaller on the fourteenth digit
+                val long by animateFloatAsState(if (typed.length > 13) 1f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "long")
                 Text(
                     typed.ifEmpty { " " },
-                    style = if (typed.length > 13) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displaySmall,
+                    style = easeSmaller(MaterialTheme.typography.displaySmall, MaterialTheme.typography.headlineMedium, long),
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.StartEllipsis,
@@ -163,10 +181,10 @@ fun KeypadSheet(
 }
 
 @Composable
-private fun Suggestion(m: Match, onClick: () -> Unit) {
+private fun Suggestion(m: Match, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .pressScale(interaction, 0.97f)
             .clip(RoundedCornerShape(20.dp))
@@ -183,3 +201,16 @@ private fun Suggestion(m: Match, onClick: () -> Unit) {
         Icon(Icons.Rounded.Call, null, tint = MaterialTheme.colorScheme.primary)
     }
 }
+
+/**
+ * [big] eased toward [small] by [f], in size only: a whole-style blend throws when the two measure their spacing in
+ * different units (one in em, one in sp), so the rest stays [big]'s until it's all the way to [small].
+ */
+internal fun easeSmaller(big: TextStyle, small: TextStyle, f: Float): TextStyle {
+    if (f <= 0f) return big
+    if (f >= 1f) return small
+    fun blend(a: TextUnit, b: TextUnit): TextUnit =
+        if (a.isSpecified && b.isSpecified && a.type == b.type) androidx.compose.ui.unit.lerp(a, b, f) else a
+    return big.copy(fontSize = blend(big.fontSize, small.fontSize), lineHeight = blend(big.lineHeight, small.lineHeight))
+}
+

@@ -26,6 +26,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -100,6 +102,25 @@ fun SettingsSheet(
                     haptics.play(if (on) Haptic.ToggleOn else Haptic.ToggleOff)
                     onChange { it.copy(amoled = on) }
                 })
+            }
+            Section(Icons.Rounded.Inbox, "Personal inside Important", "One tab for your chats and the texts that matter") {
+                Switch(settings.mergePersonal, onCheckedChange = { on ->
+                    haptics.play(if (on) Haptic.ToggleOn else Haptic.ToggleOff)
+                    onChange { it.copy(mergePersonal = on) }
+                })
+            }
+            // only while the two are apart: there's no order to pick with one tab
+            AnimatedVisibility(
+                !settings.mergePersonal,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Section(Icons.Rounded.SwapHoriz, "Personal tab first", "Chitthi opens on your chats") {
+                    Switch(settings.personalFirst, onCheckedChange = { on ->
+                        haptics.play(if (on) Haptic.ToggleOn else Haptic.ToggleOff)
+                        onChange { it.copy(personalFirst = on) }
+                    })
+                }
             }
             Section(Icons.Rounded.Sms, "SMS app", if (isDefault) "Chitthi is your SMS app" else "Reading only. Another app handles new messages.") {
                 if (isDefault) Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)

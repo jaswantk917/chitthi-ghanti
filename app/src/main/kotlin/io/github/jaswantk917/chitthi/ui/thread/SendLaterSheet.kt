@@ -1,5 +1,6 @@
 package io.github.jaswantk917.chitthi.ui.thread
 
+import io.github.jaswantk917.ghanti.ui.util.motionDelay
 import android.app.AlarmManager
 import android.content.Intent
 import android.net.Uri
@@ -209,7 +210,7 @@ internal fun SheetRow(
     val interaction = remember { MutableInteractionSource() }
     val arrival = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        delay(index * 45L)
+        motionDelay(index * 45L)
         arrival.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 380f))
     }
     Row(

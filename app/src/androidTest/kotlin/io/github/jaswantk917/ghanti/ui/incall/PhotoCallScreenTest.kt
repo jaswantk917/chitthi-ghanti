@@ -1,5 +1,6 @@
 package io.github.jaswantk917.ghanti.ui.incall
 
+import org.junit.Assert.assertEquals
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -210,6 +211,33 @@ class PhotoCallScreenTest {
         track.assertIsDisplayed()
     }
 
+    /** answered, the green Answer doesn't swap out: the same button turns red and its handset tips down into End */
+    @Test
+    fun answeringTurnsTheAnswerButtonIntoEnd() {
+        val photo = warm()
+        var phase by mutableStateOf(Phase.Ringing)
+        rule.runOnUiThread {
+            rule.activity.setShowWhenLocked(true)
+            rule.activity.setTurnScreenOn(true)
+            rule.activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            rule.activity.enableEdgeToEdge()
+        }
+        rule.mainClock.autoAdvance = false
+        rule.setContent { GhantiTheme(amoled = false) { InCallScreen(call(phase, photo), emptyList(), earpiece, null, noting = false, onNoting = {}, onAddCall = {}, style = CallStyle.Photo, locked = false) } }
+        repeat(20) { Thread.sleep(40); rule.mainClock.advanceTimeBy(40) }
+        rule.mainClock.advanceTimeBy(1_200)
+        val answer = rule.onNodeWithContentDescription("Answer").fetchSemanticsNode().boundsInRoot
+        snap("answer-0")
+        phase = Phase.Active
+        listOf(50L, 100L, 150L, 250L).forEachIndexed { i, ms -> rule.mainClock.advanceTimeBy(ms); snap("answer-${i + 1}") }
+        rule.mainClock.advanceTimeBy(1_000)
+        snap("answer-end")
+        val end = rule.onNodeWithContentDescription("End call").fetchSemanticsNode().boundsInRoot
+        assertEquals("the same spot", answer.left, end.left, 2f)
+        // ringing, Answer bobs up to 6 dp
+        assertEquals("the same spot", answer.top, end.top, 20f)
+    }
+
     @Test
     fun talkingShowsTheButtonsInThePhotosColours() {
         show(call(Phase.Active, warm()))
@@ -319,6 +347,17 @@ class PhotoCallScreenTest {
         show(call(Phase.Active, warm()), blur = true)
         rule.onNodeWithText("Ravi Kumar").assertIsDisplayed()
         snap("photo-blur-talking")
+    }
+
+    // the photo slides up whole, its blur done once; it's still soft under the name and the keypad
+    @Test
+    fun onAPixelTheKeypadSlidesTheSoftPhotoUp() {
+        show(call(Phase.Active, warm()), blur = true)
+        rule.onNodeWithContentDescription("Keypad").performClick()
+        rule.mainClock.advanceTimeBy(1_500)
+        snap("photo-blur-keypad")
+        rule.onNodeWithText("Hide").assertIsDisplayed().clearOfNavigationBar()
+        rule.onNodeWithText("Ravi Kumar").clearOfStatusBar()
     }
 
     @Test

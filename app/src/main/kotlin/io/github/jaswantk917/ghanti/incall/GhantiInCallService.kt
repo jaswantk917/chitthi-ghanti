@@ -91,9 +91,10 @@ class GhantiInCallService : InCallService() {
         if (call.parent != null || !autoRecorded.add(call) || Recorder.state.value != Recorder.State.Off) return
         val prefs = GhantiApp.instance.prefs
         val mode = prefs.settings.value.autoRecord
-        if (mode == AutoRecord.Off || !Recorder.installed(this)) return
+        // with the setting off, someone set to Always still records
+        if (mode == AutoRecord.Off && prefs.recordRules.value.isEmpty() || !Recorder.installed(this)) return
         val ui = Calls.calls.value.firstOrNull { it.call == call } ?: return
-        if (mode.wants(ui.number, ui.person != null, prefs.recordNumbers.value)) Recorder.record(this, ui.title, ui.number, ui.person != null)
+        if (mode.wants(ui.number, ui.person != null, prefs.recordRules.value)) Recorder.record(this, ui.title, ui.number, ui.person != null)
     }
 
     override fun onSilenceRinger() = RingThrough.stop(this)

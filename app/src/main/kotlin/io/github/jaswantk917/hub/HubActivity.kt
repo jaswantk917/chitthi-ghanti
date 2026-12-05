@@ -1,5 +1,6 @@
 package io.github.jaswantk917.hub
 
+import io.github.jaswantk917.ghanti.ui.util.motionDelay
 import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Intent
@@ -357,7 +358,7 @@ private fun ShowRow(side: Side, sides: Sides, onShow: (Boolean) -> Unit, onDefau
 private fun Arrive(order: Int, content: @Composable () -> Unit) {
     val shown = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        delay(order * 70L)
+        motionDelay(order * 70L)
         shown.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = 220f))
     }
     Box(Modifier.graphicsLayer { alpha = shown.value.coerceIn(0f, 1f); translationY = (1f - shown.value) * 48.dp.toPx() }) {

@@ -42,6 +42,8 @@ import androidx.lifecycle.lifecycleScope
 import io.github.jaswantk917.block.BlockedActivity
 import io.github.jaswantk917.block.SystemBlocks
 import io.github.jaswantk917.ghanti.data.AutoRecord
+import io.github.jaswantk917.ghanti.data.RecordRule
+import io.github.jaswantk917.ghanti.data.RecordChoice
 import io.github.jaswantk917.ghanti.data.FullPhotos
 import io.github.jaswantk917.ghanti.data.Home
 import io.github.jaswantk917.ghanti.data.RecentRow
@@ -222,7 +224,7 @@ class MainActivity : ComponentActivity() {
                 override fun setCallOnWhatsApp(numbers: List<String>, on: Boolean) = app.prefs.setCallOnWhatsApp(numbers, on)
                 override fun setPicture(contactId: Long, key: String?) = app.prefs.setPicture(contactId, key)
                 override fun setUsual(contactId: Long, number: String?) = app.prefs.setUsual(contactId, number)
-                override fun setRecord(numbers: List<String>, on: Boolean) = app.prefs.setRecord(numbers, on)
+                override fun setRecordRule(numbers: List<String>, rule: RecordRule?) = app.prefs.setRecordRule(numbers, rule)
                 override fun hideFace(number: String, hidden: Boolean) = app.prefs.setFaceHidden(number, hidden)
                 override fun saveMemo(number: String, at: Long, label: String?, note: String) = app.memos.save(number, at, label, note)
                 override fun delete(row: RecentRow) {
@@ -251,7 +253,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val usual by app.prefs.usual.collectAsState()
-        val recordNumbers by app.prefs.recordNumbers.collectAsState()
+        val recordRules by app.prefs.recordRules.collectAsState()
         val hiddenFaces by app.prefs.hiddenFaces.collectAsState()
         val strangersRing by app.prefs.strangersRing.collectAsState()
         val hasRecorder = remember { Recorder.installed(this) }
@@ -259,7 +261,7 @@ class MainActivity : ComponentActivity() {
             GhantiWelcome(declined, onStart = { role.launch(getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_DIALER)) })
             return
         }
-        HomeScreen(state, setup, expecting, usual, actions, recording = recordNumbers.takeIf { hasRecorder && settings.autoRecord == AutoRecord.Chosen }, hiddenFaces = hiddenFaces, strangersRingUntil = strangersRing.until)
+        HomeScreen(state, setup, expecting, usual, actions, record = RecordChoice(recordRules, settings.autoRecord).takeIf { hasRecorder }, hiddenFaces = hiddenFaces, strangersRingUntil = strangersRing.until)
 
         keypad?.let { initial ->
             KeypadSheet(
@@ -294,7 +296,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 ContactCard(
                     contact, usual[contact.id], state.recents, whatsAppNumbers,
-                    recording = recordNumbers.takeIf { hasRecorder && settings.autoRecord == AutoRecord.Chosen },
+                    record = RecordChoice(recordRules, settings.autoRecord).takeIf { hasRecorder },
                     hiddenFaces = hiddenFaces,
                     actions = actions,
                     onDismiss = { card = null },

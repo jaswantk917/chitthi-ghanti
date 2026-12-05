@@ -1,5 +1,6 @@
 package io.github.jaswantk917.chitthi.ui.util
 
+import io.github.jaswantk917.ghanti.ui.util.motionDelay
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -44,7 +45,7 @@ fun Modifier.arrive(key: Any, index: Int, seen: MutableSet<Any>): Modifier {
     if (!first) return this
     val progress = remember(key) { Animatable(0f) }
     LaunchedEffect(key) {
-        delay((index.coerceAtMost(MAX_STAGGER) * STAGGER_MS))
+        motionDelay((index.coerceAtMost(MAX_STAGGER) * STAGGER_MS).toLong())
         launch { progress.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessLow)) }
     }
     return graphicsLayer {

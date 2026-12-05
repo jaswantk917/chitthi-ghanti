@@ -51,6 +51,8 @@ fun ConversationActionsSheet(
     /** null when there's nothing to block, like an RCS business chat */
     blockLabel: String? = null,
     onBlock: () -> Unit = {},
+    /** Personal inside Important: the two are one choice */
+    merge: Boolean = false,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -80,12 +82,13 @@ fun ConversationActionsSheet(
             Text("Belongs in", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-                val entries = Category.entries
+                // Personal inside Important: one choice for both, as in the tabs
+                val entries = InboxTabs.tabs(merge, personalFirst = false)
                 entries.forEachIndexed { i, category ->
                     ToggleButton(
-                        checked = category == current,
+                        checked = category == current || (merge && current == Category.Personal && category == Category.Important),
                         onCheckedChange = {
-                            if (category != current) {
+                            if (category != current && !(merge && current == Category.Personal && category == Category.Important)) {
                                 haptics.play(Haptic.Segment)
                                 close { onMove(category) }
                             }

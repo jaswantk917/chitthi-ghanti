@@ -160,7 +160,7 @@ fun SettingsSheet(
                     Icons.Rounded.FiberManualRecord, "Record calls by themselves",
                     when (settings.autoRecord) {
                         AutoRecord.Off -> "Tap Record during a call when you want one"
-                        AutoRecord.Chosen -> "Open someone in Contacts and switch on Record calls"
+                        AutoRecord.Chosen -> "Only people set to Always on their card"
                         AutoRecord.Strangers -> "Numbers not in your contacts record as soon as they connect"
                         AutoRecord.Everyone -> "Every call records as soon as it connects. Tap Record to stop one"
                     },

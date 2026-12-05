@@ -1,5 +1,16 @@
 package io.github.jaswantk917.chitthi.ui.settings
 
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.isToggleable
+import org.junit.Assert.assertTrue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
@@ -58,5 +69,29 @@ class SettingsSheetTest {
         assertEquals(1, layout.first().lineCount)
         val dir = File(rule.activity.getExternalFilesDir(null), "screens").apply { mkdirs() }
         File(dir, "chitthi-settings-end.png").outputStream().use { rule.onNode(isDialog()).captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun personalFirstOnlyShowsWhileTheTabsAreApart() {
+        var settings by mutableStateOf(Settings())
+        rule.runOnUiThread { rule.activity.enableEdgeToEdge() }
+        rule.setContent {
+            ChitthiTheme {
+                SettingsSheet(settings, isDefault = true, nanoStatus = NanoStatus.Ready, onChange = { change -> settings = change(settings) }, onMakeDefault = {}, countExpired = { 0 }, onOpenBlocked = {}, onDismiss = {})
+            }
+        }
+        rule.onNode(hasScrollAction() and hasAnyDescendant(hasText("Personal inside Important"))).performScrollToNode(hasText("Personal tab first"))
+        rule.onNodeWithText("Personal inside Important").assertIsDisplayed()
+        rule.onNodeWithText("Personal tab first").assertIsDisplayed()
+        val dir = File(rule.activity.getExternalFilesDir(null), "screens").apply { mkdirs() }
+        File(dir, "chitthi-settings-tabs.png").outputStream().use { rule.onNode(isDialog()).captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        // the row's own switch: the one level with its title
+        val title = rule.onNodeWithText("Personal inside Important").fetchSemanticsNode().boundsInRoot
+        val switch = rule.onAllNodes(isToggleable()).fetchSemanticsNodes().first { it.boundsInRoot.top < title.bottom && it.boundsInRoot.bottom > title.top }
+        rule.onNode(SemanticsMatcher("its switch") { it.id == switch.id }).performClick()
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertTrue(settings.mergePersonal)
+        rule.onNodeWithText("Personal tab first").assertDoesNotExist()
     }
 }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the call screen sinks back and fades as it goes, instead of vanishing; follows the phone's animation speed -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@android:interpolator/fast_out_linear_in"
+    android:zAdjustment="top">
+    <scale
+        android:duration="260"
+        android:fromXScale="1.0" android:toXScale="0.92"
+        android:fromYScale="1.0" android:toYScale="0.92"
+        android:pivotX="50%" android:pivotY="50%" />
+    <alpha android:duration="260" android:fromAlpha="1.0" android:toAlpha="0.0" />
+</set>

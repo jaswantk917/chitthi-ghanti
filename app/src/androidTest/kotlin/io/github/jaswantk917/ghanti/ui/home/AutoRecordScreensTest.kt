@@ -33,6 +33,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import io.github.jaswantk917.ghanti.data.RecordChoice
+import io.github.jaswantk917.ghanti.data.RecordRule
 import io.github.jaswantk917.ghanti.data.AutoRecord
 import io.github.jaswantk917.ghanti.data.Contact
 import io.github.jaswantk917.ghanti.data.HomeState
@@ -93,7 +95,7 @@ class AutoRecordScreensTest {
         rule.onNodeWithText("People I pick").performClick()
         rule.waitForIdle()
         assertEquals(AutoRecord.Chosen, settings.autoRecord)
-        rule.onNodeWithText("Open someone in Contacts and switch on Record calls").assertIsDisplayed()
+        rule.onNodeWithText("Only people set to Always on their card").assertIsDisplayed()
         snap("auto-record-settings", dialog = true)
     }
 
@@ -125,27 +127,31 @@ class AutoRecordScreensTest {
     }
 
     @Test
-    fun aContactCanBeSwitchedOn() {
+    fun aContactCanBeSetToAlways() {
         val contact = Contact(1, "Ashish Kumar Venkataraman", null, false, listOf(PhoneNumber("+91 98765 43210", "Mobile")))
-        var recording by mutableStateOf(setOf<String>())
+        var rules by mutableStateOf(mapOf<String, RecordRule>())
         content {
-            HomeScreen(HomeState(loaded = true, contacts = listOf(contact)), Setup(true, true, true, false), emptyList(), emptyMap(), actions(onRecord = { on -> recording = if (on) setOf("9876543210") else emptySet() }), recording)
+            HomeScreen(
+                HomeState(loaded = true, contacts = listOf(contact)), Setup(true, true, true, false), emptyList(), emptyMap(),
+                actions(onRule = { rule -> rules = if (rule == null) emptyMap() else mapOf("9876543210" to rule) }),
+                RecordChoice(rules, AutoRecord.Off),
+            )
         }
         rule.onNodeWithText("Contacts").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Ashish Kumar Venkataraman").performClick()
         rule.waitForIdle()
-        notCut("Record calls")
-        rule.onNode(isSwitch).performClick()
+        notCut("Record their calls")
+        rule.onNodeWithText("Your setting doesn't record them").assertIsDisplayed()
+        rule.onNodeWithText("Always").performClick()
         rule.waitForIdle()
-        assertEquals(setOf("9876543210"), recording)
-        rule.onNode(isSwitch).assertIsOn()
+        assertEquals(mapOf("9876543210" to RecordRule.Always), rules)
+        rule.onNodeWithText("Every call records by itself").assertIsDisplayed()
         snap("auto-record-contact")
     }
 
-    private val isSwitch = isToggleable() and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
 
-    private fun actions(onRecord: (Boolean) -> Unit) = object : HomeActions {
+    private fun actions(onRule: (RecordRule?) -> Unit) = object : HomeActions {
         override fun call(number: String) {}
         override fun message(number: String) {}
         override fun copy(number: String) {}
@@ -153,7 +159,7 @@ class AutoRecordScreensTest {
         override fun addContact(number: String) {}
         override fun openContact(id: Long) {}
         override fun setUsual(contactId: Long, number: String?) {}
-        override fun setRecord(numbers: List<String>, on: Boolean) = onRecord(on)
+        override fun setRecordRule(numbers: List<String>, rule: RecordRule?) = onRule(rule)
         override fun saveMemo(number: String, at: Long, label: String?, note: String) {}
         override fun delete(row: RecentRow) {}
         override fun keypad() {}

@@ -139,7 +139,7 @@ class NewNumberScreensTest {
         override fun addContact(number: String) {}
         override fun openContact(id: Long) {}
         override fun setUsual(contactId: Long, number: String?) {}
-        override fun setRecord(numbers: List<String>, on: Boolean) {}
+        override fun setRecordRule(numbers: List<String>, rule: io.github.jaswantk917.ghanti.data.RecordRule?) {}
         override fun saveMemo(number: String, at: Long, label: String?, note: String) {}
         override fun delete(row: io.github.jaswantk917.ghanti.data.RecentRow) {}
         override fun keypad() {}

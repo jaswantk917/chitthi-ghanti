@@ -1,5 +1,6 @@
 package io.github.jaswantk917.ghanti.ui.components
 
+import io.github.jaswantk917.ghanti.ui.util.motionDelay
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -51,7 +52,7 @@ fun SheetRow(
     val arrival = remember { Animatable(0f) }
     val motion = MaterialTheme.motionScheme
     LaunchedEffect(Unit) {
-        delay(index * 45L)
+        motionDelay(index * 45L)
         arrival.animateTo(1f, motion.defaultSpatialSpec())
     }
     Row(

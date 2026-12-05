@@ -1,5 +1,12 @@
 package io.github.jaswantk917.chitthi.ui.inbox
 
+import io.github.jaswantk917.ghanti.ui.home.CardOrigin
+import io.github.jaswantk917.chitthi.ui.thread.ChatFace
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
 import io.github.jaswantk917.chitthi.ui.components.pressMorph
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -85,6 +92,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -140,8 +148,6 @@ interface InboxActions {
     suspend fun delete(conversation: Conversation): Boolean
 }
 
-private val categories = Category.entries
-
 @Composable
 fun InboxScreen(
     state: InboxState,
@@ -149,11 +155,28 @@ fun InboxScreen(
     snackbar: SnackbarHostState,
     /** chats with a message waiting to be sent */
     scheduledKeys: Set<String> = emptySet(),
+    /** Personal inside Important: one tab for both */
+    merge: Boolean = false,
+    /** with the tabs apart, Personal comes first */
+    personalFirst: Boolean = false,
 ) {
+    val categories = remember(merge, personalFirst) { InboxTabs.tabs(merge, personalFirst) }
     val pager = rememberPagerState { categories.size }
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
-    val listStates = categories.map { rememberLazyListState() }
+    // each kind of chat keeps its own scroll, whichever tabs are showing
+    val listStates = categories.map { c -> key(c) { rememberLazyListState() } }
+    // the effects below outlive a change of tabs: they read the lists as they are now, never by a page number that
+    // no longer exists (the pager's page catches up with a new count a frame late)
+    val lists by rememberUpdatedState(listStates)
+    // the tabs changed in settings: stay with the same chats, or on Important when Personal folds into it. Kept
+    // through the screen being remade (dark mode, the system freeing memory), as the pager's page is
+    var showing by rememberSaveable { mutableStateOf(categories.first()) }
+    LaunchedEffect(categories) {
+        val at = categories.indexOf(showing).takeIf { it >= 0 } ?: categories.indexOf(Category.Important)
+        if (at != pager.currentPage) pager.scrollToPage(at)
+    }
+    LaunchedEffect(pager.currentPage) { categories.getOrNull(pager.currentPage)?.let { showing = it } }
     val density = LocalDensity.current
     var headerHeight by remember { mutableStateOf(160.dp) }
     // the title scrolls away and comes back on any scroll up; the chips stay
@@ -184,6 +207,8 @@ fun InboxScreen(
         }
     }
     var menuFor by remember { mutableStateOf<Conversation?>(null) }
+    // a chat that never opened mustn't leave its row without a picture
+    LaunchedEffect(ChatFace.key) { if (ChatFace.key != null) { kotlinx.coroutines.delay(2_500); ChatFace.landed() } }
 
     LaunchedEffect(pager) {
         snapshotFlow { pager.currentPage }.distinctUntilChanged().drop(1).collect { haptics.play(Haptic.Segment) }
@@ -192,7 +217,7 @@ fun InboxScreen(
     // pages off screen scroll with the header, and a page too short to do that opens the header on arrival
     LaunchedEffect(pager) {
         snapshotFlow { pager.currentPage to collapse }.collect { (current, c) ->
-            listStates.forEachIndexed { i, list ->
+            lists.forEachIndexed { i, list ->
                 if (i != current && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < c) {
                     list.scrollToItem(0, c.toInt())
                 }
@@ -203,14 +228,14 @@ fun InboxScreen(
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.collect { page ->
             fabOpen = true
-            val list = listStates[page]
+            val list = lists.getOrNull(page) ?: return@collect
             if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < collapse) {
                 animate(collapse, list.firstVisibleItemScrollOffset.toFloat(), animationSpec = reveal) { v, _ -> collapse = v }
             }
         }
     }
 
-    val currentList = listStates[pager.currentPage]
+    val currentList = listStates.getOrElse(pager.currentPage) { listStates.first() }
     val expandedFab by remember(currentList) {
         derivedStateOf { fabOpen || currentList.firstVisibleItemIndex == 0 }
     }
@@ -225,13 +250,13 @@ fun InboxScreen(
                 beyondViewportPageCount = 1,
                 modifier = Modifier.fillMaxSize().edgeBlur(top = { headerHeight - with(density) { collapse.toDp() } }, bottom = navBottom + 24.dp),
             ) { page ->
-                val category = categories[page]
+                val category = categories.getOrNull(page) ?: return@HorizontalPager
                 CategoryPage(
                     category = category,
-                    conversations = state.conversations[category].orEmpty(),
+                    conversations = InboxTabs.of(state.conversations, category, merge),
                     freshOtp = state.freshOtp.takeIf { category == Category.Important },
                     showDefaultBanner = !state.isDefault && page == 0,
-                    listState = listStates[page],
+                    listState = listStates.getOrElse(page) { listStates.first() },
                     contentPadding = PaddingValues(top = headerHeight + 4.dp, bottom = navBottom + 112.dp),
                     scheduledKeys = scheduledKeys,
                     actions = actions,
@@ -242,9 +267,10 @@ fun InboxScreen(
 
         Header(
             selected = pager.currentPage,
-            unread = categories.map { c -> state.conversations[c].orEmpty().sumOf { it.unread } },
+            categories = categories,
+            unread = categories.map { c -> InboxTabs.of(state.conversations, c, merge).sumOf { it.unread } },
             onSelect = { scope.launch { pager.animateScrollToPage(it) } },
-            onMarkAllRead = actions::markAllRead,
+            onMarkAllRead = { tab -> InboxTabs.members(tab, merge).forEach(actions::markAllRead) },
             actions = actions,
             collapse = { collapse },
             onTitleHeight = { titleHeight = it.toFloat() },
@@ -283,6 +309,7 @@ fun InboxScreen(
             onDismiss = { menuFor = null },
             actions = actions,
             snackbar = snackbar,
+            merge = merge,
         )
     }
 }
@@ -290,6 +317,7 @@ fun InboxScreen(
 @Composable
 private fun Header(
     selected: Int,
+    categories: List<Category>,
     unread: List<Int>,
     onSelect: (Int) -> Unit,
     onMarkAllRead: (Category) -> Unit,
@@ -453,6 +481,7 @@ private fun ConversationRow(
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    var faceAt by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val unread = conversation.unread > 0
     val scheme = MaterialTheme.colorScheme
     Row(
@@ -460,7 +489,12 @@ private fun ConversationRow(
             .fillMaxWidth()
             .background(scheme.surface)
             .pressScale(interaction)
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongPress)
+            .combinedClickable(
+                interactionSource = interaction, indication = null,
+                // the picture sets off for the chat's top bar from here
+                onClick = { faceAt?.takeIf { it.isAttached }?.let { ChatFace.start(conversation.sender.key, it.boundsInRoot()) }; onClick() },
+                onLongClick = onLongPress,
+            )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -468,9 +502,15 @@ private fun ConversationRow(
         val person = conversation.sender.key.startsWith("p:")
         Box(
             Modifier
+                .onGloballyPositioned { faceAt = it }
+                // gone from the row while it travels, into the chat or the contact card; back when you return
+                .graphicsLayer { alpha = if (ChatFace.key == conversation.sender.key || CardOrigin.away == "chat:" + conversation.sender.key) 0f else 1f }
                 .pressScale(face)
                 .clip(CircleShape)
-                .combinedClickable(interactionSource = face, indication = null, enabled = person, onClick = onFace),
+                .combinedClickable(interactionSource = face, indication = null, enabled = person, onClick = {
+                    CardOrigin.start("chat:" + conversation.sender.key, faceAt)
+                    onFace()
+                }),
         ) {
             Avatar(conversation.sender, size = 52.dp)
             if (conversation.pinned) {
@@ -659,6 +699,7 @@ private fun ConversationSheet(
     onDismiss: () -> Unit,
     actions: InboxActions,
     snackbar: SnackbarHostState,
+    merge: Boolean,
 ) {
     val haptics = rememberHaptics()
     val context = LocalContext.current
@@ -673,6 +714,7 @@ private fun ConversationSheet(
         onPin = { actions.setPinned(conversation, !conversation.pinned) },
         onMarkRead = { actions.markRead(conversation) },
         onMove = { actions.moveTo(conversation, it) },
+        merge = merge,
         onDelete = {
             scope.launch {
                 if (actions.delete(conversation)) {
