@@ -9,7 +9,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,6 +29,7 @@ import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
@@ -143,14 +146,34 @@ internal class CardTrip(val key: String, val face: Rect) {
         return ((foot - now) / (foot - rest)).coerceIn(0f, 1f)
     }
 
-    /** the picture is out of the card, on its own; once the card's scrolled the card's own picture takes over */
-    fun flying(): Boolean = open() && (leg == Leg.Out || up() < 0.999f)
+    /** the card's picture as it's drawn, from its box on screen: moved and shrunk part way into the bar once it's scrolled */
+    var drawn: (Rect) -> Drawn = { Drawn(it) }
 
-    fun rect(): Rect {
-        val card = photo?.takeIf { it.isAttached }?.screenRect() ?: return face
-        return lerp(face, card, if (leg == Leg.Out) p.value else up())
+    /**
+     * The picture is out of the card, on its own. On the way in, until the card has come to rest; scroll the card up
+     * toward its bar before that and it flies on, into the card's shrinking picture, and the card's own takes over the
+     * moment it's landed there. Once it's in, the card's own picture has it unless the card's going down.
+     */
+    fun flying(): Boolean = if (leg == Leg.Out) open() || p.isRunning else open() && up() < 0.999f
+
+    /** where the picture is, and the part of it that shows: the round face at the start, the card's picture as drawn at the end */
+    fun shape(): Drawn {
+        val card = photo?.takeIf { it.isAttached }?.screenRect()?.let(drawn) ?: return Drawn(face, radius = face.minDimension / 2f, shade = 0f)
+        val t = if (leg == Leg.Out) p.value else up()
+        val k = t.coerceIn(0f, 1f)
+        val box = lerp(face, card.box, t)
+        return Drawn(box, card.insetX * k, card.insetY * k, androidx.compose.ui.util.lerp(box.minDimension / 2f, card.radius, k), card.shade * k)
     }
+
+    fun rect(): Rect = shape().box
 }
+
+/**
+ * The card's picture as it's drawn on the screen: its [box] (moved and shrunk part way into the bar if the card's
+ * scrolled), and the part of that box that shows, [insetX] and [insetY] in from its sides with corners [radius].
+ * [shade]: how much of the fade at its foot shows.
+ */
+internal class Drawn(val box: Rect, val insetX: Float = 0f, val insetY: Float = 0f, val radius: Float = 0f, val shade: Float = 1f)
 
 /**
  * The picture in flight, above the card and the dimmed screen behind it. It's drawn in a window of its own so
@@ -188,10 +211,21 @@ internal fun TripPicture(trip: CardTrip, art: CallArt) {
                     }
                     .graphicsLayer {
                         alpha = if (trip.flying()) 1f else 0f
-                        // round as the face, then the card picture's corners
-                        val r = trip.rect()
-                        val t = (if (trip.leg == CardTrip.Leg.Out) trip.p.value else trip.up()).coerceIn(0f, 1f)
-                        shape = RoundedCornerShape(androidx.compose.ui.util.lerp(r.minDimension / 2f, 32.dp.toPx(), t))
+                        // laid out on whole pixels; this takes it the last fraction of a pixel to just where it's going,
+                        // so it lands exactly on the card's own picture, which isn't rounded
+                        val d = trip.shape()
+                        val r = d.box
+                        val sx = r.width / r.width.roundToInt().coerceAtLeast(1)
+                        val sy = r.height / r.height.roundToInt().coerceAtLeast(1)
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        scaleX = sx
+                        scaleY = sy
+                        translationX = (r.left - at.x) - (r.left - at.x).roundToInt()
+                        translationY = (r.top - at.y) - (r.top - at.y).roundToInt()
+                        // round as the face, then cut as the card's picture is, part way into its bar or not
+                        shape = GenericShape { size, _ ->
+                            addRoundRect(RoundRect(d.insetX / sx, d.insetY / sy, size.width - d.insetX / sx, size.height - d.insetY / sy, CornerRadius(d.radius / sx, d.radius / sy)))
+                        }
                         clip = true
                     },
             ) {
@@ -203,7 +237,7 @@ internal fun TripPicture(trip: CardTrip, art: CallArt) {
                 // the card picture's foot, fading into the card, comes with it
                 Box(
                     Modifier.fillMaxSize()
-                        .graphicsLayer { alpha = (if (trip.leg == CardTrip.Leg.Out) trip.p.value else trip.up()).coerceIn(0f, 1f) }
+                        .graphicsLayer { alpha = trip.shape().shade }
                         .background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to page.copy(alpha = 0.9f))),
                 )
             }

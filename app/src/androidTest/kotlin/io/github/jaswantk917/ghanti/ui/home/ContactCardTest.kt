@@ -282,6 +282,78 @@ class ContactCardTest {
         assertEquals("the face is back", null, CardOrigin.away)
     }
 
+    /** scrolled while the picture's still out on its own, before the card has come to rest: the picture never goes */
+    @Test
+    fun scrolledBeforeTheCardRestsThePictureStays() {
+        val photo = madeUpPhoto()
+        val face = madeUpBitmap().asImageBitmap()
+        var open by mutableStateOf(false)
+        rule.runOnUiThread { rule.activity.setShowWhenLocked(true); rule.activity.setTurnScreenOn(true) }
+        rule.setContent {
+            GhantiTheme(amoled = false) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+                    var at by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+                    Image(
+                        face, "Asha", contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.padding(start = 20.dp, top = 520.dp).size(48.dp)
+                            .onGloballyPositioned { at = it }
+                            .graphicsLayer { if (CardOrigin.away == "face") alpha = 0f }
+                            .clip(CircleShape)
+                            .clickable { CardOrigin.start("face", at); open = true },
+                    )
+                    if (open) ContactCard(asha, null, recents, emptySet(), record = null, hiddenFaces = emptySet(), actions = actions, onDismiss = { open = false }, picture = photo)
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithContentDescription("Asha").performClick()
+        repeat(40) { if (rule.onAllNodesWithTag("card-name", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) { Thread.sleep(25); rule.mainClock.advanceTimeByFrame() } }
+        // the picture's in, the card's still settling: a finger scrolls it part way up, and holds it there
+        repeat(24) { rule.mainClock.advanceTimeByFrame() }
+        val list = rule.onAllNodes(hasScrollAction()).onFirst()
+        // every frame of it, to measure that the picture doesn't jump as the card's own takes over from the one that flew
+        shot("scroll-00")
+        list.performTouchInput { down(center) }
+        for (i in 1..8) {
+            list.performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(0f, -30f)) }
+            rule.mainClock.advanceTimeByFrame()
+            shot("scroll-%02d".format(i))
+        }
+        val held = photoIn(shot("scroll-held"))
+        assertTrue("the picture's on screen while the card's held part way up ($held)", held > 1_000)
+        list.performTouchInput { up() }
+        rule.mainClock.autoAdvance = true
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.waitForIdle()
+        val after = photoIn(shot("scroll-let-go"))
+        assertTrue("the picture's on screen once it's let go ($after)", after > 1_000)
+        val c = collapsed("Asha Verma")
+        assertTrue("let go part way, it settles open or in the bar: $c", c < 0.01f || c > 0.99f)
+        open = false
+        rule.waitForIdle()
+    }
+
+    /** the screen now, a moment after the last frame so it's reached the screen */
+    private fun shot(name: String): Bitmap {
+        Thread.sleep(150)
+        val shot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()!!.copy(Bitmap.Config.ARGB_8888, false)
+        val dir = File(rule.activity.getExternalFilesDir(null), "screens").apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { shot.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return shot
+    }
+
+    /** how much of the made-up photo shows in the top half of the screen, where the card's picture is */
+    private fun photoIn(shot: Bitmap): Int {
+        val colours = listOf(0xFF2E6F95, 0xFF5FA8D3, 0xFFF4A259, 0xFF8CB369, 0xFFF2D0A9).map { it.toInt() }
+        var n = 0
+        for (y in 0 until shot.height / 2 step 2) for (x in 0 until shot.width step 2) {
+            val p = shot.getPixel(x, y)
+            if (colours.any { c -> kotlin.math.abs(android.graphics.Color.red(p) - android.graphics.Color.red(c)) + kotlin.math.abs(android.graphics.Color.green(p) - android.graphics.Color.green(c)) + kotlin.math.abs(android.graphics.Color.blue(p) - android.graphics.Color.blue(c)) < 30 }) n++
+        }
+        return n
+    }
+
     /** the screen as drawn now: the card is its own window; a moment for it to reach the screen */
     private fun frame(name: String) {
         Thread.sleep(150)
@@ -360,9 +432,39 @@ class ContactCardTest {
         list.performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(0f, -most)); advanceEventTime(400); moveBy(androidx.compose.ui.geometry.Offset(0f, 0f)); up() }
         rule.mainClock.advanceTimeBy(1_500)
         rule.waitForIdle()
-        val bar = rule.onNodeWithTag("pinned").fetchSemanticsNode().boundsInRoot
-        val name = rule.onNodeWithTag("card-name", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        assertTrue("settled in the bar: $name in $bar", name.top < bar.bottom)
+        val c = collapsed("Asha Verma")
+        assertTrue("settled in the bar: $c", c > 0.99f)
+    }
+
+    /** flicked up part way rather than drawn up slowly: it still ends open or in the bar, never stuck half way */
+    @Test
+    fun aFlickPartWaySettles() {
+        rule.runOnUiThread { rule.activity.setShowWhenLocked(true); rule.activity.setTurnScreenOn(true) }
+        val texts = (1..6).map { CardText("Text number $it", now - it * day, mine = false, number = "+919000000004") }
+        rule.setContent {
+            GhantiTheme(amoled = false) {
+                ContactCard(asha, null, recents, emptySet(), record = null, hiddenFaces = emptySet(), actions = actions, onDismiss = {}, texts = { _, _ -> texts })
+            }
+        }
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.waitForIdle()
+        val list = rule.onAllNodes(hasScrollAction()).onFirst()
+        val step = with(rule.density) { 12.dp.toPx() }
+        list.performTouchInput { down(center); repeat(6) { advanceEventTime(16); moveBy(androidx.compose.ui.geometry.Offset(0f, -step)) }; up() }
+        rule.mainClock.advanceTimeBy(3_000)
+        rule.waitForIdle()
+        val c = collapsed("Asha Verma")
+        assertTrue("settled open or in the bar, not half way: $c", c < 0.01f || c > 0.99f)
+    }
+
+    /**
+     * How far the big picture and name have gone up into the bar, 0 open to 1 in the bar, read from how far the list
+     * is scrolled: the name's own place in the list (unseen, there for screen readers) against the list's top.
+     */
+    private fun collapsed(name: String): Float = with(rule.density) {
+        val list = rule.onAllNodes(hasScrollAction()).onFirst().fetchSemanticsNode().boundsInRoot.top
+        val place = rule.onNode(hasText(name), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+        (list + 280.dp.toPx() - place) / (280 - 64).dp.toPx()
     }
 
     @Test

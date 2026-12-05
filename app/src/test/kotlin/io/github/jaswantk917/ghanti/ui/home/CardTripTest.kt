@@ -24,6 +24,8 @@ class CardTripTest {
     private class Frames(val drawn: () -> Unit) : MonotonicFrameClock {
         var now = 0L
         override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+            // a frame at a time, as on a phone: whatever else is running gets its turn between them
+            yield()
             now += 8_333_333L
             return onFrame(now).also { drawn() }
         }
@@ -70,6 +72,22 @@ class CardTripTest {
         assertTrue(trip.flying())
         now = 2400f
         assertEquals(0f, trip.up())
+    }
+
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Test
+    fun scrolledInFlightItFliesOnUntilItLands() {
+        val trip = trip()
+        // the card's scrolled part way up into its bar before the picture got there
+        trip.open = { false }
+        runBlocking(Frames {}) {
+            val flight = launch { trip.flyIn(MotionScheme.expressive().slowSpatialSpec()) }
+            repeat(10) { yield() }
+            assertTrue("still on its way, it keeps flying", trip.p.isRunning && trip.flying())
+            while (trip.p.isRunning) yield()
+            assertFalse("landed, the card's own picture takes over", trip.flying())
+            flight.cancel()
+        }
     }
 
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)

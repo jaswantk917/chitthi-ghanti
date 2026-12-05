@@ -1,6 +1,5 @@
 package io.github.jaswantk917.ghanti.ui.home
 
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.heading
@@ -17,9 +16,12 @@ import io.github.jaswantk917.ghanti.ui.util.motionDelay
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import kotlinx.coroutines.flow.filter
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.animation.core.animate
+import io.github.jaswantk917.ghanti.ui.util.landing
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.draw.alpha
@@ -27,6 +29,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.foundation.shape.GenericShape
 import android.widget.Toast
 import io.github.jaswantk917.ghanti.data.CallRecording
@@ -315,14 +320,12 @@ private fun Card(
     val numbers = contact.numbers.map { it.number }
     val number = contact.usualNumber(usual)?.number ?: contact.numbers.firstOrNull()?.number
     // the picture blooms first; the words and buttons follow it in
-    val bloom = remember { Animatable(0f) }
+    // flown in from the face you tapped, it's open from the start: unseen while that picture's out on its own, and
+    // there the moment it steps aside, landed or not (scroll the card before it's come to rest, and it's this one)
+    val bloom = remember { Animatable(if (trip != null) 1f else 0f) }
     val words = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        launch {
-            // flown in from the face you tapped: it lands already open
-            if (trip != null) { snapshotFlow { trip.leg }.first { it != CardTrip.Leg.Out }; bloom.snapTo(1f) }
-            else bloom.animateTo(1f, motion.slowSpatialSpec())
-        }
+        if (trip == null) launch { bloom.animateTo(1f, motion.slowSpatialSpec()) }
         launch { motionDelay(120); words.animateTo(1f, motion.slowSpatialSpec()) }
     }
     val today = LocalDate.now()
@@ -351,23 +354,24 @@ private fun Card(
     }
     val inBar by remember { derivedStateOf { collapse() > 0f } }
     val docked by remember { derivedStateOf { collapse() >= 0.98f } }
-    // let go halfway and it settles: open, or all the way into the bar
-    val settle = motion.defaultSpatialSpec<Float>()
-    LaunchedEffect(list) {
-        // only after your finger moved it: a scroll that brings a row into view for a screen reader (or anything
-        // else that scrolls it for you) is left where it put the row, or the two would pull it back and forth for ever
-        var dragged = false
-        launch { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) dragged = true } }
-        snapshotFlow { list.isScrollInProgress }.filter { !it }.collect {
-            if (!dragged) return@collect
-            dragged = false
-            val c = collapse()
-            if (c <= 0f || c >= 1f) return@collect
-            val range = with(density) { (BLOOM_HEIGHT - HEADER).toPx() }
-            // up into the bar only if there's list enough below to get it all the way there
-            val up = c >= 0.5f && CardSettle.room(list.layoutInfo) >= (1f - c) * range
-            // its own job: a finger landing mid-settle stops it, and that mustn't stop settling for good
-            launch { list.animateScrollBy(if (up) (1f - c) * range else -c * range, settle) }
+    // let go part way and it settles: open, or all the way into the bar. Part of the fling your finger ends with, so
+    // nothing cuts it short, and only after a finger: a scroll that brings a row into view for a screen reader (or
+    // anything else that scrolls it for you) is left where it put the row. A finger landing mid-settle stops it
+    val settle = motion.defaultSpatialSpec<Float>().landing()
+    val decay = ScrollableDefaults.flingBehavior()
+    val fling = remember(decay, list, density, settle) {
+        object : FlingBehavior {
+            override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                val left = with(decay) { performFling(initialVelocity) }
+                val c = collapse()
+                if (c <= 0f || c >= 1f) return left
+                val range = with(density) { (BLOOM_HEIGHT - HEADER).toPx() }
+                // up into the bar only if there's list enough below to get it all the way there
+                val up = c >= 0.5f && CardSettle.room(list.layoutInfo) >= (1f - c) * range
+                var gone = 0f
+                animate(0f, if (up) (1f - c) * range else -c * range, animationSpec = settle) { to, _ -> gone += scrollBy(to - gone) }
+                return left
+            }
         }
     }
     // where the big Call pill is and where the bar ends, on screen: the bar's own small buttons come in only as the
@@ -389,7 +393,7 @@ private fun Card(
     ) {
     // the name is laid out narrow enough that, shrunk into the bar, it ends before the bar's buttons
     val nameWidth = minOf(maxWidth - 48.dp, (maxWidth - BAR_NAME_X - BAR_ACTIONS) / small)
-    LazyColumn(Modifier.fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = bottom)) {
+    LazyColumn(Modifier.fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = bottom), flingBehavior = fling) {
         // room for the picture, drawn over the list so it can shrink up into the bar
         item(key = "bloom") { Spacer(Modifier.fillMaxWidth().height(BLOOM_HEIGHT)) }
         item(key = "card") { Column(
@@ -548,6 +552,8 @@ private fun Card(
     // the big picture itself shrinks into the bar's round picture: the square in its middle closes in to a
     // circle and flies to the bar's start. It gets small a little ahead of the list, so the two never cross
     trip?.open = { collapse() < 0.01f }
+    // flown in while the card's scrolled, the picture lands on this one as it's drawn, part way into the bar
+    trip?.drawn = { box -> density.drawnInBar(collapse(), box) }
     Box(
         Modifier.fillMaxWidth().height(BLOOM_HEIGHT).onGloballyPositioned {
             if (trip != null) {
@@ -558,22 +564,16 @@ private fun Card(
         }.graphicsLayer {
             // out on its own, on its way back into the face you opened it from
             if (trip != null && trip.flying()) alpha = 0f
-            val c = collapse()
-            val e = 1f - (1f - c) * (1f - c)
             val w = size.width
             val h = size.height
-            val side = minOf(w, h)
-            val left = androidx.compose.ui.util.lerp(0f, (w - side) / 2f, e)
-            val top = androidx.compose.ui.util.lerp(0f, (h - side) / 2f, e)
-            val radius = androidx.compose.ui.util.lerp(32.dp.toPx(), side / 2f, e)
-            shape = GenericShape { _, _ -> addRoundRect(RoundRect(left, top, w - left, h - top, CornerRadius(radius))) }
+            val g = inBar(collapse(), w, h)
+            shape = GenericShape { _, _ -> addRoundRect(RoundRect(g.insetX, g.insetY, w - g.insetX, h - g.insetY, CornerRadius(g.radius))) }
             clip = true
-            val scale = androidx.compose.ui.util.lerp(1f, BAR_AVATAR.toPx() / side, e)
-            scaleX = scale
-            scaleY = scale
+            scaleX = g.scale
+            scaleY = g.scale
             transformOrigin = TransformOrigin.Center
-            translationX = androidx.compose.ui.util.lerp(0f, (BAR_PAD + BAR_AVATAR / 2).toPx() - w / 2f, e)
-            translationY = androidx.compose.ui.util.lerp(0f, HEADER.toPx() / 2f - h / 2f, e)
+            translationX = g.dx
+            translationY = g.dy
         },
     ) { Bloom(art, bloom.value, birthday = Birthdays.isToday(contact.birthday, today), fade = { 1f - collapse() }) }
     // the big name itself shrinks and slides into the bar beside the picture
@@ -611,6 +611,35 @@ private fun Card(
         }
     }
     }
+}
+
+/**
+ * The big picture part way into the bar, [c] 0 open to 1 in the bar, for its box [w] by [h]: the square in its middle
+ * closes in to a circle ([insetX], [insetY] in from the box's sides, corners [radius], in the box's own pixels), and the
+ * whole shrinks by [scale] and moves by [dx], [dy] about the box's middle, to the bar's start.
+ */
+internal class InBar(val scale: Float, val dx: Float, val dy: Float, val insetX: Float, val insetY: Float, val radius: Float)
+
+internal fun Density.inBar(c: Float, w: Float, h: Float): InBar {
+    val e = 1f - (1f - c) * (1f - c)
+    val side = minOf(w, h)
+    return InBar(
+        scale = androidx.compose.ui.util.lerp(1f, BAR_AVATAR.toPx() / side, e),
+        dx = androidx.compose.ui.util.lerp(0f, (BAR_PAD + BAR_AVATAR / 2).toPx() - w / 2f, e),
+        dy = androidx.compose.ui.util.lerp(0f, HEADER.toPx() / 2f - h / 2f, e),
+        insetX = androidx.compose.ui.util.lerp(0f, (w - side) / 2f, e),
+        insetY = androidx.compose.ui.util.lerp(0f, (h - side) / 2f, e),
+        radius = androidx.compose.ui.util.lerp(32.dp.toPx(), side / 2f, e),
+    )
+}
+
+/** the big picture as it's drawn on the screen, part way into the bar, its box laid out at [box]; its foot's fade goes as it does */
+internal fun Density.drawnInBar(c: Float, box: Rect): Drawn {
+    val g = inBar(c, box.width, box.height)
+    val mid = box.center + Offset(g.dx, g.dy)
+    val w = box.width * g.scale / 2f
+    val h = box.height * g.scale / 2f
+    return Drawn(Rect(mid.x - w, mid.y - h, mid.x + w, mid.y + h), g.insetX * g.scale, g.insetY * g.scale, g.radius * g.scale, shade = 1f - c)
 }
 
 /** the bar the picture and name go up into, and where they sit in it */
