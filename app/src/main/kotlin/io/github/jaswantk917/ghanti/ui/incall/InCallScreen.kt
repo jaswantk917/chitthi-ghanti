@@ -983,7 +983,7 @@ internal fun callActions(
             ) {
                 when (recording) {
                     Recorder.State.NeedsSetup -> { haptics.play(Haptic.Tap); Recorder.openSetup(context) }
-                    Recorder.State.Off -> { haptics.play(Haptic.ToggleOn); Recorder.record(context, call.title, call.number, call.person != null) }
+                    Recorder.State.Off -> { haptics.play(Haptic.ToggleOn); Recorder.record(context, call.title, call.number, call.person != null, call.call.details.callDirection == android.telecom.Call.Details.DIRECTION_OUTGOING, call.screened) }
                     else -> { haptics.play(Haptic.ToggleOff); Recorder.stop(context) }
                 }
             }

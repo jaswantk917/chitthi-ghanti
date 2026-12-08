@@ -126,6 +126,9 @@ class MainActivity : ComponentActivity() {
         val data = intent?.data
         when {
             data?.scheme == "tel" -> keypad = data.schemeSpecificPart.orEmpty()
+            // Tring++: a recording's contact, on their card
+            intent?.action == Intent.ACTION_VIEW && data?.authority == android.provider.ContactsContract.AUTHORITY ->
+                data.lastPathSegment?.toLongOrNull()?.let { card = it }
             // the call log's VIEW and the headset's CALL_BUTTON open the app as it is
             intent?.action == Intent.ACTION_DIAL && data == null -> keypad = ""
         }

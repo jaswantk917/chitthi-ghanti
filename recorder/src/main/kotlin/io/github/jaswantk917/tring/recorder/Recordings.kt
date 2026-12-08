@@ -10,7 +10,8 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 
-data class Recording(val id: Long, val uri: Uri, val who: String, val at: Long, val durationMs: Long)
+/** [contactId]: who it was with in your contacts, if they are; [how]: "You picked up" and so on, if known */
+data class Recording(val id: Long, val uri: Uri, val who: String, val at: Long, val durationMs: Long, val contactId: Long? = null, val how: String? = null)
 
 /** The calls this app recorded, from the phone's media library. */
 object Recordings {
@@ -34,15 +35,20 @@ object Recordings {
             MediaStore.Audio.Media.DURATION,
         )
         val found = ArrayList<Recording>()
+        val looked = HashMap<String, Pair<Long, String>?>()
         context.contentResolver.query(collection, projection, selection, args, "${MediaStore.Audio.Media.DATE_ADDED} DESC")?.use { cursor ->
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(0)
+                val saved = who(cursor.getString(1).orEmpty())
+                val contact = Callers.contact(context, id, saved, looked)
                 found += Recording(
                     id = id,
                     uri = ContentUris.withAppendedId(collection, id),
-                    who = Callers.name(context, id, who(cursor.getString(1).orEmpty())),
+                    who = contact?.second ?: Callers.name(context, id, saved),
                     at = cursor.getLong(2) * 1_000,
                     durationMs = cursor.getLong(3),
+                    contactId = contact?.first,
+                    how = Callers.how(context, id),
                 )
             }
         }

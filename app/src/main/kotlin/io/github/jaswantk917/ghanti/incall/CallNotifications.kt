@@ -1,5 +1,7 @@
 package io.github.jaswantk917.ghanti.incall
 
+import android.telecom.CallAudioState
+
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -156,6 +158,14 @@ object CallNotifications {
                     }
                 )
             if (call.phase == Phase.Active && call.connectedAt > 0) builder.setUsesChronometer(true).setWhen(call.connectedAt)
+            // mute and speaker beside hang up, as on the call screen; posted again as either changes
+            if (call.phase == Phase.Active || call.phase == Phase.Dialing || call.phase == Phase.Holding) {
+                val audio = Calls.audio.value
+                val muted = audio?.isMuted == true
+                val speaker = audio?.route == CallAudioState.ROUTE_SPEAKER
+                builder.addAction(if (muted) R.drawable.call_mic else R.drawable.call_mic_off, if (muted) "Unmute" else "Mute", action(context, CallActionReceiver.MUTE))
+                    .addAction(R.drawable.call_speaker, if (speaker) "Speaker off" else "Speaker", action(context, CallActionReceiver.SPEAKER))
+            }
         }
         return builder.build()
     }

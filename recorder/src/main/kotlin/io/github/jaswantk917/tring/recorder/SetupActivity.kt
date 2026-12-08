@@ -110,6 +110,7 @@ internal fun SetupPage(resumed: Int, onBack: () -> Unit, ask: (String) -> Unit) 
     val mic = remember(resumed) { granted(Manifest.permission.RECORD_AUDIO) }
     val notes = remember(resumed) { Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || granted(Manifest.permission.POST_NOTIFICATIONS) }
     val service = remember(resumed) { recorderOn(context) }
+    val contacts = remember(resumed) { granted(Manifest.permission.READ_CONTACTS) }
     var modelIn by remember(resumed) { mutableStateOf(IndicModel.ready(context)) }
     var confirmRemove by remember { mutableStateOf(false) }
 
@@ -127,6 +128,7 @@ internal fun SetupPage(resumed: Int, onBack: () -> Unit, ask: (String) -> Unit) 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     Step("Notifications", "A note when a call is saved.", notes, "Allow") { ask(Manifest.permission.POST_NOTIFICATIONS) }
                 }
+                Step("Contacts", "So each recording shows who it was with.", contacts, "Allow") { ask(Manifest.permission.READ_CONTACTS) }
                 Step("Accessibility", "The only way Android allows recording during a call. It never reads your screen.", service, "Open") {
                     open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 }
@@ -145,6 +147,9 @@ internal fun SetupPage(resumed: Int, onBack: () -> Unit, ask: (String) -> Unit) 
 
             Spacer(Modifier.size(14.dp))
             ScreeningSection(resumed, mic, ::open)
+
+            Spacer(Modifier.size(14.dp))
+            AfterCallSection()
 
             Spacer(Modifier.size(14.dp))
             Section("More", null) {
@@ -264,6 +269,38 @@ private fun ScreeningSection(resumed: Int, mic: Boolean, open: (Intent) -> Unit)
                 CallerHears()
             }
         }
+    }
+}
+
+/** whether a saved call is written out and summed up by itself; off, each call's page has the buttons */
+@Composable
+private fun AfterCallSection() {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    var write by remember { mutableStateOf(Auto.transcribe(context)) }
+    var sum by remember { mutableStateOf(Auto.summarize(context)) }
+    Section("After a call", null) {
+        SwitchRow("Write out each call", "Off: only when you tap it on the call's page.", write) {
+            haptics.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+            write = it
+            Auto.setTranscribe(context, it)
+        }
+        SwitchRow("Sum up each call", "Off: only when you tap it on the call's page.", sum) {
+            haptics.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+            sum = it
+            Auto.setSummarize(context, it)
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, detail: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(on, onCheckedChange = onChange)
     }
 }
 

@@ -94,13 +94,15 @@ class GhantiInCallService : InCallService() {
         // with the setting off, someone set to Always still records
         if (mode == AutoRecord.Off && prefs.recordRules.value.isEmpty() || !Recorder.installed(this)) return
         val ui = Calls.calls.value.firstOrNull { it.call == call } ?: return
-        if (mode.wants(ui.number, ui.person != null, prefs.recordRules.value)) Recorder.record(this, ui.title, ui.number, ui.person != null)
+        if (mode.wants(ui.number, ui.person != null, prefs.recordRules.value)) Recorder.record(this, ui.title, ui.number, ui.person != null, ui.call.details.callDirection == Call.Details.DIRECTION_OUTGOING, ui.screened)
     }
 
     override fun onSilenceRinger() = RingThrough.stop(this)
 
     override fun onCallAudioStateChanged(audioState: CallAudioState?) {
         Calls.setAudio(audioState)
+        // the notification's mute and speaker show what's on now
+        CallNotifications.update(this)
         updateProximity()
     }
 

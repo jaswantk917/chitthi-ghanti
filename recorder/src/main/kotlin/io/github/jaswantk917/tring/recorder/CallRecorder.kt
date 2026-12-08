@@ -49,7 +49,12 @@ class CallRecorder : AccessibilityService() {
     private val commands = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.getBooleanExtra(EXTRA_ON, false)) {
-                start(intent.getStringExtra(EXTRA_WHO).orEmpty(), intent.getStringExtra(EXTRA_NUMBER).orEmpty(), intent.getBooleanExtra(EXTRA_SAVED, true))
+                start(
+                    intent.getStringExtra(EXTRA_WHO).orEmpty(), intent.getStringExtra(EXTRA_NUMBER).orEmpty(), intent.getBooleanExtra(EXTRA_SAVED, true),
+                    // older Tring doesn't say which way the call went
+                    if (intent.hasExtra(EXTRA_OUTGOING)) intent.getBooleanExtra(EXTRA_OUTGOING, false) else null,
+                    intent.getBooleanExtra(EXTRA_SCREENED, false),
+                )
             } else {
                 stop()
             }
@@ -83,7 +88,7 @@ class CallRecorder : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
-    private fun start(who: String, number: String, saved: Boolean) {
+    private fun start(who: String, number: String, saved: Boolean, outgoing: Boolean? = null, screened: Boolean = false) {
         if (take != null) return report(STATE_RECORDING)
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return report(STATE_NEEDS_SETUP)
         if (audio.mode != AudioManager.MODE_IN_CALL && audio.mode != AudioManager.MODE_IN_COMMUNICATION) return report(STATE_OFF)
@@ -98,7 +103,7 @@ class CallRecorder : AccessibilityService() {
         var output: ParcelFileDescriptor? = null
         try {
             uri = contentResolver.insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values) ?: return report(STATE_OFF)
-            Callers.remember(this, ContentUris.parseId(uri), number, saved)
+            Callers.remember(this, ContentUris.parseId(uri), number, saved, outgoing, screened)
             output = contentResolver.openFileDescriptor(uri, "w") ?: error("no file for $uri")
             // the app's own folder on shared storage, readable over USB: the last call's raw sound and the per-call numbers;
             // each call has its own scratch file, since the last one can still be mixing down
@@ -194,6 +199,8 @@ class CallRecorder : AccessibilityService() {
     }
 
     private fun afterCall(uri: Uri, recording: Recording) {
+        // writing calls out by themselves is off: done by hand on the call's page
+        if (!Auto.transcribe(this)) return
         val processor = Processor.get(this)
         processor.afterCall(recording) { summary ->
             if (!summary.isNullOrEmpty()) {
@@ -248,6 +255,8 @@ class CallRecorder : AccessibilityService() {
         const val EXTRA_WHO = "who"
         const val EXTRA_NUMBER = "number"
         const val EXTRA_SAVED = "saved"
+        const val EXTRA_OUTGOING = "outgoing"
+        const val EXTRA_SCREENED = "screened"
         const val EXTRA_STATE = "state"
         const val STATE_RECORDING = "recording"
         const val STATE_OFF = "off"

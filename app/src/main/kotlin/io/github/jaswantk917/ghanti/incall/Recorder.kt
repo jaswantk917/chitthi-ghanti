@@ -55,10 +55,12 @@ internal object Recorder {
     }
 
     /** [number] and [saved] let the recorder show a stranger by what Tring knows of them, now and after you confirm it */
-    fun record(context: Context, who: String, number: String = "", saved: Boolean = true) {
+    fun record(context: Context, who: String, number: String = "", saved: Boolean = true, outgoing: Boolean = false, screened: Boolean = false) {
         _state.value = State.Starting
+        // which way the call went and whether it was screened, for the recording's page
         context.sendBroadcast(
-            Intent(ACTION_RECORD).setPackage(PACKAGE).putExtra("on", true).putExtra("who", who).putExtra("number", number).putExtra("saved", saved),
+            Intent(ACTION_RECORD).setPackage(PACKAGE).putExtra("on", true).putExtra("who", who).putExtra("number", number).putExtra("saved", saved)
+                .putExtra("outgoing", outgoing).putExtra("screened", screened),
         )
         handler.postDelayed(noReply, REPLY_MS)
     }

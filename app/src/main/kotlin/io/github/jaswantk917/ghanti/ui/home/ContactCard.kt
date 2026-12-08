@@ -3,8 +3,9 @@ package io.github.jaswantk917.ghanti.ui.home
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.layout.findRootCoordinates
 import kotlinx.coroutines.flow.first
+import kotlin.coroutines.coroutineContext
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.material3.SheetValue
@@ -27,6 +28,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.CompositingStrategy
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.unit.Density
@@ -73,6 +76,7 @@ import androidx.compose.material.icons.rounded.CallMissed
 import androidx.compose.material.icons.rounded.CallReceived
 import androidx.compose.material.icons.rounded.CallMade
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.PaddingValues
@@ -254,6 +258,8 @@ fun ContactCard(
     val motion = MaterialTheme.motionScheme
     if (trip != null) {
         trip.offset = { runCatching { sheet.requireOffset() }.getOrDefault(Float.NaN) }
+        trip.near = with(LocalDensity.current) { 14.dp.toPx() }
+        trip.inset = WindowInsets.safeDrawing.getTop(LocalDensity.current).toFloat()
         LaunchedEffect(trip) {
             trip.flyIn(motion.slowSpatialSpec())
         }
@@ -268,19 +274,54 @@ fun ContactCard(
                     trip.rested(now)
                 }
         }
-        // the face shows again once the picture's back over it, and steps aside again if the card's pulled back up
+        // let go of, where its picture is each frame, for how fast it's going if it goes
         LaunchedEffect(trip) {
-            var home = false
-            snapshotFlow { trip.leg == CardTrip.Leg.Landed && trip.up() <= 0.001f }.collect { now ->
-                if (now) CardOrigin.back(trip.key) else if (home) CardOrigin.leave(trip.key)
-                home = now
+            snapshotFlow { !trip.letGoAt.isNaN() && trip.leg != CardTrip.Leg.Home }.collectLatest { on ->
+                trip.unsample()
+                if (on) while (true) withFrameNanos { trip.sample(it) }
+            }
+        }
+        // the card's going for good (Back, a tap on the dim, let go on its way down): the picture flies home into the
+        // face, and the face shows again once it's there. Caught on its way down, the card takes it back
+        LaunchedEffect(trip) {
+            snapshotFlow { sheet.targetValue }.first { it == SheetValue.Expanded }
+            // let go of part way down, it's going once it goes on down: the sheet says it's closing only once it's past
+            // half way, by when the card's well on its way
+            snapshotFlow { (!trip.held && (sheet.targetValue == SheetValue.Hidden || trip.falling())) to trip.held }.collectLatest { (going, held) ->
+                if (held) return@collectLatest
+                if (going) {
+                    // let go of on its way down, it sets off as fast as the finger left it; if the card's thrown back
+                    // up instead, it turns and goes back in with it
+                    val thrown = if (trip.letGoAt.isNaN()) Offset.Zero else trip.speed(coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f)
+                    trip.flyHome(motion.defaultSpatialSpec(), thrown, if (trip.letGoAt.isNaN()) Offset.Zero else trip.lead())
+                    CardOrigin.back(trip.key)
+                } else if (trip.leg == CardTrip.Leg.Home) {
+                    CardOrigin.leave(trip.key)
+                    trip.flyBack(motion.defaultSpatialSpec())
+                }
             }
         }
         DisposableEffect(trip) { onDispose { CardOrigin.back(trip.key) } }
     }
+    // the card's gone once its picture is home. The sheet's off the screen before then, and its window would still
+    // take every touch, so the list behind couldn't scroll: it goes at once, and the picture flies on in a window of
+    // its own over the list. That one's up a few frames before the sheet's goes, right on the picture in the sheet,
+    // so the picture is never missing for a frame
+    val going = rememberCoroutineScope()
+    var sheetUp by remember { mutableStateOf(true) }
+    var flownOut by remember { mutableStateOf(false) }
     PhotoTheme(art.seed) {
-        ModalBottomSheet(
-            onDismissRequest = onDismiss,
+        if (sheetUp) ModalBottomSheet(
+            onDismissRequest = {
+                if (trip == null || trip.leg != CardTrip.Leg.Home) onDismiss()
+                else going.launch {
+                    flownOut = true
+                    repeat(3) { withFrameNanos { } }
+                    sheetUp = false
+                    withTimeoutOrNull(3_000) { snapshotFlow { trip.isHome() }.first { it } }
+                    onDismiss()
+                }
+            },
             sheetState = sheet,
             containerColor = MaterialTheme.colorScheme.surface,
             dragHandle = null,
@@ -294,6 +335,7 @@ fun ContactCard(
             )
             trip?.let { TripPicture(it, art) }
         }
+        if (flownOut) trip?.let { TripPicture(it, art) }
     }
 }
 
@@ -326,7 +368,13 @@ private fun Card(
     val words = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         if (trip == null) launch { bloom.animateTo(1f, motion.slowSpatialSpec()) }
-        launch { motionDelay(120); words.animateTo(1f, motion.slowSpatialSpec()) }
+        launch {
+            // flown in from a face, the words wait for the picture to all but get there: under it on its way up, the
+            // name's foot shows below it, a thin line
+            // (and sent away before it's there, they never come)
+            if (trip == null) motionDelay(120) else snapshotFlow { trip.leg == CardTrip.Leg.Landed || (trip.leg == CardTrip.Leg.Out && trip.p.value >= 0.9f) }.first { it }
+            words.animateTo(1f, motion.slowSpatialSpec())
+        }
     }
     val today = LocalDate.now()
     val talk = remember(recents, elsewhere, keys) { CardLines.lastTalk((recents.flatMap { it.group.entries } + elsewhere).filter { DeliveryRules.last10(it.number) in keys }, System.currentTimeMillis()) }
@@ -386,10 +434,16 @@ private fun Card(
     BoxWithConstraints(
         // a finger on the card, holding it still mid-drag, isn't the card resting; watched, never taken
         if (trip == null) Modifier else Modifier.pointerInput(trip) {
+            // and where it lets the card go, to tell if the card goes on down from there
             awaitPointerEventScope {
-                while (true) trip.held = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
+                while (true) {
+                    val down = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
+                    if (down && !trip.held) trip.letGoAt = Float.NaN
+                    if (!down && trip.held) trip.letGoAt = trip.offset()
+                    trip.held = down
+                }
             }
-        },
+        }.onGloballyPositioned { trip.laidOut(it) },
     ) {
     // the name is laid out narrow enough that, shrunk into the bar, it ends before the bar's buttons
     val nameWidth = minOf(maxWidth - 48.dp, (maxWidth - BAR_NAME_X - BAR_ACTIONS) / small)
@@ -556,13 +610,9 @@ private fun Card(
     trip?.drawn = { box -> density.drawnInBar(collapse(), box) }
     Box(
         Modifier.fillMaxWidth().height(BLOOM_HEIGHT).onGloballyPositioned {
-            if (trip != null) {
-                trip.photo = it
-                // the card's gone when it's down past the foot of its window
-                if (trip.foot.isNaN()) trip.foot = it.findRootCoordinates().size.height.toFloat()
-            }
+            if (trip != null) trip.photo = it
         }.graphicsLayer {
-            // out on its own, on its way back into the face you opened it from
+            // out on its own, on its way in from the face you opened it from or back into it
             if (trip != null && trip.flying()) alpha = 0f
             val w = size.width
             val h = size.height
@@ -810,8 +860,14 @@ private fun Bloom(art: CallArt, p: Float, birthday: Boolean = false, fade: () ->
         val corner = lerp(START / 2, 32.dp, f.coerceIn(0f, 1f))
         Box(
             Modifier.align(Alignment.Center).size(width, height)
-                .graphicsLayer { alpha = (p * 3f).coerceIn(0f, 1f) }
-                .clip(RoundedCornerShape(bottomStart = corner, bottomEnd = corner, topStart = corner, topEnd = corner)),
+                .graphicsLayer {
+                    alpha = (p * 3f).coerceIn(0f, 1f)
+                    shape = RoundedCornerShape(corner)
+                    clip = true
+                    // the picture and its fade made one first, then cut: cut one at a time, an edge pixel half in
+                    // shows more of the picture than the fade lets through inside, a bright line along its foot
+                    compositingStrategy = CompositingStrategy.Offscreen
+                },
         ) {
             Crossfade(art, animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(), label = "picture") { shown ->
                 if (shown is CallArt.Photo) {

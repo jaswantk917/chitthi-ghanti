@@ -75,11 +75,15 @@ class Processor(
     private fun builtIn(recording: Recording, done: (String?) -> Unit) {
         jobs[recording.id] = scope.launch {
             lock.withLock {
-                if (listen(recording)) summarize(recording.id, recording.who, recording.durationMs)
+                if (listen(recording) && autoSummary()) summarize(recording.id, recording.who, recording.durationMs)
             }
             done(notes.summary(recording.id))
         }
     }
+
+    /** the settings: calls written out, and summed up, by themselves (on where there's no app to ask, as in tests) */
+    private fun autoTranscribe() = app?.let(Auto::transcribe) ?: true
+    private fun autoSummary() = app?.let(Auto::summarize) ?: true
 
     /** a call is starting: the clearer model gives its memory back, unless you asked for this run yourself */
     fun yieldToCall() {
@@ -90,7 +94,7 @@ class Processor(
         jobs[recording.id]?.cancel()
         jobs[recording.id] = scope.launch {
             lock.withLock {
-                if (listen(recording)) summarize(recording.id, recording.who, recording.durationMs)
+                if (listen(recording) && autoSummary()) summarize(recording.id, recording.who, recording.durationMs)
             }
         }
     }
@@ -112,9 +116,12 @@ class Processor(
             onFinished = {
                 clearing = null
                 set(recording.id, null)
-                notes.forgetSummary(recording.id)
                 _saved.update { it + 1 }
-                summarize(recording)
+                // the clearer words make a new summary, unless summaries are made only by hand: the old one stays
+                if (autoSummary()) {
+                    notes.forgetSummary(recording.id)
+                    summarize(recording)
+                }
                 if (byItself != null) scope.launch {
                     jobs[recording.id]?.join()
                     byItself(true)
@@ -169,13 +176,17 @@ class Processor(
                 val stop = lock.withLock {
                     if (_work.value[recording.id] != null) return@withLock false
                     // Shruti is missing or failing: the next call would fail the same way
-                    if (notes.transcript(recording.id) == null && !listen(recording)) return@withLock true
-                    if (summarizing && notes.summary(recording.id) == null) summarizing = summarize(recording.id, recording.who, recording.durationMs)
+                    if (notes.transcript(recording.id) == null) {
+                        // written out only by hand: left as it is
+                        if (!autoTranscribe()) return@withLock false
+                        if (!listen(recording)) return@withLock true
+                    }
+                    if (summarizing && autoSummary() && notes.summary(recording.id) == null) summarizing = summarize(recording.id, recording.who, recording.durationMs)
                     false
                 }
                 if (stop) break
             }
-            if (latelyBehind(recordings)) updateLately(recordings)
+            if (autoSummary() && latelyBehind(recordings)) updateLately(recordings)
         }
     }
 

@@ -809,7 +809,8 @@ private fun RecentItem(row: RecentRow, open: Boolean, onToggle: () -> Unit, onMe
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // the face opens the contact, or saves a stranger as one
-            val faceKey = "recent:" + row.group.number
+            // its own row, not its number: the same person twice in Recents, only the face you tapped steps aside
+            val faceKey = "recent:" + row.group.key
             val faceAt = remember { mutableStateOf<LayoutCoordinates?>(null) }
             Avatar(
                 name = row.name, photo = row.photo, seed = row.group.number, size = 48.dp,

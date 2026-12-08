@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
@@ -47,6 +48,9 @@ import kotlinx.coroutines.flow.first
 import io.github.jaswantk917.ghanti.ui.incall.CallArt
 import io.github.jaswantk917.ghanti.ui.incall.MadeTop
 import io.github.jaswantk917.ghanti.ui.util.landing
+import kotlin.math.abs
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -92,35 +96,185 @@ internal fun LayoutCoordinates.screenRect(): Rect {
 
 /**
  * The card's picture between the face you tapped and the card's top. On the way in it flies on its own spring as the
- * card comes up; on the way out it's tied to the card: as the card goes down (finger, a tap on the dim, Back) the
- * picture leaves it and closes in on the face in step, and comes back if the card's pulled back up.
+ * card comes up, aimed at where the card's picture will be once the card has come to rest, so it heads straight up
+ * there rather than down toward the card still rising from the foot of the screen. On the way out it flies home on its
+ * own spring too, straight from wherever it is into the face, the card falling away beneath it: never tied to the
+ * card's own slide, which goes on creeping for a while after the card's left the screen.
  */
 @Stable
 internal class CardTrip(val key: String, val face: Rect) {
-    enum class Leg { Out, Landed }
+    enum class Leg { Out, Landed, Home }
 
-    /** 0 at the face, 1 in the card, on the way in */
+    /** on the way in: 0 where it set off from (the face, at first), 1 in the card */
     val p = Animatable(0f)
-    var leg by mutableStateOf(Leg.Out)
+
+    /** on the way home: 1 where it left the card, 0 on the face */
+    val home = Animatable(1f)
 
     /**
-     * In from the face on the card's own spring, made to settle rather than snap the last bit of the way, then the
-     * card's picture takes over. Landed, it sits right on the card's own picture and moves with it, and it's handed
-     * over only once the card has come to rest: until then where the card rests isn't known, and handing over sooner
-     * puts it in the wrong place.
+     * Thrown, off the straight way home: it carries on as it was going as it leaves the card, and that dies away as
+     * it comes home, so letting go never stops it dead and sets it off again
+     */
+    private val driftX = Animatable(0f)
+    private val driftY = Animatable(0f)
+    private fun drift() = Offset(driftX.value, driftY.value)
+    var leg by mutableStateOf(Leg.Out)
+
+    /** the face, as the picture is drawn there: round, none of the card's fade */
+    val faceShape = Drawn(face, radius = face.minDimension / 2f, shade = 0f, round = true)
+
+    /** where it set off from on the way in, and where it left the card on the way home */
+    private var from = faceShape
+    private var left: Drawn? = null
+    private var flights = 0
+
+    /**
+     * In on the card's own spring, made to settle rather than snap the last bit of the way, then the card's picture
+     * takes over. Landed, it sits right on the card's own picture and moves with it, and it's handed over only once
+     * the card has come to rest: until then the two windows can be a frame apart, and handing over sooner shows that.
      */
     suspend fun flyIn(spec: FiniteAnimationSpec<Float>) {
+        val mine = ++flights
         p.animateTo(1f, spec.landing())
         snapshotFlow { !rest.isNaN() }.first { it }
+        if (flights != mine || leg != Leg.Out) return
+        // handed over: the card's own picture shows from now, and this one stays over it, right on it, a few frames
+        // more. They're drawn in two windows, either a frame ahead of the other: gone at once, one frame shows neither
+        lingering = true
         leg = Leg.Landed
+        try {
+            repeat(4) { withFrameNanos { } }
+        } finally {
+            lingering = false
+        }
     }
+
+    /** landed, still drawn over the card's own picture for a few frames, so the hand-over never shows a gap */
+    var lingering by mutableStateOf(false)
+        private set
+
+    /**
+     * The card's going for good: from wherever the picture is now (in the card, in its bar, part way in) straight into
+     * the face. [thrown]: how fast the picture was going as a finger let the card go, in pixels a second; it sets off
+     * at that speed toward the face, so letting go is never a stop and a start.
+     */
+    suspend fun flyHome(spec: FiniteAnimationSpec<Float>, thrown: Offset = Offset.Zero, lead: Offset = Offset.Zero) {
+        // on its way already (held a moment, then let go on down again), it carries on as it was going
+        var along = home.velocity
+        var off = Offset(driftX.velocity, driftY.velocity)
+        if (leg != Leg.Home) {
+            flights++
+            left = shape()
+            leg = Leg.Home
+            home.snapTo(1f)
+            // an animation's first frame is its start, where it already is: thrown, it's a frame on by then
+            driftX.snapTo(lead.x)
+            driftY.snapTo(lead.y)
+            along = 0f
+            off = thrown
+        }
+        p.stop()
+        coroutineScope {
+            launch { driftX.animateTo(0f, spec, initialVelocity = off.x) }
+            launch { driftY.animateTo(0f, spec, initialVelocity = off.y) }
+            home.animateTo(0f, spec.landing(), initialVelocity = along)
+        }
+    }
+
+    /** where the card's picture was laid out going into the last frame, and how long a frame is; while it's let go of */
+    private var sampled: Offset? = null
+    private var sampledAt = 0L
+    private var frame = 0L
+
+    /** a frame's begun: where the card's picture is, for how fast it's going */
+    fun sample(now: Long) {
+        if (sampledAt != 0L) frame = now - sampledAt
+        sampledAt = now
+        sampled = card()?.box?.center
+    }
+
+    fun unsample() {
+        sampled = null
+        sampledAt = 0L
+        frame = 0L
+    }
+
+    /**
+     * How fast the card's picture is going on the screen: from where it was going into the last frame to where it's
+     * laid out now, in pixels a second of the animations' own time, which the phone's animation speed ([scale])
+     * stretches.
+     */
+    /** how far the card's picture went in the last frame */
+    fun lead(): Offset {
+        val from = sampled ?: return Offset.Zero
+        return (card()?.box?.center ?: return Offset.Zero) - from
+    }
+
+    fun speed(scale: Float): Offset {
+        val from = sampled ?: return Offset.Zero
+        val to = card()?.box?.center ?: return Offset.Zero
+        if (frame <= 0L) return Offset.Zero
+        return (to - from) / (frame / 1e9f) * scale
+    }
+
+    /** how far down the card was as a finger let it go; NaN once it's come to rest again, or while it's held */
+    var letGoAt by mutableFloatStateOf(Float.NaN)
+
+    /** let go of part way down and going on down: the card's on its way out, as Back would send it */
+    fun falling(): Boolean = !letGoAt.isNaN() && offset() > letGoAt + 1f
+
+    /** Caught on its way down and pulled back up: from wherever the picture is now, back into the card. */
+    suspend fun flyBack(spec: FiniteAnimationSpec<Float>) {
+        if (leg != Leg.Home) return
+        from = shape()
+        home.stop()
+        driftX.snapTo(0f)
+        driftY.snapTo(0f)
+        p.snapTo(0f)
+        leg = Leg.Out
+        flyIn(spec)
+    }
+
+    /** whether it's home: landed on the face on its way out */
+    fun isHome(): Boolean = leg == Leg.Home && !home.isRunning && home.value <= 0f && !driftX.isRunning && !driftY.isRunning
 
     /** the card's big picture, where it lands; it moves as the card slides, and the picture follows it */
     var photo: LayoutCoordinates? = null
 
-    /** how far down the card is now, in the same pixels as where it rests; the screen's foot is gone */
+    /** the card itself, laid out, and how many layouts up from it the sheet it's on is: -1 till that's found */
+    private var cardRoot: LayoutCoordinates? = null
+    private var sheetUp = -1
+
+    /**
+     * The card's been laid out. The sheet it's on is the layout around it placed as far down its own box as the sheet
+     * says it is; looked for while the sheet's away from the top (at first it's below the screen), and kept.
+     */
+    fun laidOut(card: LayoutCoordinates) {
+        cardRoot = card
+        if (sheetUp >= 0) return
+        val now = offset()
+        if (now.isNaN() || abs(now) < 1f) return
+        var c = card
+        for (up in 0..8) {
+            val box = c.parentLayoutCoordinates ?: return
+            if (abs(box.localPositionOf(c, Offset.Zero).y - now) < 0.5f) {
+                sheetUp = up
+                return
+            }
+            c = box
+        }
+    }
+
+    /** the sheet and the box it slides in, laid out */
+    private fun sheetIn(): Pair<LayoutCoordinates, LayoutCoordinates>? {
+        if (sheetUp < 0) return null
+        var c = cardRoot?.takeIf { it.isAttached } ?: return null
+        repeat(sheetUp) { c = c.parentLayoutCoordinates ?: return null }
+        return c to (c.parentLayoutCoordinates ?: return null)
+    }
+
+    /** how far down the card is now, in the same pixels as where it rests */
     var offset: () -> Float = { Float.NaN }
-    var foot = Float.NaN
 
     /** a finger's on the card: wherever it holds the card still isn't where the card rests */
     var held by mutableStateOf(false)
@@ -134,17 +288,11 @@ internal class CardTrip(val key: String, val face: Rect) {
 
     fun rested(offset: Float) {
         if (!offset.isNaN()) rest = offset
+        letGoAt = Float.NaN
     }
 
     /** whether the big picture is out at the top of the card, not tucked up in the bar */
     var open: () -> Boolean = { true }
-
-    /** how far up the card still is: 1 where it rests (or above, springing past), 0 gone */
-    fun up(): Float {
-        val now = offset()
-        if (now.isNaN() || rest.isNaN() || foot.isNaN() || foot <= rest) return 1f
-        return ((foot - now) / (foot - rest)).coerceIn(0f, 1f)
-    }
 
     /** the card's picture as it's drawn, from its box on screen: moved and shrunk part way into the bar once it's scrolled */
     var drawn: (Rect) -> Drawn = { Drawn(it) }
@@ -152,28 +300,83 @@ internal class CardTrip(val key: String, val face: Rect) {
     /**
      * The picture is out of the card, on its own. On the way in, until the card has come to rest; scroll the card up
      * toward its bar before that and it flies on, into the card's shrinking picture, and the card's own takes over the
-     * moment it's landed there. Once it's in, the card's own picture has it unless the card's going down.
+     * moment it's landed there. On the way out, the whole way home.
      */
-    fun flying(): Boolean = if (leg == Leg.Out) open() || p.isRunning else open() && up() < 0.999f
+    fun flying(): Boolean = when (leg) {
+        Leg.Out -> open() || p.isRunning
+        Leg.Landed -> false
+        Leg.Home -> true
+    }
 
-    /** where the picture is, and the part of it that shows: the round face at the start, the card's picture as drawn at the end */
+    /** the card's own picture as it's drawn just now; none before it's laid out */
+    var card: () -> Drawn? = { photo?.takeIf { it.isAttached }?.screenRect()?.let(drawn) }
+
+    /** the status bar the sheet makes room for at its top once it's up there, in pixels */
+    var inset = 0f
+
+    /**
+     * How far the card has still to go, down the screen, to where it'll rest: up from the foot of the screen as it
+     * opens, its top ends at the top of its window, or lower if it's shorter than that. The sheet makes room for the
+     * status bar only as it gets up under it, so the card itself rests below that, however far down it is now.
+     */
+    var toRest: () -> Float = {
+        sheetIn()?.let { (sheet, box) ->
+            val top = box.localPositionOf(sheet, Offset.Zero).y
+            val card = cardRoot?.takeIf { it.isAttached }?.let { box.localPositionOf(it, Offset.Zero).y } ?: top
+            // the room the sheet's making at its top just now, and how tall it is without it
+            val room = card - top
+            val tall = sheet.size.height - room
+            maxOf(inset, box.size.height - tall) - card
+        } ?: 0f
+    }
+
+    /** how near where it rests the card is followed as it comes up, springing past and back; in pixels */
+    var near = 40f
+
+    /**
+     * Where to aim on the way in, from the card's picture now, the card [left] short of where it'll rest: there, where
+     * it'll rest, while it's coming up from far below, so the picture heads straight up and never down toward it; and
+     * right on it once it's nearly there, so the picture moves with it as it springs past where it rests and back.
+     */
+    private fun aimFor(left: Float): Float = left * (1f - 1f / (1f + (left / near) * (left / near)))
+
+    /** where the picture is, and the part of it that shows: the round face at one end, the card's picture as drawn at the other */
     fun shape(): Drawn {
-        val card = photo?.takeIf { it.isAttached }?.screenRect()?.let(drawn) ?: return Drawn(face, radius = face.minDimension / 2f, shade = 0f)
-        val t = if (leg == Leg.Out) p.value else up()
-        val k = t.coerceIn(0f, 1f)
-        val box = lerp(face, card.box, t)
-        return Drawn(box, card.insetX * k, card.insetY * k, androidx.compose.ui.util.lerp(box.minDimension / 2f, card.radius, k), card.shade * k)
+        val card = card() ?: return if (leg == Leg.Home) between(faceShape, left ?: from, home.value).moved(drift()) else from
+        return when (leg) {
+            Leg.Out -> between(from, card.moved(aimFor(toRest())), p.value)
+            Leg.Landed -> card
+            Leg.Home -> between(faceShape, left ?: card, home.value).moved(drift())
+        }
     }
 
     fun rect(): Rect = shape().box
 }
 
+/** [a] at 0, [b] at 1: the box all the way (a spring's overshoot included), the cut and fade within the two */
+internal fun between(a: Drawn, b: Drawn, t: Float): Drawn {
+    val k = t.coerceIn(0f, 1f)
+    val box = lerp(a.box, b.box, t)
+    // a round face stays round as it grows, whatever its box: its corners are half the box's narrower side
+    val from = if (a.round) box.minDimension / 2f else a.radius
+    return Drawn(
+        box,
+        androidx.compose.ui.util.lerp(a.insetX, b.insetX, k),
+        androidx.compose.ui.util.lerp(a.insetY, b.insetY, k),
+        androidx.compose.ui.util.lerp(from, b.radius, k),
+        androidx.compose.ui.util.lerp(a.shade, b.shade, k),
+    )
+}
+
 /**
  * The card's picture as it's drawn on the screen: its [box] (moved and shrunk part way into the bar if the card's
  * scrolled), and the part of that box that shows, [insetX] and [insetY] in from its sides with corners [radius].
- * [shade]: how much of the fade at its foot shows.
+ * [shade]: how much of the fade at its foot shows. [round]: a face, round whatever its size.
  */
-internal class Drawn(val box: Rect, val insetX: Float = 0f, val insetY: Float = 0f, val radius: Float = 0f, val shade: Float = 1f)
+internal class Drawn(val box: Rect, val insetX: Float = 0f, val insetY: Float = 0f, val radius: Float = 0f, val shade: Float = 1f, val round: Boolean = false) {
+    fun moved(dy: Float) = Drawn(box.translate(0f, dy), insetX, insetY, radius, shade, round)
+    fun moved(by: Offset) = Drawn(box.translate(by), insetX, insetY, radius, shade, round)
+}
 
 /**
  * The picture in flight, above the card and the dimmed screen behind it. It's drawn in a window of its own so
@@ -210,7 +413,7 @@ internal fun TripPicture(trip: CardTrip, art: CallArt) {
                         layout(w, h) { placeable.place((r.left - at.x).roundToInt(), (r.top - at.y).roundToInt()) }
                     }
                     .graphicsLayer {
-                        alpha = if (trip.flying()) 1f else 0f
+                        alpha = if (trip.flying() || trip.lingering) 1f else 0f
                         // laid out on whole pixels; this takes it the last fraction of a pixel to just where it's going,
                         // so it lands exactly on the card's own picture, which isn't rounded
                         val d = trip.shape()
@@ -227,6 +430,9 @@ internal fun TripPicture(trip: CardTrip, art: CallArt) {
                             addRoundRect(RoundRect(d.insetX / sx, d.insetY / sy, size.width - d.insetX / sx, size.height - d.insetY / sy, CornerRadius(d.radius / sx, d.radius / sy)))
                         }
                         clip = true
+                        // the picture and its fade made one first, then cut: cut one at a time, an edge pixel half in
+                        // shows more of the picture than the fade lets through inside, a bright line along its foot
+                        compositingStrategy = CompositingStrategy.Offscreen
                     },
             ) {
                 if (art is CallArt.Photo) {

@@ -1,6 +1,10 @@
 package io.github.jaswantk917.tring.recorder
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.ContactsContract.PhoneLookup
 import android.telephony.TelephonyManager
 
 /**
@@ -24,10 +28,44 @@ object Callers {
     /** whether a new label replaces the one kept: anything replaces a guess, only a confirmation replaces a confirmation */
     internal fun keeps(hadConfirmed: Boolean, confirmed: Boolean) = confirmed || !hadConfirmed
 
-    /** which number a recording or message was with, and whether they're in your contacts */
-    fun remember(context: Context, id: Long, number: String, saved: Boolean) {
-        if (number.isBlank()) return
-        prefs(context).edit().putString("call:$id", (if (saved) "1" else "0") + number).apply()
+    /**
+     * Which number a recording or message was with, and whether they're in your contacts. [outgoing]: you called them,
+     * else they called you (null: Tring didn't say); [screened]: answered by Tring++ first, then you picked up.
+     */
+    fun remember(context: Context, id: Long, number: String, saved: Boolean, outgoing: Boolean? = null, screened: Boolean = false) {
+        val edit = prefs(context).edit()
+        if (number.isNotBlank()) edit.putString("call:$id", (if (saved) "1" else "0") + number)
+        if (outgoing != null) edit.putString("how:$id", if (outgoing) "out" else "in").putBoolean("screened:$id", screened)
+        edit.apply()
+    }
+
+    /** how the call went, for its page: who called, and whether it was screened before you picked up; null if not known */
+    fun how(context: Context, id: Long): String? {
+        val prefs = prefs(context)
+        return when (prefs.getString("how:$id", null)) {
+            "out" -> "You called"
+            "in" -> if (prefs.getBoolean("screened:$id", false)) "Screened, then you picked up" else "You picked up"
+            else -> null
+        }
+    }
+
+    /**
+     * Who a recording was with in your contacts, read here, so it never depends on the name Tring passed as the call
+     * started: their contact and name, or null. [looked]: numbers already looked up this time round.
+     */
+    fun contact(context: Context, id: Long, who: String, looked: MutableMap<String, Pair<Long, String>?>): Pair<Long, String>? {
+        if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+        val number = prefs(context).getString("call:$id", null)?.drop(1) ?: who.takeIf(::isNumber) ?: return null
+        if (number.isBlank()) return null
+        if (number in looked) return looked[number]
+        val found = runCatching {
+            context.contentResolver.query(
+                Uri.withAppendedPath(PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number)),
+                arrayOf(PhoneLookup._ID, PhoneLookup.DISPLAY_NAME), null, null, null,
+            )?.use { c -> if (c.moveToFirst() && !c.getString(1).isNullOrBlank()) c.getLong(0) to c.getString(1) else null }
+        }.getOrNull()
+        looked[number] = found
+        return found
     }
 
     /** the name to show for a recording or message saved as [who] */

@@ -1,5 +1,7 @@
 package io.github.jaswantk917.tring.recorder
 
+import android.provider.ContactsContract
+import android.content.ContentUris
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipDescription
@@ -201,6 +203,12 @@ class RecordingsActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // names from your contacts, asked once; refused, it's in Settings
+        val asked = getSharedPreferences("asked", MODE_PRIVATE)
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED && !asked.getBoolean("contacts", false)) {
+            asked.edit().putBoolean("contacts", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 7)
+        }
         update = Updates.available(this)
         refresh()
     }
@@ -556,8 +564,8 @@ private fun RecordingDetail(
         IndicModel.refresh(context)
         when {
             work != null -> Unit
-            lines == null && supported -> processor.transcribe(recording)
-            !lines.isNullOrEmpty() && summary == null -> processor.summarize(recording)
+            lines == null && supported && Auto.transcribe(context) -> processor.transcribe(recording)
+            !lines.isNullOrEmpty() && summary == null && Auto.summarize(context) -> processor.summarize(recording)
         }
     }
 
@@ -580,13 +588,15 @@ private fun RecordingDetail(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "title") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // someone in your contacts: their card in Tring
+            val card = recording.contactId?.let { id -> Modifier.clip(RoundedCornerShape(20.dp)).clickable { openCard(context, id) } } ?: Modifier
+            Row(card, verticalAlignment = Alignment.CenterVertically) {
                 Avatar(recording.who, 64.dp)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(recording.who, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        (if (message) "Left a message · " else "") + "${dayLabel(recording.at)}, ${timeLabel(recording.at)}",
+                        listOfNotNull(if (message) "Left a message" else recording.how, "${dayLabel(recording.at)}, ${timeLabel(recording.at)}").joinToString(" · "),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -1056,3 +1066,12 @@ private fun spokenLength(ms: Long): String {
 }
 
 private const val LATELY_OPEN = "lately_full"
+
+/** someone's card in Tring, from one of their recordings */
+private fun openCard(context: Context, contactId: Long) {
+    val uri = ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, contactId)
+    for (tring in listOf("io.github.jaswantk917.chitthighanti", "io.github.jaswantk917.chitthighanti.debug")) {
+        val open = Intent(Intent.ACTION_VIEW, uri).setClassName(tring, "io.github.jaswantk917.ghanti.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(open) }.isSuccess) return
+    }
+}
