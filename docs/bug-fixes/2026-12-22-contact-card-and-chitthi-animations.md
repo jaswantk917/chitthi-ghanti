@@ -120,3 +120,13 @@
 - **Fix & why** (`app/.../incall/IvrNano.kt`, `IvrNanoTest.kt`):
   - **Hard digit-grounding filter** (`isDigitGrounded(digit, transcript)`): rejects any Nano option whose digit does not appear in the live transcript as a standalone numeral (not inside a phone number like `18001080`) or spoken EN/HI/Hinglish/Devanagari digit word. Even if Nano tries to autocomplete extra options, ungrounded digits are mathematically impossible to surface or cache.
   - **Zero-example greedy prompt**: removed the 6-item few-shot example and language names from `SystemInstruction`, set `temperature = 0.0f` and `topK = 1` for deterministic extraction only.
+
+
+## 11. Tring `1.57` + Tring++ `1.22` — Real-Audio Pixel 9 IVR Benchmark & Fixes
+
+- **Methodology**: Built on-device real-audio benchmark harnesses (`IvrLiveAudioTest` in `:app` and `ShrutiIvrBenchmarkTest` in `:recorder`) and streamed real ICICI Bank (`18001080`) and JioHelpline PCM audio through Pixel 9's live on-device `SpeechRecognizer`, `Shruti`, `IvrParser`, and foreground `IvrNano` (EdgeTPU).
+- **Root causes caught directly from real Pixel 9 audio**:
+  1. **Hindi reverse-clause label slicing bug** (`IvrParser.kt`): `tidyLabel()` previously took `words.take(5)` from the *front* of the preceding 220-char clause, grabbing earlier greetings/disclaimers (`"रॉफ्टवेयर वेल्ट अब जो ipipir"`, `"Icr bank phone..."`) instead of the option words right before `"के लिए <digit> दबाएं"`. Fixed with `fromEnd = true` for reverse triggers (slices the last 72 chars / last 5 words before the trigger).
+  2. **Indian-accented `"press"` STT mishearing** (`IvrParser.kt`): Pixel 9's `SpeechRecognizer` consistently transcribed `"press 1"` as `"Chris 1"` / `"chrish 1"` / `"क्रिस वन"`. Added `chris|chrish|क्रिस` to `EN_FOR_PRESS` / `DEV_EN_FOR_PRESS` when immediately followed by a digit, plus `dabaen`/`टपाएँ`/`तबाएँ`/`स्टार्ट` variants.
+  3. **Gemini Nano degenerate loops & literal `KEY` quirk** (`IvrNano.kt`): Greedy `temp=0, topK=1` with `0-9, *, #` in the prompt caused `1|Option … #|Option` loops; `KEY|...` caused literal `KEY|Balance`. Fixed with `temp=0.2f, topK=8`, explicit `<digit>` format rule, placeholder-label filter (`Option`, `Key`, `Menu`, etc.), and a batch circuit-breaker (discards any batch with >= 3 repeated labels or >= 3 ungrounded digits exceeding 50% of output).
+  4. **Verified live on Pixel 9 EdgeTPU** (`verifyLiveGeminiNanoOnRealCapturedTranscripts`): 5/5 real transcripts passed with 0 hallucinations (`icici_en_hi_chrish` → `1:English, 2:Hindi`; `icici_main_menu` → `0:Block UPI ID, *:Check Application Status, 1:Bank Account, 2:Credit/Prepaid Card`; `jio_promo_no_menu` → `NONE`; `jio_menu_shorthand` → `1:Balance, 2:Data Packs, 3:Plan Activation, 6:JioTunes, 9:Customer Care`).

@@ -33,9 +33,21 @@ class IvrNanoTest {
             9|Talk to agent
             *|Repeat menu
         """.trimIndent()
-        val opts = IvrNano.parseLines(hallucinated, transcript)
+        // Circuit breaker discards the entire runaway batch (>= 3 ungrounded & >50% hallucinated)
+        assertEquals(emptyList<CallAssistClient.Option>(), IvrNano.parseLines(hallucinated, transcript))
+
+        // Partial mild hallucination (only 1 extra digit) still preserves the grounded options
+        val mild = "1|English\n2|Hindi\n9|Talk to agent"
+        val opts = IvrNano.parseLines(mild, transcript)
         assertEquals(listOf('1', '2'), opts.map { it.digit })
         assertEquals(listOf("English", "Hindi"), opts.map { it.label })
+    }
+
+    @Test
+    fun discardsDegeneratePlaceholderLoops() {
+        val transcript = "ICICI Bank phone banking इंग्लिश क्रिस वन हिंदी में जानकारी के लिए"
+        val loop = (1..9).joinToString("\n") { "$it|Option" } + "\n0|Option\n*|Option\n#|Option"
+        assertEquals(emptyList<CallAssistClient.Option>(), IvrNano.parseLines(loop, transcript))
     }
 
     @Test

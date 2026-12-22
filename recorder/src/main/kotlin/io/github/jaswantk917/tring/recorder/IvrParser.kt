@@ -23,18 +23,18 @@ object IvrParser {
         "7" to '7', "seven" to '7', "saat" to '7', "sat" to '7', "सात" to '7', "सेवन" to '7', "सैवन" to '7', "७" to '7',
         "8" to '8', "eight" to '8', "aath" to '8', "ath" to '8', "आठ" to '8', "आट" to '8', "एट" to '8', "ऐट" to '8', "८" to '8',
         "9" to '9', "nine" to '9', "nau" to '9', "नौ" to '9', "नो" to '9', "नव" to '9', "नाइन" to '9', "नाईन" to '9', "९" to '9',
-        "*" to '*', "star" to '*', "asterisk" to '*', "स्टार" to '*', "तारा" to '*',
+        "*" to '*', "star" to '*', "asterisk" to '*', "स्टार" to '*', "स्टार्ट" to '*', "तारा" to '*',
         "#" to '#', "hash" to '#', "pound" to '#', "हैश" to '#', "हॅश" to '#', "हश" to '#', "हेश" to '#', "हैस" to '#',
     )
 
     private const val DIGIT_TOKEN =
         "(?:[0-9*#०-९]|zero|one|two|three|four|five|six|seven|eight|nine|star|asterisk|hash|pound|" +
             "ek|do|teen|char|chaar|paanch|panch|chhe|cheh|saat|aath|nau|shunya|" +
-            "एक|दो|दू|तीन|चार|पांच|पाँच|पाच|छह|छः|छे|छै|छ|सात|आठ|आट|नौ|नो|नव|शून्य|शून्या|जीरो|ज़िरो|ज़ीरो|जिरो|स्टार|तारा|हैश|हॅश|हश|हेश|हैस|" +
+            "एक|दो|दू|तीन|चार|पांच|पाँच|पाच|छह|छः|छे|छै|छ|सात|आठ|आट|नौ|नो|नव|शून्य|शून्या|जीरो|ज़िरो|ज़ीरो|जिरो|स्टार|स्टार्ट|तारा|हैश|हॅश|हश|हेश|हैस|" +
             "वन|वैन|टू|तू|थ्री|ट्री|फोर|फ़ोर|फाइव|फ़ाइव|सिक्स|सेवन|सैवन|एट|ऐट|नाइन|नाईन)"
 
     private const val HI_PRESS_VERB =
-        "(?:दबा(?:एं|एँ|इए|इये|ईये|यें|ये|ए|ना|ने|ई)?|दाब(?:ें|े)|प्रेस\\s*कर(?:ें|े|ो|ना)?|प्रेस\\s*कीजिए|डायल\\s*कर(?:ें|े|ो)?|चुन(?:ें|े))"
+        "(?:दबा(?:एं|एँ|इए|इये|ईये|यें|ये|ए|ना|ने|ई)?|दाब(?:ें|े)|टपा(?:एँ|एं|ए)?|तबा(?:एँ|एं|ए)?|प्रेस\\s*कर(?:ें|े|ो|ना)?|प्रेस\\s*कीजिए|डायल\\s*कर(?:ें|े|ो)?|चुन(?:ें|े))"
 
     // Sequential triggers work even when SpeechRecognizer outputs zero punctuation between options:
     // 1) Hindi full & flexible: "<label> [के लिए/हेतु/पर/को/तो] [कृपया] <digit> दबाएं/दबाइए/प्रेस करें"
@@ -54,9 +54,10 @@ object IvrParser {
         """(?:कृपया\s+)?$HI_PRESS_VERB\s+($DIGIT_TOKEN)\s+([^.,।;!?]{2,90}?)\s+(?:के\s+(?:लिए|लिये)|हेतु)(?=\s|$|[.,।;!?])""",
     )
 
-    // 1c) Devanagari-transliterated English reverse: "फॉर <label> प्रेस/डायल <digit>"
+    // 1c) Devanagari-transliterated English reverse: "फॉर <label> प्रेस/डायल/क्रिस <digit>"
+    // Real Pixel 9 STT consistently hears Indian-accented "press" as "क्रिस" / "chris" / "chrish"
     private val DEV_EN_FOR_PRESS = Regex(
-        """(?:फॉर|फ़ॉर|टू)\s+([^.,।;!?]{2,100}?)\s+(?:प्लीज़\s+|प्लीज\s+)?(?:प्रेस|डायल|एंटर)\s+($DIGIT_TOKEN)""",
+        """(?:फॉर|फ़ॉर|टू)?\s*(इंग्लिश|हिंदी|हिन्दी|[^.,।;!?]{2,60}?)\s+(?:प्लीज़\s+|प्लीज\s+)?(?:प्रेस|डायल|एंटर|क्रिस)\s+($DIGIT_TOKEN)""",
     )
 
     // 1d) Devanagari-transliterated English forward: "प्रेस/डायल <digit> फॉर/टू <label>"
@@ -64,15 +65,15 @@ object IvrParser {
         """(?:प्लीज़\s+|प्लीज\s+)?(?:प्रेस|डायल|एंटर)\s+($DIGIT_TOKEN)\s*(?:,\s*)?(?:फॉर|फ़ॉर|टू)\s+([^.,।;!?]{2,90}?)(?=\s*(?:[.,।;!?]|(?:प्रेस|डायल|फॉर|फ़ॉर)\s|$))""",
     )
 
-    // 2) Hinglish: "<anything> ke liye [kripya] <digit> dabayein/press karein"
+    // 2) Hinglish: "<anything> ke liye [kripya] <digit> dabayein/dabaen/press karein"
     private val HINGLISH_TRIGGER = Regex(
-        """\bke\s+liye\s*(?:kripya\s+)?($DIGIT_TOKEN)\s*(?:daba(?:yein|yen|ye|iye|o|na)?|press\s+kar(?:ein|o|en)?)""",
+        """\bke\s+liye\s*(?:kripya\s+)?($DIGIT_TOKEN)\s*(?:daba(?:yein|yen|ye|en|ein|iye|o|na)?|press\s+kar(?:ein|o|en)?)""",
         RegexOption.IGNORE_CASE,
     )
 
-    // 3) English reverse: "For/To <label>, [please] press/dial/enter <digit>"
+    // 3) English reverse: "For/To <label>, [please] press/dial/enter/chris <digit>"
     private val EN_FOR_PRESS = Regex(
-        """\b(?:for|to|if\s+you\s+(?:want|would\s+like)\s+to)\s+([^.,।;!?]{2,140}?)\s*(?:,\s*)?(?:please\s+)?(?:press|dial|enter|hit|select)\s+(?:key\s+|number\s+)?($DIGIT_TOKEN)\b""",
+        """\b(?:for|to|if\s+you\s+(?:want|would\s+like)\s+to)\s+([^.,।;!?]{2,90}?)\s*(?:,\s*)?(?:please\s+)?(?:press|dial|enter|hit|select|chris|chrish)\s+(?:key\s+|number\s+)?($DIGIT_TOKEN)\b""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -99,7 +100,7 @@ object IvrParser {
     )
 
     private val PREV_TRIGGER_CUT = Regex(
-        """^.*(?:$HI_PRESS_VERB|\b(?:press|dial|enter)\s+$DIGIT_TOKEN\b|(?:प्रेस|डायल)\s+$DIGIT_TOKEN)""",
+        """^.*(?:$HI_PRESS_VERB|\b(?:press|dial|enter|chris|chrish)\s+$DIGIT_TOKEN\b|(?:प्रेस|डायल|क्रिस)\s+$DIGIT_TOKEN|\bdaba(?:yein|yen|ye|en|ein|iye|o|na)?\b)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -120,9 +121,9 @@ object IvrParser {
         if (transcript.isBlank()) return emptyList()
         val found = LinkedHashMap<Char, Pair<Int, String>>() // digit -> (position, cleanLabel)
 
-        fun record(pos: Int, rawDigit: String, rawLabel: String) {
+        fun record(pos: Int, rawDigit: String, rawLabel: String, fromEnd: Boolean = false) {
             val digit = toDigit(rawDigit) ?: return
-            val label = tidyLabel(rawLabel)
+            val label = tidyLabel(rawLabel, fromEnd = fromEnd)
             if (label.length < 2) return
             val prev = found[digit]
             if (prev == null || (label.length > prev.second.length && prev.second.length < 10)) {
@@ -136,7 +137,7 @@ object IvrParser {
         // 1) Forward Hindi ("दबाएं 1 बैलेंस के लिए") before reverse so cursors don't collide
         for (m in HI_FORWARD.findAll(transcript)) {
             claimed += m.range
-            record(m.range.first, m.groupValues[1], m.groupValues[2])
+            record(m.range.first, m.groupValues[1], m.groupValues[2], fromEnd = false)
         }
 
         // 2) Sequential scan for Hindi triggers ("<label> के लिए/तो <digit> दबाएं") AND shorthand ("<label> के लिए <digit>")
@@ -160,7 +161,7 @@ object IvrParser {
             if (range.first < hiCursor) continue
             val before = transcript.substring(hiCursor, range.first)
             val clause = tailClause(before)
-            record(range.first, rawDigit, clause)
+            record(range.first, rawDigit, clause, fromEnd = true)
             claimed += range
             hiCursor = range.last + 1
         }
@@ -170,7 +171,7 @@ object IvrParser {
         for (m in HINGLISH_TRIGGER.findAll(transcript)) {
             val before = transcript.substring(hgCursor, m.range.first)
             val clause = tailClause(before)
-            record(m.range.first, m.groupValues[1], clause)
+            record(m.range.first, m.groupValues[1], clause, fromEnd = true)
             hgCursor = m.range.last + 1
         }
 
@@ -178,12 +179,12 @@ object IvrParser {
         // so unpunctuated chains like "press 2 for recharge press 9 for agent" never steal "for recharge press 9"
         for (m in DEV_EN_PRESS_FOR.findAll(transcript)) {
             claimed += m.range
-            record(m.range.first, m.groupValues[1], m.groupValues[2])
+            record(m.range.first, m.groupValues[1], m.groupValues[2], fromEnd = false)
         }
         for (m in DEV_EN_FOR_PRESS.findAll(transcript)) {
             if (!overlapsClaimed(m.range)) {
                 claimed += m.range
-                record(m.range.first, m.groupValues[2], m.groupValues[1])
+                record(m.range.first, m.groupValues[2], m.groupValues[1], fromEnd = true)
             }
         }
 
@@ -191,13 +192,13 @@ object IvrParser {
         for (m in EN_PRESS_FOR.findAll(transcript)) {
             claimed += m.range
             hadExplicitEnglish = true
-            record(m.range.first, m.groupValues[1], m.groupValues[2])
+            record(m.range.first, m.groupValues[1], m.groupValues[2], fromEnd = false)
         }
         for (m in EN_FOR_PRESS.findAll(transcript)) {
             if (!overlapsClaimed(m.range)) {
                 claimed += m.range
                 hadExplicitEnglish = true
-                record(m.range.first, m.groupValues[2], m.groupValues[1])
+                record(m.range.first, m.groupValues[2], m.groupValues[1], fromEnd = true)
             }
         }
 
@@ -206,13 +207,13 @@ object IvrParser {
             for (m in EN_SHORTHAND_FORWARD.findAll(transcript)) {
                 if (!overlapsClaimed(m.range)) {
                     claimed += m.range
-                    record(m.range.first, m.groupValues[1], m.groupValues[2])
+                    record(m.range.first, m.groupValues[1], m.groupValues[2], fromEnd = false)
                 }
             }
             for (m in EN_SHORTHAND_REVERSE.findAll(transcript)) {
                 if (!overlapsClaimed(m.range)) {
                     claimed += m.range
-                    record(m.range.first, m.groupValues[2], m.groupValues[1])
+                    record(m.range.first, m.groupValues[2], m.groupValues[1], fromEnd = true)
                 }
             }
         }
@@ -240,30 +241,41 @@ object IvrParser {
 
     internal fun toDigit(raw: String): Char? = WORD_TO_DIGIT[raw.trim().lowercase()]
 
-    internal fun tidyLabel(raw: String): String {
+    internal fun tidyLabel(raw: String, fromEnd: Boolean = false): String {
         var s = raw.trim().replace(Regex("\\s+"), " ")
         val lastClause = s.substringAfterLast(" press ").let { if (it.length < s.length) it.substringAfter(" ", it) else s }
         s = lastClause.trim()
+        // For reverse triggers ("... <label> के लिए 2 दबाएं"), only inspect the tail right before the trigger
+        // so an earlier unpunctuated greeting never hijacks the option label
+        if (fromEnd && s.length > 72) {
+            s = s.takeLast(72).substringAfter(' ', s.takeLast(72)).trim()
+        }
         val lower = s.lowercase()
         when {
-            "customer care" in lower || "representative" in lower || "advisor" in lower || "executive" in lower || "agent" in lower || "operator" in lower || "कस्टमर केयर" in s || "प्रतिनिधि" in s ->
+            "customer care" in lower || "representative" in lower || "advisor" in lower || "executive" in lower || "agent" in lower || "operator" in lower || "कस्टमर केयर" in s || "प्रतिनिधि" in s || "अधिकारी" in s ->
                 return "Talk to agent"
-            "repeat" in lower || "again" in lower || "दोबारा" in s || "दोहराने" in s || "dobara" in lower ->
+            "repeat" in lower || "again" in lower || "दोबारा" in s || "दोहराने" in s || "दोहरानी" in s || "dobara" in lower ->
                 return "Repeat menu"
             "previous menu" in lower || "पिछले मेन्यू" in s || "पिछले मेनू" in s ->
                 return "Previous menu"
             "main menu" in lower || "मेन मेन्यू" in s || "मेन मेनू" in s || "मुख्य मेन्यू" in s || "मुख्य मेनू" in s ->
                 return "Main menu"
+            Regex("""\benglish\b|इंग्लिश|अंग्रेजी|अंग्रेज़ी""", RegexOption.IGNORE_CASE).containsMatchIn(s) && s.length <= 40 ->
+                return "English"
+            Regex("""\bhindi\b|हिंदी|हिन्दी""", RegexOption.IGNORE_CASE).containsMatchIn(s) && s.length <= 45 ->
+                return "Hindi"
         }
-        // Long rambling Indian IVR clauses ("A या फिर B या C करने"): pick the concise lead subject
+        // Long rambling Indian IVR clauses ("A या फिर B या C करने"): pick the relevant subject side
         if (s.length > 48) {
-            val lead = s.split(Regex("""\s+(?:या फिर|यानी|या|or)\s+""", RegexOption.IGNORE_CASE)).firstOrNull().orEmpty().trim()
-            if (lead.length >= 4) s = lead
+            val parts = s.split(Regex("""\s+(?:या फिर|यानी|या|or)\s+""", RegexOption.IGNORE_CASE))
+            val picked = (if (fromEnd) parts.lastOrNull() else parts.firstOrNull()).orEmpty().trim()
+            if (picked.length >= 4) s = picked
         }
         repeat(3) {
             s = s.replace(LEADING_NOISE, "").replace(TRAILING_NOISE, "").trim()
         }
-        val words = s.split(' ').filter { it.isNotEmpty() }.take(5)
+        val tokens = s.split(' ').filter { it.isNotEmpty() }
+        val words = if (fromEnd) tokens.takeLast(5) else tokens.take(5)
         val joined = words.joinToString(" ").trim(',', ';', ':', '-')
         return joined.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
     }

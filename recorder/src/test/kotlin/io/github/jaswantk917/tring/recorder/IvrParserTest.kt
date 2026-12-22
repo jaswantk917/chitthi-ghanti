@@ -78,6 +78,25 @@ class IvrParserTest {
     }
 
     @Test
+    fun parsesExactPixel9IciciTranscriptsWithoutGreetingLeakage() {
+        val realIcici1 = "गुड आफ्टरनून वेलकम तो आईसीआईसीआई बैंक फोन बैंकिंग for English chrish 1 Hindi mein jankari ke liye do dabaen"
+        val opts1 = IvrParser.parse(realIcici1)
+        assertEquals(listOf('1', '2'), opts1.map { it.digit })
+        assertEquals("English", opts1[0].label)
+        assertEquals("Hindi", opts1[1].label)
+
+        val realIcici2 = "block या unblock करने के लिए आप i mobile app पर smart log विकल्प का भी उपयोग कर सकते हैं " +
+            "आवेदन की स्थिति जानने के लिए कृपया star दबाएँ bank खाते के लिए एक दबाएँ credit card के लिए 2 दबाएं"
+        val opts2 = IvrParser.parse(realIcici2)
+        assertEquals(listOf('*', '1', '2'), opts2.map { it.digit })
+        assertTrue("star label should NOT grab greeting/block: ${opts2[0].label}", !opts2[0].label.contains("block", ignoreCase = true))
+
+        val devChrish = IvrParser.parse("ICICI Bank phone banking इंग्लिश क्रिस वन")
+        assertEquals(listOf('1'), devChrish.map { it.digit })
+        assertEquals("English", devChrish[0].label)
+    }
+
+    @Test
     fun cachesMenusPerNumberAndPath() {
         val tmp = File.createTempFile("ivr-cache", ".json").apply { delete(); deleteOnExit() }
         val cache = IvrCache(tmp)

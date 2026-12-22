@@ -29,30 +29,34 @@ internal object IvrNano {
         false
     }
 
-    suspend fun extract(transcript: String): List<CallAssistClient.Option>? {
+    internal data class Result(val raw: String, val options: List<CallAssistClient.Option>, val elapsedMs: Long)
+
+    suspend fun extract(transcript: String): List<CallAssistClient.Option>? =
+        extractDetailed(transcript)?.options
+
+    internal suspend fun extractDetailed(transcript: String): Result? {
         if (transcript.length < 12) return null
         if (!ready()) return null
         val window = transcript.takeLast(1100)
+        val t0 = android.os.SystemClock.elapsedRealtime()
         val raw = withTimeoutOrNull(TIMEOUT_MS) {
             try {
                 busy.withLock {
                     val options: GenerateContentRequest.Builder.() -> Unit = {
-                        temperature = 0.0f
-                        topK = 1
-                        maxOutputTokens = 120
+                        temperature = 0.2f
+                        topK = 8
+                        maxOutputTokens = 96
                     }
                     model.generateContent(
                         generateContentRequest(
                             SystemInstruction(
                                 """
-                                Strict IVR transcript extractor.
-                                Read ONLY the transcript. Output ONLY keypad options explicitly spoken in it.
-                                Format: DIGIT|2-4 word English label (one per line). Valid digits: 0-9, *, #.
-                                Rules:
-                                - Include a digit ONLY if that exact number or key is spoken in the transcript.
-                                - Never predict, guess, or complete extra menu items.
-                                - Translate non-English option names into short English labels.
-                                - Output NONE if no keypad option is spoken. No bullets or preamble.
+                                Extract ONLY the phone keypad menu options actually spoken in the transcript.
+                                Output one per line using the exact spoken keypad digit followed by a pipe and a 2-4 word English label.
+                                Replace <digit> with the actual single character spoken (such as 1, 2, 0, *, or #) — never write the word KEY or DIGIT.
+                                Translate Hindi or Hinglish labels into crisp English.
+                                If no keypad option is spoken, output NONE.
+                                Never guess, invent extra options, or output generic words like "Option".
                                 """.trimIndent(),
                             ),
                             TextPart(window),
@@ -65,19 +69,31 @@ internal object IvrNano {
                 null
             }
         } ?: return null
+        val elapsed = android.os.SystemClock.elapsedRealtime() - t0
         val parsed = parseLines(raw, window)
-        Log.i(TAG, "Nano IVR extracted ${parsed.size}: ${parsed.joinToString { "${it.digit}:${it.label}" }}")
-        return parsed
+        Log.i(TAG, "Nano IVR (${elapsed}ms) extracted ${parsed.size}: ${parsed.joinToString { "${it.digit}:${it.label}" }}")
+        return Result(raw, parsed, elapsed)
     }
 
+    private val PLACEHOLDER_LABELS = setOf(
+        "option", "menu", "menu option", "key", "button", "choice", "number", "digit",
+        "press", "select", "none", "n/a", "unknown", "other", "more", "item",
+    )
+
     /**
-     * Parses structured `DIGIT|LABEL` lines from Nano output. When [transcript] is non-null, strictly
-     * rejects any option whose digit (numeric or spoken word) does not actually appear in [transcript],
-     * preventing small-model autocomplete hallucinations.
+     * Parses structured `KEY|LABEL` lines from Nano output. When [transcript] is non-null:
+     * 1. Rejects placeholder/generic labels (`Option`, `Key`, etc.).
+     * 2. Rejects any digit not explicitly grounded in [transcript].
+     * 3. Circuit-breaks degenerate Nano hallucination loops (e.g. `1|Option ... #|Option` or >=3
+     *    ungrounded digits in one batch) by discarding the whole response.
      */
     internal fun parseLines(raw: String, transcript: String? = null): List<CallAssistClient.Option> {
         if (raw.isBlank() || raw.equals("NONE", ignoreCase = true)) return emptyList()
         val seen = LinkedHashMap<Char, CallAssistClient.Option>()
+        val labelCounts = HashMap<String, Int>()
+        var ungrounded = 0
+        var totalParsed = 0
+
         for (line in raw.lines()) {
             val cleaned = line.trim().removePrefix("-").removePrefix("•").trim()
             val sepIdx = cleaned.indexOf('|').takeIf { it > 0 }
@@ -86,9 +102,26 @@ internal object IvrNano {
             val digit = toDigit(cleaned.substring(0, sepIdx)) ?: continue
             val label = cleaned.substring(sepIdx + 1).trim().replace("**", "").take(36).trim()
             if (label.length < 2) continue
-            if (transcript != null && !isDigitGrounded(digit, transcript)) continue
+            totalParsed++
+            val normLabel = label.lowercase()
+            labelCounts[normLabel] = (labelCounts[normLabel] ?: 0) + 1
+            if (normLabel in PLACEHOLDER_LABELS) continue
+            if (transcript != null) {
+                if (normLabel == "hinglish" && "hinglish" !in transcript.lowercase()) {
+                    ungrounded++
+                    continue
+                }
+                if (!isDigitGrounded(digit, transcript)) {
+                    ungrounded++
+                    continue
+                }
+            }
             seen[digit] = CallAssistClient.Option(digit, label, cached = false)
         }
+        // Circuit-breaker: if Nano fell into a degenerate repetition loop (same label >= 3 times)
+        // or hallucinated >= 3 ungrounded digits (and > half its output), discard the entire batch
+        if (labelCounts.values.any { it >= 3 }) return emptyList()
+        if (transcript != null && ungrounded >= 3 && ungrounded * 2 > totalParsed) return emptyList()
         return seen.values.toList()
     }
 
