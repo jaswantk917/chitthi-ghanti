@@ -1,21 +1,26 @@
 package io.github.jaswantk917.tring.recorder
 
-import android.provider.ContactsContract
-import android.content.ContentUris
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PersistableBundle
+import android.provider.ContactsContract
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -26,6 +31,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
@@ -40,8 +46,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,38 +58,58 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.CallMade
+import androidx.compose.material.icons.automirrored.rounded.CallReceived
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Voicemail
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -94,7 +119,6 @@ import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -102,7 +126,6 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
-import androidx.compose.material3.ripple
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -114,7 +137,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -123,10 +145,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -135,20 +158,22 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.lifecycleScope
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -185,6 +210,7 @@ class RecordingsActivity : ComponentActivity() {
                     onSetup = { startActivity(Intent(this, SetupActivity::class.java)) },
                     onUpdate = { runCatching { startActivity(Updates.download(it)) } },
                     onShare = ::share,
+                    onShareText = ::shareText,
                     onDelete = ::delete,
                 )
             }
@@ -229,6 +255,14 @@ class RecordingsActivity : ComponentActivity() {
         startActivity(Intent.createChooser(send, recording.who))
     }
 
+    private fun shareText(recording: Recording, text: String) {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, recording.who)
+            .putExtra(Intent.EXTRA_TEXT, text)
+        startActivity(Intent.createChooser(send, recording.who))
+    }
+
     private fun delete(recording: Recording) {
         notes.forget(recording.id)
         try {
@@ -253,10 +287,17 @@ class RecordingsActivity : ComponentActivity() {
 fun RecorderTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     val context = LocalContext.current
-    val scheme = when {
+    remember(context) { UiPrefs.isAmoled(context) }
+    val amoled by UiPrefs.amoled.collectAsState()
+    val base = when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         dark -> darkColorScheme()
         else -> lightColorScheme()
+    }
+    val scheme = if (dark && amoled) {
+        base.copy(surface = Color.Black, background = Color.Black, surfaceContainerLowest = Color.Black)
+    } else {
+        base
     }
     MaterialExpressiveTheme(colorScheme = scheme, motionScheme = MotionScheme.expressive(), content = content)
 }
@@ -274,29 +315,38 @@ fun RecorderApp(
     onUpdate: (Release) -> Unit,
     onShare: (Recording) -> Unit,
     onDelete: (Recording) -> Unit,
+    onShareText: (Recording, String) -> Unit = { _, _ -> },
 ) {
     val motion = MaterialTheme.motionScheme
     val current = recordings?.firstOrNull { it.id == open }
     BackHandler(current != null) { onOpen(null) }
     // a Surface, not a background: it is what gives text and icons their on-surface colour
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-    AnimatedContent(
-        current,
-        contentKey = { it?.id },
-        // a full-screen move: Material's slow spatial spring for the slide, the effects springs for the fades
-        transitionSpec = {
-            if (targetState != null) (slideInHorizontally(motion.slowSpatialSpec()) { it / 3 } + fadeIn(motion.defaultEffectsSpec())) togetherWith (slideOutHorizontally(motion.slowSpatialSpec()) { -it / 6 } + fadeOut(motion.fastEffectsSpec()))
-            else (slideInHorizontally(motion.slowSpatialSpec()) { -it / 6 } + fadeIn(motion.defaultEffectsSpec())) togetherWith (slideOutHorizontally(motion.slowSpatialSpec()) { it / 3 } + fadeOut(motion.fastEffectsSpec()))
-        },
-        modifier = Modifier.fillMaxSize(),
-        label = "screen",
-    ) { recording ->
-        if (recording == null) {
-            RecordingList(recordings, setupDone, update, notes, processor, onSetup, onUpdate, onOpen = { onOpen(it.id) })
-        } else {
-            RecordingDetail(recording, notes, processor, onBack = { onOpen(null) }, onShare = { onShare(recording) }, onDelete = { onOpen(null); onDelete(recording) })
+        AnimatedContent(
+            current,
+            contentKey = { it?.id },
+            // a full-screen move: Material's slow spatial spring for the slide, the effects springs for the fades
+            transitionSpec = {
+                if (targetState != null) (slideInHorizontally(motion.slowSpatialSpec()) { it / 3 } + fadeIn(motion.defaultEffectsSpec())) togetherWith (slideOutHorizontally(motion.slowSpatialSpec()) { -it / 6 } + fadeOut(motion.fastEffectsSpec()))
+                else (slideInHorizontally(motion.slowSpatialSpec()) { -it / 6 } + fadeIn(motion.defaultEffectsSpec())) togetherWith (slideOutHorizontally(motion.slowSpatialSpec()) { it / 3 } + fadeOut(motion.fastEffectsSpec()))
+            },
+            modifier = Modifier.fillMaxSize(),
+            label = "screen",
+        ) { recording ->
+            if (recording == null) {
+                RecordingList(recordings, setupDone, update, notes, processor, onSetup, onUpdate, onOpen = { onOpen(it.id) })
+            } else {
+                RecordingDetail(
+                    recording = recording,
+                    notes = notes,
+                    processor = processor,
+                    onBack = { onOpen(null) },
+                    onShare = { onShare(recording) },
+                    onShareText = { text -> onShareText(recording, text) },
+                    onDelete = { onOpen(null); onDelete(recording) },
+                )
+            }
         }
-    }
     }
 }
 
@@ -320,6 +370,48 @@ private fun RecordingList(
     val density = LocalDensity.current
     var headerHeight by remember { mutableStateOf(120.dp) }
     var titleHeight by remember { mutableFloatStateOf(0f) }
+    val searchState = rememberTextFieldState()
+    val query = searchState.text.toString()
+    var filter by rememberSaveable { mutableStateOf(CallFilter.All) }
+
+    // lightweight IO-backed cache of summaries, transcripts, and message flags for both rows and search
+    val metaById by produceState<Map<Long, CallMeta>>(emptyMap(), recordings, tick) {
+        val list = recordings.orEmpty()
+        if (list.isEmpty()) {
+            value = emptyMap()
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
+            buildMap(list.size) {
+                for (rec in list) {
+                    val summary = notes.summary(rec.id)?.takeIf { it.isNotEmpty() }
+                    val lines = notes.transcript(rec.id)
+                    val gist = summary?.lineSequence()?.firstOrNull()?.removePrefix("• ")
+                        ?: lines?.let(Excerpt::of)?.text
+                    val transcriptText = lines?.takeIf { it.isNotEmpty() }?.joinToString(" ") { it.text }
+                    put(rec.id, CallMeta(isMessage = notes.isMessage(rec.id), summary = summary, gist = gist, transcriptText = transcriptText))
+                }
+            }
+        }
+    }
+
+    val filtering = query.isNotBlank() || filter != CallFilter.All
+    val filtered = remember(recordings, query, filter, metaById) {
+        recordings?.let { CallSearch.filter(it, query, filter, metaById) }
+    }
+    val grouped = remember(filtered) {
+        val groups = ArrayList<Pair<String, MutableList<Recording>>>()
+        for (rec in filtered.orEmpty()) {
+            val label = dayLabel(rec.at)
+            if (groups.isEmpty() || groups.last().first != label) {
+                groups += label to mutableListOf(rec)
+            } else {
+                groups.last().second += rec
+            }
+        }
+        groups
+    }
+
     // scrolling down tucks the title away, scrolling up brings it back, as in Ghanti
     var collapse by remember { mutableFloatStateOf(0f) }
     val collapser = remember {
@@ -331,56 +423,189 @@ private fun RecordingList(
         }
     }
     Box(Modifier.fillMaxSize().nestedScroll(collapser)) {
-    LazyColumn(
-        Modifier.fillMaxSize().edgeBlur(top = { headerHeight - with(density) { collapse.toDp() } }, bottom = bars.calculateBottomPadding() + 24.dp),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = headerHeight + 8.dp, bottom = bars.calculateBottomPadding() + 40.dp),
-    ) {
-        if (update != null) item(key = "update") { UpdateCard(update, onUpdate) }
-        if (!setupDone) item(key = "setup") { SetupCard(onSetup) }
-        if (!recordings.isNullOrEmpty()) item(key = "lately") { LatelyCard(recordings, notes, processor, tick, working = work.isNotEmpty()) }
-        when {
-            recordings == null -> Unit
-            recordings.isEmpty() -> item(key = "empty") { Empty() }
-            else -> {
-                var day = ""
-                recordings.forEach { recording ->
-                    val label = dayLabel(recording.at)
-                    if (label != day) {
-                        day = label
-                        item(key = "day-$label-${recording.id}") {
+        LazyColumn(
+            Modifier
+                .fillMaxSize()
+                .testTag(TAG_RECORDINGS_LIST)
+                .edgeBlur(top = { headerHeight - with(density) { collapse.toDp() } }, bottom = bars.calculateBottomPadding() + 24.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = headerHeight + 8.dp, bottom = bars.calculateBottomPadding() + 40.dp),
+        ) {
+            if (!recordings.isNullOrEmpty()) {
+                item(key = "search-filters") {
+                    SearchAndFilters(
+                        searchState = searchState,
+                        filter = filter,
+                        onFilterChange = { filter = it },
+                    )
+                }
+            }
+            if (!filtering && update != null) item(key = "update") { UpdateCard(update, onUpdate) }
+            if (!filtering && !setupDone) item(key = "setup") { SetupCard(onSetup) }
+            if (!filtering && !recordings.isNullOrEmpty()) item(key = "lately") { LatelyCard(recordings, notes, processor, tick, working = work.isNotEmpty()) }
+            when {
+                recordings == null -> Unit
+                recordings.isEmpty() -> item(key = "empty") { Empty() }
+                grouped.isEmpty() -> item(key = "empty-search") {
+                    EmptySearch(query = query, filter = filter, onClear = { searchState.clearText(); filter = CallFilter.All })
+                }
+                else -> {
+                    grouped.forEach { (label, dayCalls) ->
+                        item(key = "day-$label-${dayCalls.first().id}") {
                             Text(
-                                label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 20.dp, bottom = 4.dp).animateItem(),
+                                label,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 18.dp, bottom = 8.dp, start = 4.dp).animateItem(),
                             )
                         }
-                    }
-                    item(key = recording.id) {
-                        RecordingRow(
-                            recording, notes, tick,
-                            working = work[recording.id].let { it != null && it !is Processor.Work.Failed },
-                            onClick = { onOpen(recording) },
-                            modifier = Modifier.animateItem(),
-                        )
+                        dayCalls.forEachIndexed { index, recording ->
+                            val shape = groupedRowShape(index, dayCalls.size)
+                            item(key = recording.id) {
+                                RecordingRow(
+                                    recording = recording,
+                                    meta = metaById[recording.id],
+                                    working = work[recording.id].let { it != null && it !is Processor.Work.Failed },
+                                    shape = shape,
+                                    onClick = { onOpen(recording) },
+                                    modifier = Modifier
+                                        .padding(bottom = if (index < dayCalls.lastIndex) 3.dp else 0.dp)
+                                        .animateItem(),
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
+        ListHeader(
+            title = "Your calls",
+            line = when {
+                screening -> "Answering strangers for you"
+                recordings.isNullOrEmpty() -> "Kept on this phone, only for you"
+                recordings.size == 1 -> "1 call kept on this phone"
+                else -> "${recordings.size} calls kept on this phone"
+            },
+            lineColor = if (screening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            onSettings = onSetup,
+            collapse = { collapse },
+            onTitleHeight = { titleHeight = it.toFloat() },
+            modifier = Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } },
+        )
+        StatusBarWash()
     }
-    ListHeader(
-        title = "Your calls",
-        line = when {
-            screening -> "Answering strangers for you"
-            recordings.isNullOrEmpty() -> "Kept on this phone, only for you"
-            recordings.size == 1 -> "1 call kept on this phone"
-            else -> "${recordings.size} calls kept on this phone"
-        },
-        lineColor = if (screening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        onSettings = onSetup,
-        collapse = { collapse },
-        onTitleHeight = { titleHeight = it.toFloat() },
-        modifier = Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } },
-    )
-    StatusBarWash()
+}
+
+private fun groupedRowShape(index: Int, count: Int): RoundedCornerShape = when {
+    count <= 1 -> RoundedCornerShape(24.dp)
+    index == 0 -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+    index == count - 1 -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 24.dp, bottomEnd = 24.dp)
+    else -> RoundedCornerShape(4.dp)
+}
+
+@Composable
+private fun SearchAndFilters(
+    searchState: androidx.compose.foundation.text.input.TextFieldState,
+    filter: CallFilter,
+    onFilterChange: (CallFilter) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
+    val hasQuery = searchState.text.isNotEmpty()
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Surface(
+            color = scheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(28.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Search, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (!hasQuery) {
+                        Text(
+                            "Search calls & transcripts",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        state = searchState,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
+                        cursorBrush = SolidColor(scheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        modifier = Modifier.fillMaxWidth().testTag(TAG_SEARCH_INPUT),
+                    )
+                }
+                AnimatedVisibility(hasQuery, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+                    IconButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            searchState.clearText()
+                        },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(Icons.Rounded.Close, "Clear search", tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CallFilter.entries.forEach { item ->
+                FilterChip(
+                    selected = filter == item,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        onFilterChange(item)
+                    },
+                    label = { Text(item.label, maxLines = 1, softWrap = false) },
+                    shape = CircleShape,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptySearch(query: String, filter: CallFilter, onClear: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
+    Column(
+        Modifier.fillMaxWidth().padding(top = 56.dp, start = 16.dp, end = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(80.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(scheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.SearchOff, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(36.dp))
+        }
+        val heading = if (query.isNotBlank()) "No calls match \"${query.trim()}\"" else "No calls match ${filter.label}"
+        Text(heading, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 18.dp))
+        Text(
+            "Try a different name, word from a transcript, or clear your filter.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = scheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 6.dp, bottom = 16.dp),
+        )
+        FilledTonalButton(onClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            onClear()
+        }) {
+            Text("Clear")
+        }
     }
 }
 
@@ -473,50 +698,83 @@ private fun LatelyCard(recordings: List<Recording>, notes: Notes, processor: Pro
     }
 }
 
-/** one call: who, what it was about in their words, and how long, with no box around it */
+/** one call inside its day group: who, what it was about in their words, call kind, and how long */
 @Composable
-private fun RecordingRow(recording: Recording, notes: Notes, tick: Int, working: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "press")
+private fun RecordingRow(
+    recording: Recording,
+    meta: CallMeta?,
+    working: Boolean,
+    shape: Shape,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val scheme = MaterialTheme.colorScheme
-    val gist by produceState<String?>(null, recording.id, tick) {
-        value = withContext(Dispatchers.IO) {
-            notes.summary(recording.id)?.takeIf { it.isNotEmpty() }?.lineSequence()?.first()?.removePrefix("• ")
-                ?: notes.transcript(recording.id)?.let(Excerpt::of)?.text
-        }
+    val message = meta?.isMessage == true
+    val kind = remember(recording.how, message) { CallSearch.callKindLabel(recording.how, message) }
+    val kindIcon = when (kind) {
+        "Message" -> Icons.Rounded.Voicemail
+        "Screened" -> Icons.Rounded.Shield
+        "You called" -> Icons.AutoMirrored.Rounded.CallMade
+        "Picked up" -> Icons.AutoMirrored.Rounded.CallReceived
+        else -> null
     }
-    val message = remember(recording.id, tick) { notes.isMessage(recording.id) }
-    Row(
-        modifier.fillMaxWidth().scale(scale).clip(RoundedCornerShape(22.dp))
-            .clickable(interactionSource = interaction, indication = ripple(), onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.Top,
+    Surface(
+        color = scheme.surfaceContainerLow,
+        shape = shape,
+        modifier = modifier.fillMaxWidth(),
     ) {
-        Avatar(recording.who, 48.dp)
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Text(recording.who, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    if (message) {
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "Message", style = MaterialTheme.typography.labelSmall, color = scheme.onTertiaryContainer, maxLines = 1,
-                            modifier = Modifier.clip(CircleShape).background(scheme.tertiaryContainer).padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Avatar(recording.who, 48.dp, contactId = recording.contactId)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(recording.who, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (message) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Message", style = MaterialTheme.typography.labelSmall, color = scheme.onTertiaryContainer, maxLines = 1,
+                                modifier = Modifier.clip(CircleShape).background(scheme.tertiaryContainer).padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Crossfade(working, label = "row") { busy ->
+                        if (busy) LoadingIndicator(Modifier.size(20.dp))
+                        else Text(timeLabel(recording.at), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                     }
                 }
-                Spacer(Modifier.width(8.dp))
-                Crossfade(working, label = "row") { busy ->
-                    if (busy) LoadingIndicator(Modifier.size(20.dp))
-                    else Text(timeLabel(recording.at), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                meta?.gist?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                }
+                Row(
+                    Modifier.padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (kindIcon != null) {
+                        Icon(
+                            kindIcon,
+                            contentDescription = null,
+                            tint = if (message) scheme.tertiary else scheme.outline,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        listOfNotNull(kind, spokenLength(recording.durationMs)).joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.outline,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
-            gist?.let {
-                Text(it, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-            }
-            Text(spokenLength(recording.durationMs), style = MaterialTheme.typography.labelSmall, color = scheme.outline, modifier = Modifier.padding(top = 4.dp))
         }
     }
 }
@@ -544,6 +802,7 @@ private fun RecordingDetail(
     processor: Processor,
     onBack: () -> Unit,
     onShare: () -> Unit,
+    onShareText: (String) -> Unit,
     onDelete: () -> Unit,
 ) {
     val tick by processor.saved.collectAsState()
@@ -555,9 +814,11 @@ private fun RecordingDetail(
     val clearer = remember(recording.id, tick) { notes.clearer(recording.id) }
     val model by IndicModel.state.collectAsState()
     var confirmDelete by remember { mutableStateOf(false) }
+    var shareMenu by remember { mutableStateOf(false) }
     val supported = Shruti.available
     val playback = rememberPlayback(recording)
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val fits = remember { IndicModel.runsHere(context) }
 
     LaunchedEffect(recording.id) {
@@ -572,6 +833,7 @@ private fun RecordingDetail(
     val bars = WindowInsets.systemBars.asPaddingValues()
     val listening = work as? Processor.Work.Listening
     val shown = listening?.lines ?: lines.orEmpty()
+    val minutes = remember(shown) { Minute.of(shown) }
     val list = rememberLazyListState()
     val turns = remember(recording.id, tick) { notes.turns(recording.id) }
     val message = remember(recording.id, tick) { notes.isMessage(recording.id) }
@@ -581,90 +843,152 @@ private fun RecordingDetail(
     var barHeight by remember { mutableStateOf(64.dp) }
     val surface = MaterialTheme.colorScheme.surface
     Box(Modifier.fillMaxSize()) {
-    LazyColumn(
-        Modifier.fillMaxSize().edgeBlur(top = { barHeight }, bottom = bars.calculateBottomPadding() + 24.dp),
-        state = list,
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = barHeight + 4.dp, bottom = bars.calculateBottomPadding() + 48.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item(key = "title") {
-            // someone in your contacts: their card in Tring
-            val card = recording.contactId?.let { id -> Modifier.clip(RoundedCornerShape(20.dp)).clickable { openCard(context, id) } } ?: Modifier
-            Row(card, verticalAlignment = Alignment.CenterVertically) {
-                Avatar(recording.who, 64.dp)
-                Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(recording.who, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        listOfNotNull(if (message) "Left a message" else recording.how, "${dayLabel(recording.at)}, ${timeLabel(recording.at)}").joinToString(" · "),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        LazyColumn(
+            Modifier.fillMaxSize().edgeBlur(top = { barHeight }, bottom = bars.calculateBottomPadding() + 24.dp),
+            state = list,
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = barHeight + 4.dp, bottom = bars.calculateBottomPadding() + 48.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "title") {
+                // someone in your contacts: their card in Tring
+                val card = recording.contactId?.let { id ->
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            openCard(context, id)
+                        }
+                        .padding(vertical = 4.dp, horizontal = 4.dp)
+                } ?: Modifier.fillMaxWidth()
+                Row(card, verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(recording.who, 64.dp, contactId = recording.contactId)
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(recording.who, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            listOfNotNull(if (message) "Left a message" else recording.how, "${dayLabel(recording.at)}, ${timeLabel(recording.at)}").joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (recording.contactId != null) {
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Card", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+            item(key = "player") { Player(playback, turns) }
+            if (canSummarize != false || summary != null) {
+                item(key = "summary") {
+                    SummaryCard(
+                        summary = summary,
+                        working = work == Processor.Work.Summarizing,
+                        waiting = lines == null,
+                        canRegenerate = !lines.isNullOrEmpty() && work == null,
+                        onRegenerate = { processor.summarize(recording) },
                     )
                 }
             }
-        }
-        item(key = "player") { Player(playback, turns) }
-        if (canSummarize != false || summary != null) {
-            item(key = "summary") {
-                SummaryCard(
-                    summary, working = work == Processor.Work.Summarizing, waiting = lines == null,
-                    canRegenerate = !lines.isNullOrEmpty() && work == null, onRegenerate = { processor.summarize(recording) },
+            item(key = "transcript-head") {
+                Column(Modifier.padding(top = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("What was said", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        if (listening == null && shown.isNotEmpty()) CopyButton { Minute.plain(shown) }
+                        RegenerateButton(enabled = listening == null && supported, onClick = { processor.transcribe(recording) })
+                    }
+                    if (shown.any { it.unsure }) {
+                        Text(
+                            "Faded words were hard to make out, so they may be wrong.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(end = 8.dp, bottom = 4.dp),
+                        )
+                    }
+                }
+            }
+            item(key = "transcript-state") {
+                Column(Modifier.animateContentSize()) {
+                    if (supported && fits) {
+                        ClearerOffer(
+                            model, written = clearer, busy = work != null, onMobileData = rememberOnMobileData(),
+                            onDownload = { IndicModel.download(context) }, onCancel = IndicModel::cancel, onWrite = { processor.clearer(recording) },
+                        )
+                    }
+                    listening?.let { TranscribeProgress(it.progress, onStop = if (it.clearer) processor::stopClearer else null) }
+                    (work as? Processor.Work.Failed)?.let { Text(it.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp)) }
+                    if (!supported) {
+                        Text("Transcripts need a phone with a 64-bit ARM processor.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
+                    } else if (work == null && lines?.isEmpty() == true) {
+                        Text("No words were made out in this call.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
+                    }
+                }
+            }
+            items(minutes, key = { "minute-${it.index}" }) { minute ->
+                val active = playback.playing && playback.position >= minute.atMs && playback.position < minute.atMs + 60_000
+                SpokenMinute(
+                    minute = minute,
+                    active = active,
+                    canSeek = playback.prepared,
+                    onSeek = {
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        playback.seekTo(minute.atMs, startPlaying = true)
+                    },
+                    modifier = Modifier.animateItem(),
                 )
             }
         }
-        item(key = "transcript-head") {
-            Column(Modifier.padding(top = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("What was said", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    if (listening == null && shown.isNotEmpty()) CopyButton { Minute.plain(shown) }
-                    RegenerateButton(enabled = listening == null && supported, onClick = { processor.transcribe(recording) })
+        // Ghanti's see-through bar: the page slides under it into the blur; the name shows once the big one has gone under
+        Row(
+            Modifier.fillMaxWidth()
+                .onSizeChanged { barHeight = with(density) { it.height.toDp() } }
+                .drawBehind {
+                    drawRect(Brush.verticalGradient(0f to surface.copy(alpha = 0.85f), 0.65f to surface.copy(alpha = 0.65f + 0.2f * lifted), 1f to surface.copy(alpha = 0.45f * lifted)))
                 }
-                if (shown.any { it.unsure }) {
-                    Text(
-                        "Faded words were hard to make out, so they may be wrong.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(end = 8.dp, bottom = 4.dp),
+                .padding(top = bars.calculateTopPadding())
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+            Text(
+                recording.who, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(horizontal = 4.dp).alpha(lifted),
+            )
+            Box {
+                IconButton(onClick = { shareMenu = true }) { Icon(Icons.Rounded.Share, "Share") }
+                DropdownMenu(
+                    expanded = shareMenu,
+                    onDismissRequest = { shareMenu = false },
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Share audio (.m4a)") },
+                        leadingIcon = { Icon(Icons.Rounded.AudioFile, null) },
+                        onClick = {
+                            shareMenu = false
+                            onShare()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Share summary & transcript") },
+                        leadingIcon = { Icon(Icons.Rounded.Description, null) },
+                        enabled = !summary.isNullOrEmpty() || shown.isNotEmpty(),
+                        onClick = {
+                            shareMenu = false
+                            onShareText(CallSearch.formatShareText(recording.who, recording.at, recording.durationMs, summary, shown))
+                        },
                     )
                 }
             }
+            IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Rounded.Delete, "Delete") }
         }
-        item(key = "transcript-state") {
-            Column(Modifier.animateContentSize()) {
-                if (supported && fits) {
-                    ClearerOffer(
-                        model, written = clearer, busy = work != null, onMobileData = rememberOnMobileData(),
-                        onDownload = { IndicModel.download(context) }, onCancel = IndicModel::cancel, onWrite = { processor.clearer(recording) },
-                    )
-                }
-                listening?.let { TranscribeProgress(it.progress, onStop = if (it.clearer) processor::stopClearer else null) }
-                (work as? Processor.Work.Failed)?.let { Text(it.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp)) }
-                if (!supported) {
-                    Text("Transcripts need a phone with a 64-bit ARM processor.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
-                } else if (work == null && lines?.isEmpty() == true) {
-                    Text("No words were made out in this call.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
-                }
-            }
-        }
-        items(Minute.of(shown), key = { "minute-${it.index}" }) { SpokenMinute(it, Modifier.animateItem()) }
-    }
-    // Ghanti's see-through bar: the page slides under it into the blur; the name shows once the big one has gone under
-    Row(
-        Modifier.fillMaxWidth()
-            .onSizeChanged { barHeight = with(density) { it.height.toDp() } }
-            .drawBehind {
-                drawRect(Brush.verticalGradient(0f to surface.copy(alpha = 0.85f), 0.65f to surface.copy(alpha = 0.65f + 0.2f * lifted), 1f to surface.copy(alpha = 0.45f * lifted)))
-            }
-            .padding(top = bars.calculateTopPadding())
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-        Text(
-            recording.who, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(horizontal = 4.dp).alpha(lifted),
-        )
-        IconButton(onClick = onShare) { Icon(Icons.Rounded.Share, "Share") }
-        IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Rounded.Delete, "Delete") }
-    }
     }
 
     if (confirmDelete) {
@@ -678,26 +1002,184 @@ private fun RecordingDetail(
     }
 }
 
-/** a call's player, held by the page: a list item is dropped once it scrolls off, and the sound went with it */
-private class Playback(val player: MediaPlayer?) {
+/** a call's player, held by the page: async prepared, audio-focus aware, and paused automatically in the background */
+private class Playback(context: Context, recording: Recording) {
+    private val audioManager = context.applicationContext.getSystemService(AudioManager::class.java)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+
+    private val focusRequest: AudioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        .setAudioAttributes(audioAttributes)
+        .setAcceptsDelayedFocusGain(false)
+        .setOnAudioFocusChangeListener({ change ->
+            if (change == AudioManager.AUDIOFOCUS_LOSS ||
+                change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
+                change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
+            ) {
+                pause()
+            }
+        }, mainHandler)
+        .build()
+
+    @Volatile private var released = false
+    private var hasFocus = false
+    var player: MediaPlayer? = null
+        private set
+
+    var loading by mutableStateOf(true)
+        private set
+    var prepared by mutableStateOf(false)
+        private set
     var playing by mutableStateOf(false)
+        private set
     var position by mutableIntStateOf(0)
-    val length = player?.duration?.coerceAtLeast(1) ?: 1
+    var length by mutableIntStateOf(recording.durationMs.toInt().coerceAtLeast(1))
+        private set
+    var speed by mutableFloatStateOf(1f)
+        private set
+    private var appliedSpeed = 1f
+
+    init {
+        val mp = runCatching {
+            MediaPlayer().apply {
+                setAudioAttributes(audioAttributes)
+                setOnPreparedListener { readyPlayer ->
+                    if (released) return@setOnPreparedListener
+                    length = readyPlayer.duration.coerceAtLeast(1)
+                    prepared = true
+                    loading = false
+                }
+                setOnCompletionListener {
+                    if (released) return@setOnCompletionListener
+                    playing = false
+                    position = 0
+                    abandonFocus()
+                }
+                setOnErrorListener { _, _, _ ->
+                    if (!released) {
+                        playing = false
+                        prepared = false
+                        loading = false
+                        abandonFocus()
+                    }
+                    true
+                }
+                setDataSource(context, recording.uri)
+                prepareAsync()
+            }
+        }.getOrNull()
+        if (mp != null) {
+            player = mp
+        } else {
+            loading = false
+            prepared = false
+        }
+    }
+
+    fun togglePlay(): Boolean {
+        return if (playing) {
+            pause()
+            false
+        } else {
+            play()
+            playing
+        }
+    }
+
+    fun play() {
+        val p = player ?: return
+        if (released || !prepared || playing) return
+        val granted = audioManager?.requestAudioFocus(focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (!granted) return
+        hasFocus = true
+        runCatching {
+            p.start()
+            if (appliedSpeed != speed) {
+                p.playbackParams = p.playbackParams.setSpeed(speed)
+                appliedSpeed = speed
+            }
+            playing = true
+        }.onFailure {
+            playing = false
+            abandonFocus()
+        }
+    }
+
+    fun pause() {
+        val p = player
+        if (p != null && !released && playing) {
+            runCatching { if (p.isPlaying) p.pause() }
+        }
+        playing = false
+        abandonFocus()
+    }
+
+    fun seekTo(targetMs: Int, startPlaying: Boolean = false) {
+        val p = player ?: return
+        if (released || !prepared) return
+        val clamped = targetMs.coerceIn(0, length)
+        position = clamped
+        runCatching { p.seekTo(clamped) }
+        if (startPlaying && !playing) play()
+    }
+
+    fun skipBy(deltaMs: Int) = seekTo(position + deltaMs)
+
+    fun cycleSpeed() {
+        val next = CallSearch.nextSpeed(speed)
+        speed = next
+        val p = player ?: return
+        // only update playbackParams while actively playing; setting it while paused can auto-start MediaPlayer
+        if (!released && prepared && playing) {
+            runCatching {
+                p.playbackParams = p.playbackParams.setSpeed(next)
+                appliedSpeed = next
+            }
+        }
+    }
+
+    fun pollPosition() {
+        val p = player ?: return
+        if (!released && prepared && playing) {
+            runCatching { position = p.currentPosition.coerceIn(0, length) }
+        }
+    }
+
+    fun release() {
+        if (released) return
+        released = true
+        playing = false
+        prepared = false
+        loading = false
+        abandonFocus()
+        runCatching { player?.release() }
+        player = null
+    }
+
+    private fun abandonFocus() {
+        if (hasFocus) {
+            hasFocus = false
+            runCatching { audioManager?.abandonAudioFocusRequest(focusRequest) }
+        }
+    }
 }
 
 @Composable
 private fun rememberPlayback(recording: Recording): Playback {
     val context = LocalContext.current
-    val playback = remember(recording.id) {
-        Playback(runCatching { MediaPlayer().apply { setDataSource(context, recording.uri); prepare() } }.getOrNull())
+    val playback = remember(recording.id) { Playback(context, recording) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        playback.pause()
     }
     DisposableEffect(playback) {
-        playback.player?.setOnCompletionListener { playback.playing = false; playback.position = 0 }
-        onDispose { playback.player?.release() }
+        onDispose { playback.release() }
     }
     LaunchedEffect(playback, playback.playing) {
-        while (playback.playing && playback.player != null) {
-            playback.position = playback.player.currentPosition
+        while (playback.playing && playback.prepared) {
+            playback.pollPosition()
             delay(50)
         }
     }
@@ -707,37 +1189,89 @@ private fun rememberPlayback(recording: Recording): Playback {
 @Composable
 private fun Player(playback: Playback, turns: List<Turn>?) {
     val haptics = LocalHapticFeedback.current
-    val player = playback.player
+    val scheme = MaterialTheme.colorScheme
     val playing = playback.playing
+    val ready = playback.prepared
     val position = playback.position
     val length = playback.length
     // the button rounds into a circle while it plays and settles back into a soft square at rest
     val corner by animateIntAsState(if (playing) 50 else 30, MaterialTheme.motionScheme.fastSpatialSpec(), label = "shape")
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(32.dp), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(start = 14.dp, end = 18.dp, top = 14.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilledIconButton(
-                onClick = {
-                    val p = player ?: return@FilledIconButton
-                    if (playing) { p.pause(); playback.playing = false; haptics.performHapticFeedback(HapticFeedbackType.ToggleOff) }
-                    else { p.start(); playback.playing = true; haptics.performHapticFeedback(HapticFeedbackType.ToggleOn) }
-                },
-                enabled = player != null,
-                shape = RoundedCornerShape(corner),
-                colors = IconButtonDefaults.filledIconButtonColors(),
-                modifier = Modifier.size(64.dp),
-            ) {
-                Crossfade(playing, label = "icon") { Icon(if (it) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (it) "Pause" else "Play", modifier = Modifier.size(32.dp)) }
+    Surface(color = scheme.surfaceContainer, shape = RoundedCornerShape(32.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 14.dp, end = 18.dp, top = 14.dp, bottom = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FilledIconButton(
+                    onClick = {
+                        val nowPlaying = playback.togglePlay()
+                        haptics.performHapticFeedback(if (nowPlaying) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+                    },
+                    enabled = ready,
+                    shape = RoundedCornerShape(corner),
+                    colors = IconButtonDefaults.filledIconButtonColors(),
+                    modifier = Modifier.size(64.dp),
+                ) {
+                    if (playback.loading) {
+                        LoadingIndicator(Modifier.size(28.dp))
+                    } else {
+                        Crossfade(playing, label = "icon") {
+                            Icon(if (it) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (it) "Pause" else "Play", modifier = Modifier.size(32.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    VoiceTimeline(
+                        turns, length, position, enabled = ready,
+                        onSeek = { to -> playback.seekTo(to) },
+                    )
+                    Row {
+                        Text(durationLabel(position.toLong()), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                        Spacer(Modifier.weight(1f))
+                        Text(durationLabel(length.toLong()), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                    }
+                }
             }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                VoiceTimeline(
-                    turns, length, position, enabled = player != null,
-                    onSeek = { to -> playback.position = to; player?.seekTo(to) },
-                )
-                Row {
-                    Text(durationLabel(position.toLong()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.weight(1f))
-                    Text(durationLabel(length.toLong()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                Modifier.fillMaxWidth().padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                IconButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        playback.skipBy(-10_000)
+                    },
+                    enabled = ready,
+                ) {
+                    Icon(Icons.Rounded.Replay10, "Rewind 10 seconds")
+                }
+                IconButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        playback.skipBy(10_000)
+                    },
+                    enabled = ready,
+                ) {
+                    Icon(Icons.Rounded.Forward10, "Forward 10 seconds")
+                }
+                Spacer(Modifier.weight(1f))
+                Surface(
+                    color = if (ready) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(enabled = ready) {
+                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            playback.cycleSpeed()
+                        },
+                ) {
+                    Text(
+                        CallSearch.speedLabel(playback.speed),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (ready) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
                 }
             }
         }
@@ -755,6 +1289,9 @@ private fun SummaryCard(summary: String?, working: Boolean, waiting: Boolean, ca
                 Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("In short", style = MaterialTheme.typography.titleMedium, color = color, modifier = Modifier.weight(1f))
+                if (!working && !summary.isNullOrEmpty()) {
+                    CopyButton(label = "Copy summary", clipLabel = "Call summary") { summary }
+                }
                 RegenerateButton(enabled = canRegenerate, onClick = onRegenerate)
             }
             Crossfade(Triple(working, summary, waiting), label = "summary") { (busy, text, early) ->
@@ -784,9 +1321,13 @@ private fun SummaryCard(summary: String?, working: Boolean, waiting: Boolean, ca
     }
 }
 
-/** the whole transcript to the clipboard, marked private so the phone doesn't preview a call on screen */
+/** text to the clipboard, marked private so the phone doesn't preview a call on screen */
 @Composable
-private fun CopyButton(text: () -> String) {
+private fun CopyButton(
+    label: String = "Copy the transcript",
+    clipLabel: String = "Call transcript",
+    text: () -> String,
+) {
     val motion = MaterialTheme.motionScheme
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -798,14 +1339,14 @@ private fun CopyButton(text: () -> String) {
         }
     }
     IconButton(onClick = {
-        val clip = ClipData.newPlainText("Call transcript", text())
+        val clip = ClipData.newPlainText(clipLabel, text())
         clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
         haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
         copied = true
     }) {
         AnimatedContent(copied, transitionSpec = { (fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec())) togetherWith (fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec())) }, label = "copy") {
-            Icon(if (it) Icons.Rounded.Check else Icons.Rounded.ContentCopy, if (it) "Copied" else "Copy the transcript")
+            Icon(if (it) Icons.Rounded.Check else Icons.Rounded.ContentCopy, if (it) "Copied" else label)
         }
     }
 }
@@ -1012,11 +1553,32 @@ private fun rememberOnMobileData(): Boolean {
     return metered
 }
 
-/** a minute of the call as one paragraph, its time in the margin; only the words it was unsure of are faded */
+/** a minute of the call as one paragraph, with a tappable timestamp pill that seeks the player and highlights while playing */
 @Composable
-private fun SpokenMinute(minute: Minute, modifier: Modifier = Modifier) {
+private fun SpokenMinute(
+    minute: Minute,
+    active: Boolean,
+    canSeek: Boolean,
+    onSeek: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val scheme = MaterialTheme.colorScheme
     val faded = scheme.onSurface.copy(alpha = 0.45f)
+    val rowTint by animateColorAsState(
+        if (active) scheme.primaryContainer.copy(alpha = 0.28f) else Color.Transparent,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "minute-tint",
+    )
+    val pillBg by animateColorAsState(
+        if (active) scheme.primary else scheme.surfaceContainerHigh,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "pill-bg",
+    )
+    val pillInk by animateColorAsState(
+        if (active) scheme.onPrimary else scheme.primary,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "pill-ink",
+    )
     val paragraph = remember(minute, faded) {
         buildAnnotatedString {
             minute.lines.forEachIndexed { i, line ->
@@ -1025,11 +1587,33 @@ private fun SpokenMinute(minute: Minute, modifier: Modifier = Modifier) {
             }
         }
     }
-    Row(modifier.fillMaxWidth().animateContentSize().padding(vertical = 4.dp)) {
-        Text(
-            durationLabel(minute.atMs.toLong()), style = MaterialTheme.typography.labelMedium, color = scheme.primary,
-            modifier = Modifier.width(48.dp).padding(top = 4.dp),
-        )
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(rowTint)
+            .animateContentSize()
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            Modifier
+                .padding(top = 1.dp, end = 10.dp)
+                .widthIn(min = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(pillBg)
+                .clickable(enabled = canSeek, onClick = onSeek)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                durationLabel(minute.atMs.toLong()),
+                style = MaterialTheme.typography.labelMedium,
+                color = pillInk,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
         SelectionContainer(Modifier.weight(1f)) {
             Text(paragraph, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
         }
@@ -1066,6 +1650,8 @@ private fun spokenLength(ms: Long): String {
 }
 
 private const val LATELY_OPEN = "lately_full"
+internal const val TAG_RECORDINGS_LIST = "recordings-list"
+internal const val TAG_SEARCH_INPUT = "search-input"
 
 /** someone's card in Tring, from one of their recordings */
 private fun openCard(context: Context, contactId: Long) {

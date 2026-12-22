@@ -78,6 +78,8 @@ class ScreenActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
             RecorderTheme {
@@ -164,18 +166,19 @@ internal fun ScreenPage(live: Screening.Live, onPickUp: () -> Unit, onHangUp: ()
                                 onPickUp()
                             },
                             interactionSource = press,
-                            colors = ButtonDefaults.buttonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E8E3E), contentColor = Color.White),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).scale(size),
                         ) {
                             Icon(Icons.Rounded.Call, null)
                             Spacer(Modifier.width(10.dp))
                             Text("Pick up", style = MaterialTheme.typography.titleMedium)
                         }
-                        FilledTonalButton(
+                        Button(
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                 onHangUp()
                             },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD93025), contentColor = Color.White),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                         ) {
                             Icon(Icons.Rounded.CallEnd, null)

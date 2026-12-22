@@ -29,8 +29,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
@@ -55,6 +57,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.jaswantk917.ghanti.incall.CallAssistClient
 import io.github.jaswantk917.ghanti.ui.util.Haptic
@@ -101,6 +104,7 @@ internal fun CallAssistCard(
     onReturnFromHold: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    maxHeight: Dp = Dp.Unspecified,
 ) {
     val motion = MaterialTheme.motionScheme
     AnimatedContent(
@@ -113,7 +117,7 @@ internal fun CallAssistCard(
         label = "assist-mode",
     ) { mode ->
         when (mode) {
-            CallAssistClient.Mode.Ivr -> IvrMenuCard(assist, onSelectOption, onSwitchToHold, onClose)
+            CallAssistClient.Mode.Ivr -> IvrMenuCard(assist, onSelectOption, onSwitchToHold, onClose, maxHeight)
             CallAssistClient.Mode.Hold -> HoldForMeCard(assist, onReturnFromHold)
             CallAssistClient.Mode.Off -> Spacer(Modifier.height(0.dp))
         }
@@ -126,6 +130,7 @@ private fun IvrMenuCard(
     onSelectOption: (Char) -> Unit,
     onSwitchToHold: () -> Unit,
     onClose: () -> Unit,
+    maxHeight: Dp,
 ) {
     val haptics = rememberHaptics()
     val scheme = MaterialTheme.colorScheme
@@ -133,14 +138,16 @@ private fun IvrMenuCard(
     val shape = RoundedCornerShape(26.dp)
     val surface = if (dark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest
     val allCached = assist.options.isNotEmpty() && assist.options.all { it.cached }
+    val sizeMod = if (maxHeight != Dp.Unspecified) Modifier.heightIn(max = maxHeight) else Modifier
 
     Column(
         Modifier
             .fillMaxWidth()
+            .then(sizeMod)
             .clip(shape)
             .background(surface)
             .border(1.dp, scheme.outlineVariant.copy(alpha = if (dark) 0.5f else 0.7f), shape)
-            .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 14.dp),
+            .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Dialpad, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
@@ -182,21 +189,36 @@ private fun IvrMenuCard(
                     "From your last call — listening for updates",
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
+                    modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
                 )
             } else {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
             }
-            FlowRow(
-                Modifier.fillMaxWidth().padding(end = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                assist.options.forEach { opt ->
-                    IvrOptionChip(opt) {
-                        haptics.play(Haptic.Tap)
-                        onSelectOption(opt.digit)
+            val scroll = rememberScrollState()
+            Box(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                FlowRow(
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(scroll)
+                        .padding(end = 4.dp, bottom = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    assist.options.forEach { opt ->
+                        IvrOptionChip(opt) {
+                            haptics.play(Haptic.Tap)
+                            onSelectOption(opt.digit)
+                        }
                     }
+                }
+                if (scroll.canScrollForward) {
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(22.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, surface))),
+                    )
                 }
             }
         } else {
@@ -209,7 +231,7 @@ private fun IvrMenuCard(
         }
 
         if (assist.caption.isNotBlank()) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
                 assist.caption,
                 style = MaterialTheme.typography.bodySmall,
@@ -233,21 +255,21 @@ private fun IvrOptionChip(option: CallAssistClient.Option, onClick: () -> Unit) 
 
     Row(
         Modifier
-            .heightIn(min = 42.dp)
+            .heightIn(min = 38.dp)
             .pressScale(interaction, 0.94f)
             .clip(CircleShape)
             .background(bg)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-            .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 5.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(28.dp).clip(CircleShape).background(badgeBg),
+            Modifier.size(26.dp).clip(CircleShape).background(badgeBg),
             contentAlignment = Alignment.Center,
         ) {
-            Text(option.digit.toString(), style = MaterialTheme.typography.titleSmall, color = badgeInk)
+            Text(option.digit.toString(), style = MaterialTheme.typography.labelLarge, color = badgeInk)
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(7.dp))
         Text(
             option.label,
             style = MaterialTheme.typography.labelLarge,

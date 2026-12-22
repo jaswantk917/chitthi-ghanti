@@ -47,6 +47,37 @@ class IvrParserTest {
     }
 
     @Test
+    fun parsesDevanagariTransliteratedEnglishPrompts() {
+        val text = "फॉर इंग्लिश प्रेस वन प्रेस टू फॉर रिचार्ज प्रेस नाइन फॉर कस्टमर केयर"
+        val opts = IvrParser.parse(text)
+        assertEquals(listOf('1', '2', '9'), opts.map { it.digit })
+        assertEquals("Talk to agent", opts[2].label)
+    }
+
+    @Test
+    fun parsesHindiAndEnglishShorthandListsAndStripsLeftoverVerb() {
+        val jioHi = "मुख्य मेन्यू में बैलेंस के लिए 1, डेटा पैक्स के लिए 2, प्लान एक्टिवेशन के लिए 3 दबाएं " +
+            "ग्राहक सेवा से बात करना चाहते हैं तो 9 दबाएं " +
+            "28 दिन के लिए 299 रुपये का रिचार्ज उपलब्ध है"
+        val hiOpts = IvrParser.parse(jioHi)
+        assertEquals(listOf('1', '2', '3', '9'), hiOpts.map { it.digit })
+        assertTrue("unexpected unit false positive: $hiOpts", hiOpts.none { it.label.contains("299") })
+
+        val enList = "Press 1 for English, 2 for Hindi, 3 for Tamil, 9 to speak to an advisor"
+        val enOpts = IvrParser.parse(enList)
+        assertEquals(listOf('1', '2', '3', '9'), enOpts.map { it.digit })
+        assertEquals("English", enOpts[0].label)
+        assertEquals("Hindi", enOpts[1].label)
+        assertEquals("Tamil", enOpts[2].label)
+        assertEquals("Talk to agent", enOpts[3].label)
+
+        val leftover = "दबाएं जियो ओटीपी पास के लिए 1 दबाएं"
+        val cleanOpts = IvrParser.parse(leftover)
+        assertEquals(listOf('1'), cleanOpts.map { it.digit })
+        assertTrue("label should not start with दबाएं: ${cleanOpts[0].label}", !cleanOpts[0].label.startsWith("दबाएं"))
+    }
+
+    @Test
     fun cachesMenusPerNumberAndPath() {
         val tmp = File.createTempFile("ivr-cache", ".json").apply { delete(); deleteOnExit() }
         val cache = IvrCache(tmp)
@@ -60,5 +91,21 @@ class IvrParserTest {
         val sub = cache.lookup("1800123456", "1")
         assertEquals(listOf('1', '9'), sub.map { it.digit })
         assertEquals("Talk to agent", sub[1].label)
+    }
+
+    @Test
+    fun countsAndClearsSavedMenus() {
+        val tmp = File.createTempFile("ivr-cache-clear", ".json").apply { delete(); deleteOnExit() }
+        val cache = IvrCache(tmp)
+        assertEquals(0, cache.count())
+
+        cache.save("1800-111-222", "", listOf(IvrParser.Option('1', "Hindi")))
+        cache.save("1800-111-222", "1", listOf(IvrParser.Option('2', "Billing")))
+        cache.save("1800-333-444", "", listOf(IvrParser.Option('9', "Talk to agent")))
+        assertEquals(2, cache.count())
+
+        cache.clear()
+        assertEquals(0, cache.count())
+        assertTrue(cache.lookup("1800-111-222", "").isEmpty())
     }
 }

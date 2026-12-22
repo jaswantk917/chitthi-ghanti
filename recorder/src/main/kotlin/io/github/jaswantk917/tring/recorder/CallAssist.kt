@@ -45,15 +45,16 @@ object CallAssist {
     ) {
         @Volatile var running = true
         var hearing: Hearing? = null
-        var sense: AudioSense? = null
         var wake: PowerManager.WakeLock? = null
         var polishJob: Job? = null
 
         var path: String = ""
         var wordCursor: Int = 0
         var lastFullText: String = ""
+        var currentTranscript: String = ""
         var currentCaption: String = ""
         var options: List<IvrParser.Option> = emptyList()
+        var lastSavedKey: String = ""
         var holdStage: HoldStage = HoldStage.Listening
         var holdReason: String = ""
         val priorPrompts = ArrayList<String>()
@@ -63,12 +64,26 @@ object CallAssist {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val summarizer by lazy { Summarizer() }
     @Volatile private var classifier: HoldClassifier? = null
     @Volatile private var session: Session? = null
 
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun isOn(context: Context): Boolean = prefs(context).getBoolean(KEY_ON, true)
+
+    fun setOn(context: Context, on: Boolean) = prefs(context).edit().putBoolean(KEY_ON, on).apply()
+
+    fun modelsReady(context: Context): Boolean = runCatching {
+        context.assets.open(AudioSense.ASSET_PATH).use {}
+        context.assets.open(HoldClassifier.ASSET_PATH).use {}
+        true
+    }.getOrDefault(false)
+
+    internal fun isReady(enabled: Boolean, speechSupported: Boolean, shellConnected: Boolean, audioWorks: Boolean): Boolean =
+        enabled && speechSupported && shellConnected && audioWorks
+
     fun ready(context: Context): Boolean =
-        Screening.supported(context) && Shell.service != null && Shell.audioWorks
+        isReady(isOn(context), Screening.supported(context), Shell.service != null, Shell.audioWorks)
 
     @Synchronized
     fun start(context: Context, modeWire: String, number: String): Boolean {
@@ -76,8 +91,9 @@ object CallAssist {
         val app = context.applicationContext
         stop(app)
         if (!ready(app)) {
-            Log.w(TAG, "assist not ready (shell=${Shell.service != null}, audio=${Shell.audioWorks})")
-            broadcastState(app, Mode.Off, HoldStage.Listening, "", emptyList(), "", "Turn on Shizuku in Tring++ first")
+            Log.w(TAG, "assist not ready (on=${isOn(app)}, shell=${Shell.service != null}, audio=${Shell.audioWorks})")
+            val why = if (!isOn(app)) "Turn on Call assist in Tring++ first" else "Turn on Shizuku in Tring++ first"
+            broadcastState(app, Mode.Off, HoldStage.Listening, "", emptyList(), "", why)
             return false
         }
         val pipe = runCatching { Shell.service?.tapDownlink() }.getOrNull()
@@ -103,28 +119,47 @@ object CallAssist {
             active.options = IvrCache(app).lookup(number, "")
         }
 
-        val sense = AudioSense.open(app)
-        active.sense = sense
-        val hearing = Hearing(app) { allWords -> onWords(active, allWords) }
+        val hearing = Hearing(app, keepAlive = true) { allWords -> onWords(active, allWords) }
         active.hearing = hearing
         hearing.start()
 
+        Log.i(TAG, "started mode=${mode.wire} cached=${active.options.size}")
         broadcast(active)
 
         thread(name = "assist-audio") {
-            ParcelFileDescriptor.AutoCloseInputStream(pipe).use { input ->
-                val buffer = ByteArray(1_280)
-                var lastKind = AudioSense.Kind.Silence
-                while (active.running) {
-                    val n = runCatching { input.read(buffer) }.getOrDefault(-1)
-                    if (n <= 0) break
-                    hearing.feed(buffer, n)
-                    val kind = sense.feedPcm16(buffer, n)
-                    if (kind != lastKind) {
-                        lastKind = kind
-                        onAudioKind(active, kind)
+            // Keep Silero VAD strictly owned by this thread (only needed in Hold mode) so stop() can never
+            // close the native OrtSession concurrently with OrtSession.run()
+            val sense = if (mode == Mode.Hold) AudioSense.open(app) else null
+            try {
+                ParcelFileDescriptor.AutoCloseInputStream(pipe).use { input ->
+                    val buffer = ByteArray(1_280)
+                    var lastKind = AudioSense.Kind.Silence
+                    var reads = 0
+                    var peak = 0
+                    while (active.running) {
+                        val n = runCatching { input.read(buffer) }.getOrDefault(-1)
+                        if (n <= 0) break
+                        if (reads < 25) {
+                            var i = 0
+                            while (i + 1 < n) {
+                                val s = kotlin.math.abs(((buffer[i + 1].toInt() shl 8) or (buffer[i].toInt() and 0xff)).toShort().toInt())
+                                if (s > peak) peak = s
+                                i += 2
+                            }
+                            if (++reads == 25) Log.i(TAG, "downlink 1s peak=$peak")
+                        }
+                        hearing.feed(buffer, n)
+                        if (sense != null) {
+                            val kind = sense.feedPcm16(buffer, n)
+                            if (kind != lastKind) {
+                                lastKind = kind
+                                onAudioKind(active, kind)
+                            }
+                        }
                     }
                 }
+            } finally {
+                sense?.close()
             }
             if (session === active) stop(app)
         }
@@ -143,9 +178,29 @@ object CallAssist {
         active.polishJob?.cancel()
         active.path += digit
         active.wordCursor = active.lastFullText.length
+        active.currentTranscript = ""
         active.currentCaption = ""
+        active.lastSavedKey = ""
         active.options = IvrCache(app).lookup(active.number, active.path)
         broadcast(active)
+    }
+
+    /** called by foreground Tring once Gemini Nano polishes IVR options, so they're cached for next time */
+    @Synchronized
+    fun savePolished(context: Context, number: String, path: String, optionsJson: String) {
+        val parsed = runCatching {
+            val arr = JSONArray(optionsJson)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val d = o.optString("d").firstOrNull() ?: continue
+                    val l = o.optString("l").takeIf { it.isNotBlank() } ?: continue
+                    add(IvrParser.Option(d, l, cached = false))
+                }
+            }
+        }.getOrDefault(emptyList())
+        if (parsed.isEmpty()) return
+        IvrCache(context.applicationContext).save(number, path, parsed)
     }
 
     @Synchronized
@@ -160,7 +215,6 @@ object CallAssist {
         }
         runCatching { Shell.service?.stopDownlink() }
         old.hearing?.stop()
-        old.sense?.close()
         old.wake?.takeIf { it.isHeld }?.release()
         cancelAlert(app)
         broadcastState(app, Mode.Off, HoldStage.Listening, "", emptyList(), "", "")
@@ -188,9 +242,11 @@ object CallAssist {
 
     private fun onWords(active: Session, allWords: String) {
         if (!active.running) return
+        if (allWords.length < active.wordCursor) active.wordCursor = 0
         active.lastFullText = allWords
         val slice = if (active.wordCursor < allWords.length) allWords.substring(active.wordCursor).trim() else ""
         if (slice.isBlank()) return
+        active.currentTranscript = slice.takeLast(1_100)
         active.currentCaption = slice.takeLast(160)
 
         when (active.mode) {
@@ -205,26 +261,17 @@ object CallAssist {
         if (parsed.isNotEmpty()) {
             // Once live options appear, replace cached hints with the live menu
             val liveBase = active.options.filter { !it.cached }
-            active.options = IvrParser.merge(liveBase, parsed)
-        }
-        broadcast(active)
-
-        // Schedule a lightweight foreground Nano polish after speech pauses briefly
-        active.polishJob?.cancel()
-        if (slice.length >= 16) {
-            active.polishJob = scope.launch {
-                delay(NANO_DEBOUNCE_MS)
-                if (!active.running || session !== active) return@launch
-                val polished = withTimeoutOrNull(NANO_TIMEOUT_MS) {
-                    if (summarizer.ready()) summarizer.ivrOptions(slice) else null
-                } ?: return@launch
-                if (!active.running || session !== active || polished.isEmpty()) return@launch
-                val liveBase = active.options.filter { !it.cached }
-                active.options = IvrParser.merge(liveBase, polished)
-                IvrCache(active.context).save(active.number, active.path, active.options)
-                broadcast(active)
+            val merged = IvrParser.merge(liveBase, parsed)
+            active.options = merged
+            val key = merged.joinToString { "${it.digit}:${it.label}" }
+            if (key != active.lastSavedKey) {
+                active.lastSavedKey = key
+                IvrCache(active.context).save(active.number, active.path, merged)
+                Log.i(TAG, "ivr options=$key")
             }
         }
+        // Gemini Nano runs in foreground Tring (:app) on active.currentTranscript so AICore doesn't return Error 30
+        broadcast(active)
     }
 
     private fun handleHoldWords(active: Session, slice: String) {
@@ -325,6 +372,7 @@ object CallAssist {
             active.options,
             active.path,
             active.holdReason,
+            active.currentTranscript,
         )
     }
 
@@ -336,6 +384,7 @@ object CallAssist {
         options: List<IvrParser.Option>,
         path: String,
         reason: String,
+        transcript: String = "",
     ) {
         val optsJson = JSONArray().apply {
             options.forEach { o ->
@@ -349,6 +398,7 @@ object CallAssist {
                     .putExtra("mode", mode.wire)
                     .putExtra("hold_stage", holdStage.wire)
                     .putExtra("caption", caption)
+                    .putExtra("transcript", transcript)
                     .putExtra("options", optsJson)
                     .putExtra("path", path)
                     .putExtra("reason", reason),
@@ -357,6 +407,8 @@ object CallAssist {
     }
 
     private const val TAG = "CallAssist"
+    private const val PREFS = "assist"
+    private const val KEY_ON = "on"
     private const val ACTION_STATE = "io.github.jaswantk917.tring.ASSIST_STATE"
     private const val TRING_PLAY = "io.github.jaswantk917.chitthighanti"
     private const val TRING_DEBUG = "io.github.jaswantk917.chitthighanti.debug"

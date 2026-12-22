@@ -73,3 +73,42 @@
 - **Verification**:
   - All `:recorder` (`HoldClassifierTest`, `IvrParserTest` including real unpunctuated ICICI Bank Hindi stream) and `:app` unit tests pass.
   - Pixel 9 (`54231VDAQ000CT`): `AudioSenseTest` 2/2 passed (real Silero VAD v5 ONNX cleanly separated Silence, hold-music chord, and Hindi TTS speech; `HoldClassifier.bin` loaded & scored cleanly) and `PhotoCallScreenTest` 3/3 passed (`photo-ivr-menu-dark`, `photo-hold-human-ready`, `photo-second-call`) with screenshots visually verified; debug test APKs uninstalled and lock released. Pulled private audio recordings deleted from scratch.
+- **Live Jio Helpline Call Fixes (Tring++ 1.19)**:
+  - *Bug 1 — Stuck on "Listening for menu options…"*: `CallAssist.start()` ran on `RecordingsProvider`'s Binder thread and called `Hearing.start()` directly, causing `SpeechRecognizer.createOnDeviceSpeechRecognizer()` to throw a main-thread exception swallowed by `runCatching`. Fixed `Hearing.start()` to always dispatch onto the main `Looper`, log startup/errors, and auto-restart on `onError`/`onEndOfSegmentedSession` when `keepAlive = true`.
+  - *Bug 2 — Native `SIGSEGV` (`libonnxruntime.so`) on stop/mode-switch*: `CallAssist.stop()` closed `AudioSense`'s `OrtSession` on the Binder thread while `assist-audio` was mid-`OrtSession.run()`. Fixed by skipping `AudioSense` in IVR mode and strictly creating/using/closing it inside the `assist-audio` thread in Hold mode.
+- **Hit-or-Miss IVR Accuracy Fixes (Tring 1.54 + Tring++ 1.20)**:
+  - *Cause 1 — Gemini Nano Error 30 in Tring++*: `logcat -d` showed AICore blocking `Summarizer.ivrOptions()` with `ErrorCode 30: BACKGROUND_USE_BLOCKED` because Tring (`:app`) is in the foreground during calls while Tring++ runs in the background. Moved Nano IVR extraction into **foreground Tring** (`IvrNano.kt` + `CallAssistClient.kt`), merging live Nano labels with instant regex options and saving them back to Tring++'s `IvrCache` (`assist_save`).
+  - *Cause 2 — Bilingual English/Hindi IVR prompts*: Added Android 14+ `EXTRA_ENABLE_LANGUAGE_SWITCH` (`en-IN`, `hi-IN`) to `Hearing.kt` for active-call assist, plus Devanagari-transliterated English digit & trigger patterns (`फॉर … प्रेस वन`, `प्रेस टू फॉर …`) in `IvrParser.kt`.
+
+
+## 8. Tring `1.55` + Tring++ `1.21` — IVR Extraction Gaps, Card Overlap, and Photo Call-Waiting Takeover
+
+### Symptoms observed on live JioHelpline (`1991`) call
+1. **IVR menu card overlapped the `0:57` call timer** above `JioHelpline` once 5+ options and 2 lines of live transcript were visible.
+2. **Gemini Nano never finished polishing IVR labels** (`logcat` showed `IvrNano` starting on EdgeTPU at `16:03:45.186` and getting cancelled 316 ms later with `Job was cancelled`, plus `ErrorCode 30` when backgrounded).
+3. **Many spoken IVR options were missed and labels had leftover `"दबाएं ..."` prefixes** (`1:दबाएं जियो ओटीपी पास`, `2:नहीं जिओ प्राइम मेंबरशिप`).
+4. **Photo-mode Call Waiting** was still a top banner over the dimmed active call (far from the thumb, hiding the incoming caller's photo/art, and leaving the active call's red End button live at the bottom-right).
+
+### Fixes & design reasoning
+- **Conflated foreground Gemini Nano worker** (`app/.../incall/CallAssistClient.kt`, `InCallActivity.kt`, `IvrNano.kt`):
+  - *Why*: `scheduleNano()` previously cancelled `nanoJob` on every partial STT broadcast (~200–300 ms apart), aborting EdgeTPU inference before its ~1.5–2 s run could finish.
+  - *Fix*: Replaced cancelling debounce with a conflated worker loop (`ensureNanoWorker`) that never cancels an in-flight `IvrNano.extract()` when partial words stream in; it batches briefly (650 ms, capped at ~1.8 s cadence during nonstop speech), bumps timeout to 5 s, logs extracted options, and tracks `InCallActivity` foreground state (`onResume`/`onPause`) so AICore is never called in background (`ErrorCode 30`) and pending transcripts flush automatically when returning to the call screen.
+- **Indian IVR shorthand lists & STT noise resilience** (`recorder/.../IvrParser.kt`, `CallAssist.kt`):
+  - *Why*: Indian IVRs routinely list multiple options with only one verb at the end or start (`"बैलेंस के लिए 1, डेटा के लिए 2, रिचार्ज के लिए 3 दबाएं"` or `"Press 1 for English, 2 for Hindi, 3 for Tamil"`), use `"तो 9 दबाएं"` / `"हेतु"` / `"दबाए"`, and `hi-IN` STT produces variants like `नो` for `नौ`. Also, `CallAssist` was writing `IvrCache` on every 100 ms partial callback.
+  - *Fix*: Added Hindi shorthand list scanning (`के लिए <digit>` with unit lookahead so `"28 दिन के लिए 299 रुपये"` is never misparsed), flexible Hindi reverse/forward triggers, English shorthand continuations, `PREV_TRIGGER_CUT` in `tailClause()` to strip leftover `"दबाएं"` prefixes, `wordCursor` guard after recognizer restarts, and change-deduped `IvrCache.save()` / logging.
+- **Headroom-capped scrollable IVR card** (`app/.../ui/incall/PhotoPage.kt`, `CallAssistUi.kt`):
+  - *Why*: Unbounded `IvrMenuCard` collided with `Status` (`0:57`) above the caller name.
+  - *Fix*: Measured exact `contentTopPx` in `PhotoPage`'s `Layout` and passed `assistHeadroom` as `maxHeight` into `CallAssistCard`, wrapping the `FlowRow` in a vertically scrollable container with a subtle bottom fade when more options scroll below.
+- **Full-stage Photo-mode Call Waiting Takeover** (`app/.../ui/incall/PhotoPage.kt`):
+  - *Why*: A top card kept the active caller huge in the center and left their red End button in the thumb zone, while hiding the incoming caller's photo.
+  - *Fix*: Switched `PhotoPage` cleanly via `AnimatedContent(targetState = incoming != null)` to `PhotoWaitingTakeover`: the incoming caller's own `CallArt`/`Photo` and `PhotoTheme` fill the stage, the ongoing call stays visible in a calm top `"On call · Name · Will hold"` pill, and `End current & answer`, `Decline`, and `Hold & answer` (with `spotlit` rim) sit right in the thumb zone.
+
+## 9. Tring++ (`1.21`) — UI/UX Overhaul, Player Lifecycle & Features
+
+- **Playback lifecycle & controls** (`recorder/.../RecordingsActivity.kt`): Switched `MediaPlayer.prepare()` to `prepareAsync()`, added `AudioFocusRequest` (`AUDIOFOCUS_GAIN_TRANSIENT`) with focus-loss auto-pause, `ON_PAUSE` lifecycle auto-pause, `-10s`/`+10s` skip buttons, and `1x`/`1.25x`/`1.5x`/`2x` speed cycling (applied only while playing so paused audio never auto-starts).
+- **CallerHears & ScreenActivity fixes** (`CallerHears.kt`, `ScreenActivity.kt`): Added `DisposableEffect` cleanup to stop rehearsal audio on exit; added `setShowWhenLocked(true)` + `setTurnScreenOn(true)` and green `Pick up` / red `Hang up` buttons on the live screening screen.
+- **List, Detail & Settings M3 Expressive parity** (`RecordingsActivity.kt`, `Looks.kt`, `SetupActivity.kt`, `CallSearch.kt`, `UiPrefs.kt`, `Recordings.kt`):
+  - Grouped day-block cards (`surfaceContainerLow`, 24 dp outer / 4 dp inner corners), removed press-scale squish on `RecordingRow`, added cached real contact photos (`ContactPhotos`), and subtle call-direction metadata (`You called` / `Picked up` / `Screened` / `Message`).
+  - Added full-text search across names, summaries, and transcripts + horizontal filter chips (`All`, `Messages`, `Screened`, `Long`) with empty-search recovery.
+  - Detail screen: `"Card >"` contact affordance, summary Copy button, Share menu (`Share audio (.m4a)` vs `Share summary & transcript`), and tappable `SpokenMinute` timestamp pills that seek & highlight the active minute.
+  - Settings: pinned blurred top bar (`edgeBlur`), full-row clickable toggles, `"Call assist"` section (master switch, live readiness, saved IVR menu count & clear), `"AMOLED black"` toggle, storage used, and `Tring++` version.

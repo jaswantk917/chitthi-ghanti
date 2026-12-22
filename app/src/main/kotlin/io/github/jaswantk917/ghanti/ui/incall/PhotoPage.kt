@@ -101,6 +101,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -113,6 +114,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
+import io.github.jaswantk917.ghanti.data.CallStyle
 import io.github.jaswantk917.ghanti.incall.CallAssistClient
 import io.github.jaswantk917.ghanti.incall.CallUi
 import io.github.jaswantk917.ghanti.incall.Calls
@@ -217,332 +219,475 @@ internal fun PhotoPage(
         motion.slowEffectsSpec(), label = "focus",
     )
 
-    // how far down the photo the page's bottom is: it changes as the words climb, and only the veil follows it
-    val reach = remember { mutableIntStateOf(0) }
-    BoxWithConstraints(Modifier.fillMaxSize().background(scheme.surface)) {
-        // the button block's width: the page less its side margins
-        val width = maxWidth - 48.dp
-        val pageHeight = maxHeight
-        Layout(
-            contents = listOf(
-                {
-                    Box {
-                        Hero(art, scale = zoom * breath.value * (1.06f - 0.06f * enter.value), colour = colour, alpha = shown.value.coerceIn(0f, 1f), moving = waiting, pageHeight = pageHeight, reach = { reach.intValue }, birthday = Birthdays.isToday(call.person?.birthday, LocalDate.now()))
-                        Box(Modifier.matchParentSize().graphicsLayer { alpha = dim }.background(scheme.surface))
-                    }
-                },
-                {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 24.dp)
-                            .graphicsLayer {
-                                alpha = shown.value.coerceIn(0f, 1f) * focusAlpha
-                                translationY = (1f - enter.value) * 28.dp.toPx()
-                            },
-                    ) {
-                        Status(call, endedAt)
-                        Spacer(Modifier.height(2.dp))
-                        // a long name gets smaller to fit two lines instead of being cut; a number keeps to one
-                        // line, a little smaller still, rather than breaking partway (user, 12-04)
-                        val number = call.title.isNumber()
-                        Text(
-                            call.title,
-                            style = MaterialTheme.typography.displayMediumEmphasized.copy(lineHeight = 1.06.em),
-                            color = scheme.onSurface,
-                            maxLines = if (number) 1 else 2,
-                            overflow = TextOverflow.Ellipsis,
-                            autoSize = TextAutoSize.StepBased(minFontSize = 24.sp, maxFontSize = if (number) 44.sp else 52.sp, stepSize = 2.sp),
-                        )
-                        if (call.participants.isNotEmpty() && !ended) {
-                            // the button's padding pulled back, so its icon lines up under the name
-                            TextButton(
-                                onClick = { haptics.play(Haptic.Tap); onPeople() },
-                                modifier = Modifier.graphicsLayer { translationX = -12.dp.toPx() },
-                            ) {
-                                Icon(Icons.Rounded.Groups, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("${call.participants.size} people")
-                            }
-                        } else {
-                            // the number's tap target is padded, so pull it back to line up under the name
-                            Secondary(call, tones, Modifier.graphicsLayer { translationX = -6.dp.toPx() })
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        // the note's row keeps its height while it rings (no note yet; "Add a note" stands 44 dp), and the buttons' area is
-                        // the same height ringing, talking and ended: answering doesn't move the name
-                        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { hints() }
-                        Spacer(Modifier.height(24.dp))
-                        val reserve = max(sizes(width).big, LOCKED_HEIGHT)
-                        Box(Modifier.fillMaxWidth().heightIn(min = reserve)) {
-                        AnimatedContent(
-                            targetState = mode,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = reserve),
-                            contentAlignment = Alignment.BottomStart,
-                            transitionSpec = {
-                                (fadeIn(motion.defaultEffectsSpec()) + slideInVertically(motion.defaultSpatialSpec()) { it / 4 } + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.92f)) togetherWith
-                                    (fadeOut(motion.fastEffectsSpec()) + slideOutVertically(motion.defaultSpatialSpec()) { it / 4 } + scaleOut(motion.defaultSpatialSpec(), targetScale = 0.92f))
-                            },
-                            label = "mode",
-                        ) { shown ->
-                            when (shown) {
-                                Mode.Incoming -> PhotoIncoming(call, locked, onMessage = onReplies)
-                                Mode.Controls -> PhotoControls(call, callActions(call, audio, others, { onKeypad(true) }, onRoutes, onAddCall))
-                                Mode.Keypad -> KeypadArea(call, onTone, onHide = { onKeypad(false) })
-                                Mode.Sim -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SimChooser(call) }
-                                Mode.Ended -> if (LocalDropped.current) DroppedOffer(call) else Spacer(Modifier.height(1.dp))
-                            }
-                        }
-                        // one big round button for the whole call, at the same spot ringing and talking: Answer, and
-                        // answered, the same button turns red as its handset tips down into End. The rest changes around it
-                        val answering = when {
-                            mode == Mode.Incoming && !locked -> true
-                            mode == Mode.Controls -> false
-                            else -> null
-                        }
-                        var lastAnswering by remember { mutableStateOf(answering ?: true) }
-                        if (answering != null) lastAnswering = answering
-                        androidx.compose.animation.AnimatedVisibility(
-                            answering != null,
-                            modifier = Modifier.align(Alignment.BottomEnd),
-                            enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.8f),
-                            // ending, it sinks away
-                            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.8f),
-                        ) { MorphRound(call, lastAnswering, sizes(width).big) }
-                        }
-                        Spacer(Modifier.height(28.dp))
-                    }
-                },
-            ),
-            modifier = Modifier.fillMaxSize(),
-        ) { (heroes, contents), constraints ->
-            val width = constraints.maxWidth
-            val height = constraints.maxHeight
-            val content = contents.first().measure(Constraints(minWidth = width, maxWidth = width, maxHeight = height))
-            val top = height - content.height
-            // the photo is square at the top; when the words climb higher (a short phone, the keypad open),
-            // it slides up with them so its faded edge stays behind the name instead of the name sitting on the photo
-            val side = width
-            // the photo's square is at the top of it; the rest reaches down behind the words to the bottom of the page.
-            // It's measured once at the tallest it can need and only moves: resized as the keypad slid in, the blur
-            // was redone over the whole photo every frame, 250 ms and more a frame (user, 12-04: "the ui lags a lot")
-            val tallest = height + maxOf(0, side - OVERLAP.roundToPx())
-            val heroTop = min(0, top + OVERLAP.roundToPx() - side).coerceAtLeast(height - tallest)
-            val hero = heroes.first().measure(Constraints.fixed(width, tallest))
-            layout(width, height) {
-                reach.intValue = height - heroTop
-                hero.place(0, heroTop)
-                content.place(0, top)
+    // a second call ringing takes over the whole photo stage so it's unmistakable, shows the
+    // incoming caller's own photo/art, and puts Decline + Hold & answer right under your thumb
+    var lastIncoming by remember { mutableStateOf(incoming) }
+    if (incoming != null) lastIncoming = incoming
+    AnimatedContent(
+        targetState = incoming != null,
+        transitionSpec = {
+            (fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.96f)) togetherWith
+                (fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.96f))
+        },
+        modifier = Modifier.fillMaxSize(),
+        label = "photo-waiting-takeover",
+    ) { hasIncoming ->
+        if (hasIncoming && lastIncoming != null) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                PhotoWaitingTakeover(
+                    activeCall = call,
+                    incoming = lastIncoming!!,
+                    canHoldCurrent = call.phase == Phase.Active && call.canHold,
+                    pageHeight = maxHeight,
+                )
             }
-        }
-        // a second call shows over the photo, under the status bar: a full spotlight card while it's
-        // ringing so it's unmistakable over any photo, and a calm pill once it's waiting on hold
-        var lastOther by remember { mutableStateOf(other) }
-        if (other != null) lastOther = other
-        AnimatedVisibility(
-            other != null && !ended,
-            modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 16.dp, vertical = 12.dp),
-            enter = slideInVertically(motion.defaultSpatialSpec()) { -it / 2 } + fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f),
-            exit = slideOutVertically(motion.fastSpatialSpec()) { -it / 2 } + fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
-        ) {
-            lastOther?.let { shown ->
-                AnimatedContent(
-                    targetState = shown.phase == Phase.Ringing,
-                    transitionSpec = {
-                        (fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.95f)) togetherWith
-                            (fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.95f))
-                    },
-                    label = "other-call-style",
-                ) { ringing ->
-                    if (ringing) {
-                        WaitingCallCard(shown, canHoldCurrent = call.phase == Phase.Active && call.canHold)
-                    } else {
-                        OtherCall(shown)
+        } else {
+            // how far down the photo the page's bottom is: it changes as the words climb, and only the veil follows it
+            val reach = remember { mutableIntStateOf(0) }
+            val contentTopPx = remember { mutableIntStateOf(0) }
+            val density = LocalDensity.current
+            val statusTopPx = WindowInsets.statusBars.getTop(density)
+            BoxWithConstraints(Modifier.fillMaxSize().background(scheme.surface)) {
+                // the button block's width: the page less its side margins
+                val width = maxWidth - 48.dp
+                val pageHeight = maxHeight
+                Layout(
+                    contents = listOf(
+                        {
+                            Box {
+                                Hero(art, scale = zoom * breath.value * (1.06f - 0.06f * enter.value), colour = colour, alpha = shown.value.coerceIn(0f, 1f), moving = waiting, pageHeight = pageHeight, reach = { reach.intValue }, birthday = Birthdays.isToday(call.person?.birthday, LocalDate.now()))
+                                Box(Modifier.matchParentSize().graphicsLayer { alpha = dim }.background(scheme.surface))
+                            }
+                        },
+                        {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 24.dp)
+                                    .graphicsLayer {
+                                        alpha = shown.value.coerceIn(0f, 1f) * focusAlpha
+                                        translationY = (1f - enter.value) * 28.dp.toPx()
+                                    },
+                            ) {
+                                Status(call, endedAt)
+                                Spacer(Modifier.height(2.dp))
+                                // a long name gets smaller to fit two lines instead of being cut; a number keeps to one
+                                // line, a little smaller still, rather than breaking partway (user, 12-04)
+                                val number = call.title.isNumber()
+                                Text(
+                                    call.title,
+                                    style = MaterialTheme.typography.displayMediumEmphasized.copy(lineHeight = 1.06.em),
+                                    color = scheme.onSurface,
+                                    maxLines = if (number) 1 else 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    autoSize = TextAutoSize.StepBased(minFontSize = 24.sp, maxFontSize = if (number) 44.sp else 52.sp, stepSize = 2.sp),
+                                )
+                                if (call.participants.isNotEmpty() && !ended) {
+                                    // the button's padding pulled back, so its icon lines up under the name
+                                    TextButton(
+                                        onClick = { haptics.play(Haptic.Tap); onPeople() },
+                                        modifier = Modifier.graphicsLayer { translationX = -12.dp.toPx() },
+                                    ) {
+                                        Icon(Icons.Rounded.Groups, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("${call.participants.size} people")
+                                    }
+                                } else {
+                                    // the number's tap target is padded, so pull it back to line up under the name
+                                    Secondary(call, tones, Modifier.graphicsLayer { translationX = -6.dp.toPx() })
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                // the note's row keeps its height while it rings (no note yet; "Add a note" stands 44 dp), and the buttons' area is
+                                // the same height ringing, talking and ended: answering doesn't move the name
+                                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { hints() }
+                                Spacer(Modifier.height(24.dp))
+                                val reserve = max(sizes(width).big, LOCKED_HEIGHT)
+                                Box(Modifier.fillMaxWidth().heightIn(min = reserve)) {
+                                AnimatedContent(
+                                    targetState = mode,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = reserve),
+                                    contentAlignment = Alignment.BottomStart,
+                                    transitionSpec = {
+                                        (fadeIn(motion.defaultEffectsSpec()) + slideInVertically(motion.defaultSpatialSpec()) { it / 4 } + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.92f)) togetherWith
+                                            (fadeOut(motion.fastEffectsSpec()) + slideOutVertically(motion.defaultSpatialSpec()) { it / 4 } + scaleOut(motion.defaultSpatialSpec(), targetScale = 0.92f))
+                                    },
+                                    label = "mode",
+                                ) { shown ->
+                                    when (shown) {
+                                        Mode.Incoming -> PhotoIncoming(call, locked, onMessage = onReplies)
+                                        Mode.Controls -> PhotoControls(call, callActions(call, audio, others, { onKeypad(true) }, onRoutes, onAddCall))
+                                        Mode.Keypad -> KeypadArea(call, onTone, onHide = { onKeypad(false) })
+                                        Mode.Sim -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SimChooser(call) }
+                                        Mode.Ended -> if (LocalDropped.current) DroppedOffer(call) else Spacer(Modifier.height(1.dp))
+                                    }
+                                }
+                                // one big round button for the whole call, at the same spot ringing and talking: Answer, and
+                                // answered, the same button turns red as its handset tips down into End. The rest changes around it
+                                val answering = when {
+                                    mode == Mode.Incoming && !locked -> true
+                                    mode == Mode.Controls -> false
+                                    else -> null
+                                }
+                                var lastAnswering by remember { mutableStateOf(answering ?: true) }
+                                if (answering != null) lastAnswering = answering
+                                androidx.compose.animation.AnimatedVisibility(
+                                    answering != null,
+                                    modifier = Modifier.align(Alignment.BottomEnd),
+                                    enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.8f),
+                                    // ending, it sinks away
+                                    exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.8f),
+                                ) { MorphRound(call, lastAnswering, sizes(width).big) }
+                                }
+                                Spacer(Modifier.height(28.dp))
+                            }
+                        },
+                    ),
+                    modifier = Modifier.fillMaxSize(),
+                ) { (heroes, contents), constraints ->
+                    val width = constraints.maxWidth
+                    val height = constraints.maxHeight
+                    val content = contents.first().measure(Constraints(minWidth = width, maxWidth = width, maxHeight = height))
+                    val top = height - content.height
+                    // the photo is square at the top; when the words climb higher (a short phone, the keypad open),
+                    // it slides up with them so its faded edge stays behind the name instead of the name sitting on the photo
+                    val side = width
+                    // the photo's square is at the top of it; the rest reaches down behind the words to the bottom of the page.
+                    // It's measured once at the tallest it can need and only moves: resized as the keypad slid in, the blur
+                    // was redone over the whole photo every frame, 250 ms and more a frame (user, 12-04: "the ui lags a lot")
+                    val tallest = height + maxOf(0, side - OVERLAP.roundToPx())
+                    val heroTop = min(0, top + OVERLAP.roundToPx() - side).coerceAtLeast(height - tallest)
+                    val hero = heroes.first().measure(Constraints.fixed(width, tallest))
+                    layout(width, height) {
+                        reach.intValue = height - heroTop
+                        contentTopPx.intValue = top
+                        hero.place(0, heroTop)
+                        content.place(0, top)
                     }
                 }
+                // a held second call stays a calm pill over the photo under the status bar
+                val heldOther = other?.takeIf { it.phase != Phase.Ringing && !ended }
+                var lastHeld by remember { mutableStateOf(heldOther) }
+                if (heldOther != null) lastHeld = heldOther
+                AnimatedVisibility(
+                    heldOther != null,
+                    modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 16.dp, vertical = 12.dp),
+                    enter = slideInVertically(motion.defaultSpatialSpec()) { -it / 2 } + fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f),
+                    exit = slideOutVertically(motion.fastSpatialSpec()) { -it / 2 } + fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
+                ) {
+                    lastHeld?.let { OtherCall(it) }
+                }
+                // active-call assistant (IVR menu or Hold for Me) sits strictly above the call timer/name block
+                val assistHeadroom = with(density) {
+                    val topPx = contentTopPx.intValue
+                    if (topPx > statusTopPx) ((topPx - statusTopPx).toDp() - 28.dp).coerceAtLeast(148.dp) else (pageHeight * 0.36f)
+                }
+                AnimatedVisibility(
+                    assistActive,
+                    modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 16.dp, vertical = 12.dp),
+                    enter = slideInVertically(motion.defaultSpatialSpec()) { -it / 2 } + fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f),
+                    exit = slideOutVertically(motion.fastSpatialSpec()) { -it / 2 } + fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
+                ) {
+                    CallAssistCard(
+                        assist = assist,
+                        onSelectOption = onSelectIvr,
+                        onSwitchToHold = onStartHold,
+                        onReturnFromHold = onReturnFromHold,
+                        onClose = onStopAssist,
+                        maxHeight = assistHeadroom,
+                    )
+                }
             }
-        }
-        // active-call assistant (IVR menu or Hold for Me) sits over the upper photo when no second call is waiting
-        AnimatedVisibility(
-            assistActive,
-            modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 16.dp, vertical = 12.dp),
-            enter = slideInVertically(motion.defaultSpatialSpec()) { -it / 2 } + fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f),
-            exit = slideOutVertically(motion.fastSpatialSpec()) { -it / 2 } + fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
-        ) {
-            CallAssistCard(
-                assist = assist,
-                onSelectOption = onSelectIvr,
-                onSwitchToHold = onStartHold,
-                onReturnFromHold = onReturnFromHold,
-                onClose = onStopAssist,
-            )
         }
     }
 }
 
 /**
- * A second call ringing while you're on the photo page: a high-contrast card over the dimmed photo
- * with a pulsing "Also calling" badge, ringed avatar, caller details, and full Decline / Hold & answer
- * buttons so call waiting is unmistakable at a glance.
+ * Full-page photo takeover when a second call rings over an active call:
+ * - Incoming caller's own Photo or CallArt breathes across the top in their PhotoTheme palette
+ * - Active call stays visible in a calm top pill ("On call · Name · 1:16") with zero risk of accidental hang-up
+ * - Decline, Hold & answer (with luminous spotlight rim), and End current & answer sit in the thumb zone
  */
 @Composable
-private fun WaitingCallCard(other: CallUi, canHoldCurrent: Boolean) {
-    val haptics = rememberHaptics()
-    val scheme = MaterialTheme.colorScheme
-    val dark = isSystemInDarkTheme()
-    val shape = RoundedCornerShape(28.dp)
-    val accent = if (dark) Color(0xFF7BE89A) else AnswerGreen
-    val accentInk = if (dark) Color(0xFF9DF2B0) else Color(0xFF136F2E)
-    val cardSurface = if (dark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest
-    val guess = other.outcome?.guess
-    val hint = guess?.let { if (it.ride) AvatarHint.Ride else AvatarHint.Delivery } ?: AvatarHint.None
-    val pulse = rememberInfiniteTransition(label = "waiting-pulse").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(1_500, easing = LinearEasing)), label = "ring",
-    )
-
-    Box(Modifier.fillMaxWidth().clip(shape)) {
-        // the spotlight and luminous rim paint onto the card shell only, never washing out words or buttons
-        Box(
-            Modifier.matchParentSize()
-                .background(cardSurface)
-                .background(
-                    Brush.verticalGradient(
-                        0f to AnswerGreen.copy(alpha = if (dark) 0.16f else 0.08f),
-                        0.55f to Color.Transparent,
-                    ),
-                )
-                .spotlit(
-                    shape = shape,
-                    beam = if (dark) Color(0xFFA8F0B8) else AnswerGreen,
-                    restingRim = AnswerGreen.copy(alpha = if (dark) 0.68f else 0.58f),
-                ),
-        )
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    Modifier
-                        .clip(CircleShape)
-                        .background(AnswerGreen.copy(alpha = if (dark) 0.22f else 0.13f))
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier.size(12.dp).drawBehind {
-                            val p = pulse.value
-                            drawCircle(accent.copy(alpha = 0.5f * (1f - p)), radius = size.minDimension * (0.28f + 0.34f * p))
-                            drawCircle(accent, radius = size.minDimension * 0.28f)
-                        },
-                    )
-                    Spacer(Modifier.width(7.dp))
-                    Text("Also calling", style = MaterialTheme.typography.labelLarge, color = accentInk, maxLines = 1)
-                }
-                if (other.silenced) {
-                    Row(
-                        Modifier
-                            .clip(CircleShape)
-                            .background(scheme.surfaceContainerHigh)
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.NotificationsOff, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Silent", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1)
-                    }
-                }
+private fun PhotoWaitingTakeover(
+    activeCall: CallUi,
+    incoming: CallUi,
+    canHoldCurrent: Boolean,
+    pageHeight: Dp,
+) {
+    val fallbackArt = remember(incoming.participants, incoming.person, incoming.outcome?.guess) { madeArt(incoming) }
+    val incomingArt = when (val state = rememberCallArt(incoming, CallStyle.Photo)) {
+        is ArtState.Ready -> state.art
+        else -> fallbackArt
+    }
+    PhotoTheme(incomingArt.seed) {
+        val scheme = MaterialTheme.colorScheme
+        val dark = isSystemInDarkTheme()
+        val haptics = rememberHaptics()
+        val accent = if (dark) Color(0xFF7BE89A) else AnswerGreen
+        val accentInk = if (dark) Color(0xFF9DF2B0) else Color(0xFF136F2E)
+        val breath = remember { Animatable(1f) }
+        LaunchedEffect(incoming.call) {
+            while (true) {
+                breath.animateTo(1.035f, tween(2_200, easing = FastOutSlowInEasing))
+                breath.animateTo(1f, tween(2_200, easing = FastOutSlowInEasing))
             }
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(60.dp).drawBehind {
-                        val p = pulse.value
-                        drawCircle(
-                            color = accent.copy(alpha = 0.45f * (1f - p)),
-                            radius = size.minDimension * (0.43f + 0.12f * p),
-                            style = Stroke(width = 2.dp.toPx()),
+        }
+        val pulse = rememberInfiniteTransition(label = "waiting-pulse").animateFloat(
+            0f, 1f, infiniteRepeatable(tween(1_500, easing = LinearEasing)), label = "ring",
+        )
+        val reach = remember { mutableIntStateOf(0) }
+
+        Box(Modifier.fillMaxSize().background(scheme.surface)) {
+            Layout(
+                contents = listOf(
+                    {
+                        Hero(
+                            art = incomingArt,
+                            scale = breath.value,
+                            colour = 1f,
+                            alpha = 1f,
+                            moving = true,
+                            pageHeight = pageHeight,
+                            reach = { reach.intValue },
+                            birthday = Birthdays.isToday(incoming.person?.birthday, LocalDate.now()),
                         )
                     },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Avatar(
-                        name = other.person?.name,
-                        photo = other.person?.photo,
-                        seed = other.number,
-                        size = 52.dp,
-                        picture = other.person?.picture,
-                        birthday = Birthdays.isToday(other.person?.birthday, LocalDate.now()),
-                        hint = hint,
-                    )
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    val numberTitle = other.title.isNumber()
-                    Text(
-                        other.title,
-                        style = MaterialTheme.typography.headlineSmallEmphasized,
-                        color = scheme.onSurface,
-                        maxLines = if (numberTitle) 1 else 2,
-                        overflow = TextOverflow.Ellipsis,
-                        autoSize = if (numberTitle) TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 24.sp, stepSize = 1.sp) else null,
-                    )
-                    if (guess != null) {
-                        Spacer(Modifier.height(3.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                when {
-                                    guess.confident -> Icons.Rounded.Verified
-                                    guess.ride -> Icons.Rounded.LocalTaxi
-                                    else -> Icons.Rounded.DeliveryDining
-                                },
-                                contentDescription = null,
-                                tint = accentInk,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(5.dp))
+                    {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 24.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(AnswerGreen.copy(alpha = if (dark) 0.28f else 0.16f))
+                                        .border(1.dp, accent.copy(alpha = 0.45f), CircleShape)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        Modifier.size(12.dp).drawBehind {
+                                            val p = pulse.value
+                                            drawCircle(accent.copy(alpha = 0.55f * (1f - p)), radius = size.minDimension * (0.28f + 0.34f * p))
+                                            drawCircle(accent, radius = size.minDimension * 0.28f)
+                                        },
+                                    )
+                                    Spacer(Modifier.width(7.dp))
+                                    Text("Also calling", style = MaterialTheme.typography.labelLarge, color = accentInk, maxLines = 1)
+                                }
+                                if (incoming.silenced) {
+                                    Row(
+                                        Modifier
+                                            .clip(CircleShape)
+                                            .background(scheme.surfaceContainerHigh)
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Icons.Rounded.NotificationsOff, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Silent", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1)
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            val numberTitle = incoming.title.isNumber()
                             Text(
-                                guess.title + (guess.detail?.let { " · $it" } ?: ""),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = accentInk,
-                                maxLines = 1,
+                                incoming.title,
+                                style = MaterialTheme.typography.displayMediumEmphasized.copy(lineHeight = 1.06.em),
+                                color = scheme.onSurface,
+                                maxLines = if (numberTitle) 1 else 2,
                                 overflow = TextOverflow.Ellipsis,
+                                autoSize = TextAutoSize.StepBased(minFontSize = 24.sp, maxFontSize = if (numberTitle) 42.sp else 50.sp, stepSize = 2.sp),
                             )
+                            val guess = incoming.outcome?.guess
+                            if (guess != null) {
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(scheme.surfaceContainerHigh.copy(alpha = 0.92f))
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        when {
+                                            guess.confident -> Icons.Rounded.Verified
+                                            guess.ride -> Icons.Rounded.LocalTaxi
+                                            else -> Icons.Rounded.DeliveryDining
+                                        },
+                                        contentDescription = null,
+                                        tint = accentInk,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        guess.title + (guess.detail?.let { " · $it" } ?: ""),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            } else {
+                                val sub = when {
+                                    incoming.person != null || incoming.networkName != null -> incoming.number.takeIf { it.isNotBlank() }
+                                    incoming.number.isNotBlank() -> "Not in your contacts"
+                                    else -> null
+                                }
+                                if (sub != null) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        sub,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.StartEllipsis,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(22.dp))
+                            if (activeCall.phase == Phase.Active && canHoldCurrent) {
+                                val endInteraction = remember { MutableInteractionSource() }
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .pressScale(endInteraction, 0.96f)
+                                        .clip(CircleShape)
+                                        .background(scheme.surfaceContainerHigh)
+                                        .clickable(interactionSource = endInteraction, indication = null, role = Role.Button) {
+                                            haptics.play(Haptic.Tap)
+                                            Calls.hangUp(activeCall.call)
+                                            Calls.answer(incoming.call)
+                                        }
+                                        .padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Rounded.CallEnd, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        "End current & answer",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Spacer(Modifier.height(12.dp))
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                WaitingActionPill(
+                                    icon = Icons.Rounded.CallEnd,
+                                    label = "Decline",
+                                    container = DeclineRed,
+                                    bob = false,
+                                    height = 64.dp,
+                                    modifier = Modifier.weight(0.42f),
+                                ) { haptics.play(Haptic.Delete); Calls.decline(incoming.call) }
+                                WaitingActionPill(
+                                    icon = Icons.Rounded.Call,
+                                    label = if (canHoldCurrent) "Hold & answer" else "Answer",
+                                    container = AnswerGreen,
+                                    bob = true,
+                                    spotlight = true,
+                                    height = 64.dp,
+                                    modifier = Modifier.weight(0.58f),
+                                ) { haptics.play(Haptic.Success); Calls.answer(incoming.call) }
+                            }
+                            Spacer(Modifier.height(28.dp))
                         }
-                    } else {
-                        val sub = when {
-                            other.person != null || other.networkName != null -> other.number.takeIf { it.isNotBlank() }
-                            other.number.isNotBlank() -> "Not in your contacts"
-                            else -> null
-                        }
-                        if (sub != null) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                sub,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = scheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.StartEllipsis,
-                            )
-                        }
-                    }
+                    },
+                ),
+                modifier = Modifier.fillMaxSize(),
+            ) { (heroes, contents), constraints ->
+                val width = constraints.maxWidth
+                val height = constraints.maxHeight
+                val content = contents.first().measure(Constraints(minWidth = width, maxWidth = width, maxHeight = height))
+                val top = height - content.height
+                val side = width
+                val tallest = height + maxOf(0, side - OVERLAP.roundToPx())
+                val heroTop = min(0, top + OVERLAP.roundToPx() - side).coerceAtLeast(height - tallest)
+                val hero = heroes.first().measure(Constraints.fixed(width, tallest))
+                layout(width, height) {
+                    reach.intValue = height - heroTop
+                    hero.place(0, heroTop)
+                    content.place(0, top)
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                WaitingActionPill(
-                    icon = Icons.Rounded.CallEnd,
-                    label = "Decline",
-                    container = DeclineRed,
-                    bob = false,
-                    modifier = Modifier.weight(0.86f),
-                ) { haptics.play(Haptic.Delete); Calls.decline(other.call) }
-                WaitingActionPill(
-                    icon = Icons.Rounded.Call,
-                    label = if (canHoldCurrent) "Hold & answer" else "Answer",
-                    container = AnswerGreen,
-                    bob = true,
-                    modifier = Modifier.weight(1.14f),
-                ) { haptics.play(Haptic.Success); Calls.answer(other.call) }
+            // Calm top status pill keeping the ongoing call grounded and visible while you decide
+            ActiveCallPill(
+                active = activeCall,
+                canHoldCurrent = canHoldCurrent,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActiveCallPill(active: CallUi, canHoldCurrent: Boolean, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val dark = isSystemInDarkTheme()
+    val dot = if (dark) Color(0xFF7BE89A) else AnswerGreen
+    val surface = if (dark) scheme.surfaceContainerHigh.copy(alpha = 0.92f) else scheme.surfaceContainerLowest.copy(alpha = 0.94f)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(surface)
+            .border(1.dp, scheme.outlineVariant.copy(alpha = if (dark) 0.45f else 0.6f), CircleShape)
+            .padding(start = 8.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Avatar(
+            name = active.person?.name,
+            photo = active.person?.photo,
+            seed = active.number,
+            size = 36.dp,
+            picture = active.person?.picture,
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "On call",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
             }
+            Text(
+                active.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (canHoldCurrent) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "Will hold",
+                style = MaterialTheme.typography.labelMedium,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(scheme.surfaceContainerHighest)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            )
         }
     }
 }
@@ -553,6 +698,8 @@ private fun WaitingActionPill(
     label: String,
     container: Color,
     bob: Boolean,
+    spotlight: Boolean = false,
+    height: Dp = 56.dp,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -560,38 +707,51 @@ private fun WaitingActionPill(
     val nudge = if (bob) {
         rememberInfiniteTransition(label = "waiting-bob").animateFloat(0f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "bob").value
     } else 0f
-    Row(
+    Box(
         modifier
-            .height(52.dp)
+            .height(height)
             .pressScale(interaction, 0.95f)
             .clip(CircleShape)
             .background(container)
+            .then(
+                if (spotlight) {
+                    Modifier.spotlit(
+                        shape = CircleShape,
+                        beam = Color.White.copy(alpha = 0.72f),
+                        restingRim = Color.White.copy(alpha = 0.28f),
+                    )
+                } else Modifier,
+            )
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(20.dp).graphicsLayer {
-                translationY = -2.dp.toPx() * nudge
-                val s = 1f + 0.06f * nudge
-                scaleX = s
-                scaleY = s
-            },
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            label,
-            style = MaterialTheme.typography.titleSmall,
-            color = Color.White,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 15.sp, stepSize = 1.sp),
-        )
+        Row(
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(22.dp).graphicsLayer {
+                    translationY = -2.5.dp.toPx() * nudge
+                    val s = 1f + 0.06f * nudge
+                    scaleX = s
+                    scaleY = s
+                },
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 16.sp, stepSize = 1.sp),
+            )
+        }
     }
 }
 

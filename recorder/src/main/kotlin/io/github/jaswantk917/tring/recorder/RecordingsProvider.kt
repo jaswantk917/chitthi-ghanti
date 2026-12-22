@@ -58,6 +58,12 @@ class RecordingsProvider : ContentProvider() {
                 if (digit != null) CallAssist.onDigitPressed(context, digit)
                 return Bundle()
             }
+            "assist_save" -> {
+                val path = extras?.getString("path").orEmpty()
+                val optionsJson = extras?.getString("options").orEmpty()
+                if (arg != null && optionsJson.isNotBlank()) CallAssist.savePolished(context, arg, path, optionsJson)
+                return Bundle()
+            }
             "screen" -> if (arg != null) {
                 val taking = Screening.expect(context, arg, extras?.getBoolean("stranger") == true)
                 return Bundle().apply { putBoolean("taking", taking) }

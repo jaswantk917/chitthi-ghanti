@@ -9,9 +9,16 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.concurrent.thread
 
 /**
@@ -39,8 +46,28 @@ object CallAssistClient {
     private val _state = MutableStateFlow(Ui())
     val state: StateFlow<Ui> = _state
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var nanoWorker: Job? = null
+    private var pendingTranscript: String = ""
+    private var pendingNumber: String = ""
+    private var pendingPath: String = ""
+    private var pendingApp: Context? = null
+    private var lastNanoRunMs: Long = 0L
+    private var inForeground: Boolean = true
+    private var activeNumber: String = ""
+    private var lastNanoTranscript: String = ""
+    private var nanoOptions: List<Option> = emptyList()
+    private var nanoPath: String = ""
     private var savedCallVolume: Int? = null
     private var receiverRegistered = false
+
+    /** called by InCallActivity so Gemini Nano only runs while Tring is foreground (avoids AICore Error 30) */
+    fun setForeground(foreground: Boolean) {
+        inForeground = foreground
+        if (foreground && pendingTranscript.length >= 16 && _state.value.mode == Mode.Ivr) {
+            ensureNanoWorker()
+        }
+    }
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -56,21 +83,99 @@ object CallAssistClient {
                 else -> HoldStage.Listening
             }
             val caption = intent.getStringExtra("caption").orEmpty()
+            val transcript = intent.getStringExtra("transcript").orEmpty()
             val path = intent.getStringExtra("path").orEmpty()
             val reason = intent.getStringExtra("reason").orEmpty()
-            val options = parseOptions(intent.getStringExtra("options"))
+            val incomingOptions = parseOptions(intent.getStringExtra("options"))
+            if (path != nanoPath || mode != Mode.Ivr) {
+                nanoOptions = emptyList()
+                nanoPath = path
+                lastNanoTranscript = ""
+                pendingTranscript = ""
+                nanoWorker?.cancel()
+                nanoWorker = null
+            }
             if (mode == Mode.Hold && stage == HoldStage.HumanReady) {
                 restoreVolume(context)
             }
+            val merged = mergeOptions(incomingOptions, nanoOptions)
             _state.value = _state.value.copy(
                 available = true,
                 mode = mode,
                 holdStage = stage,
                 caption = caption,
-                options = options,
+                options = merged,
                 path = path,
                 reason = reason,
             )
+            if (mode == Mode.Ivr && transcript.length >= 16 && transcript != lastNanoTranscript) {
+                pendingApp = context.applicationContext
+                pendingNumber = activeNumber
+                pendingPath = path
+                pendingTranscript = transcript
+                if (inForeground) ensureNanoWorker()
+            }
+        }
+    }
+
+    /**
+     * Conflated worker: never cancels an in-flight EdgeTPU inference when partial STT words keep
+     * streaming every 200 ms. Instead waits briefly for a burst to settle (or runs every ~1.8 s
+     * during nonstop speech), lets Nano finish, and loops once more if newer text arrived.
+     */
+    private fun ensureNanoWorker() {
+        if (nanoWorker?.isActive == true) return
+        nanoWorker = scope.launch {
+            while (inForeground && _state.value.mode == Mode.Ivr) {
+                val target = pendingTranscript
+                val path = pendingPath
+                val number = pendingNumber
+                val app = pendingApp
+                if (app == null || target.length < 16 || target == lastNanoTranscript || path != _state.value.path) break
+
+                val sinceLast = android.os.SystemClock.elapsedRealtime() - lastNanoRunMs
+                val waitMs = if (lastNanoRunMs == 0L || sinceLast >= 1_800L) 650L else (1_800L - sinceLast).coerceAtLeast(650L)
+                delay(waitMs)
+
+                if (!inForeground || _state.value.mode != Mode.Ivr || _state.value.path != path) break
+                // Pick up the latest words that arrived during our brief settle delay
+                val snapshot = pendingTranscript
+                if (snapshot.length < 16 || snapshot == lastNanoTranscript) break
+                lastNanoTranscript = snapshot
+                lastNanoRunMs = android.os.SystemClock.elapsedRealtime()
+
+                val extracted = IvrNano.extract(snapshot)
+                if (extracted != null && extracted.isNotEmpty() && _state.value.mode == Mode.Ivr && _state.value.path == path) {
+                    nanoOptions = mergeOptions(nanoOptions, extracted)
+                    val merged = mergeOptions(_state.value.options, nanoOptions)
+                    _state.value = _state.value.copy(options = merged)
+                    savePolished(app, number, path, merged.filter { !it.cached })
+                }
+            }
+        }
+    }
+
+    private fun mergeOptions(base: List<Option>, polished: List<Option>): List<Option> {
+        if (polished.isEmpty()) return base
+        val byDigit = LinkedHashMap<Char, Option>()
+        // Drop cached placeholders once live Nano options arrive
+        base.filter { !it.cached }.forEach { byDigit[it.digit] = it }
+        polished.forEach { byDigit[it.digit] = it }
+        return byDigit.values.toList()
+    }
+
+    private fun savePolished(app: Context, number: String, path: String, options: List<Option>) {
+        if (number.isBlank() || options.isEmpty()) return
+        val json = JSONArray().apply {
+            options.forEach { put(JSONObject().put("d", it.digit.toString()).put("l", it.label)) }
+        }.toString()
+        thread(name = "assist-save") {
+            runCatching {
+                app.contentResolver.call(
+                    providerUri(), "assist_save", number,
+                    Bundle().apply { putString("path", path); putString("options", json) },
+                )
+            }
         }
     }
 
@@ -108,6 +213,14 @@ object CallAssistClient {
 
     fun startIvr(context: Context, number: String) {
         val app = context.applicationContext
+        activeNumber = number
+        nanoOptions = emptyList()
+        nanoPath = ""
+        lastNanoTranscript = ""
+        pendingTranscript = ""
+        lastNanoRunMs = 0L
+        nanoWorker?.cancel()
+        nanoWorker = null
         restoreVolume(app)
         _state.value = _state.value.copy(mode = Mode.Ivr, caption = "", options = emptyList(), path = "", reason = "")
         thread(name = "assist-start-ivr") {
@@ -156,6 +269,12 @@ object CallAssistClient {
 
     fun stop(context: Context) {
         val app = context.applicationContext
+        nanoWorker?.cancel()
+        nanoWorker = null
+        nanoOptions = emptyList()
+        lastNanoTranscript = ""
+        pendingTranscript = ""
+        lastNanoRunMs = 0L
         restoreVolume(app)
         val wasOn = _state.value.mode != Mode.Off
         _state.value = _state.value.copy(mode = Mode.Off, holdStage = HoldStage.Listening, caption = "", options = emptyList(), path = "", reason = "")

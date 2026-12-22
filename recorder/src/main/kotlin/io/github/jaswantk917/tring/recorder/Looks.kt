@@ -1,6 +1,14 @@
 package io.github.jaswantk917.tring.recorder
 
+import android.Manifest
+import android.content.ContentUris
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.provider.ContactsContract
+import android.util.LruCache
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -8,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
@@ -16,6 +25,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,7 +34,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -31,8 +46,41 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.sin
+
+/** Lightweight in-memory cache of contact thumbnail photos, zero extra dependencies. */
+internal object ContactPhotos {
+    private val cache = LruCache<Long, ImageBitmap>(64)
+    private val missing = ConcurrentHashMap.newKeySet<Long>()
+
+    fun peek(contactId: Long): ImageBitmap? = cache.get(contactId)
+
+    fun isKnownMissing(contactId: Long): Boolean = contactId in missing
+
+    suspend fun load(context: Context, contactId: Long): ImageBitmap? {
+        cache.get(contactId)?.let { return it }
+        if (contactId in missing) return null
+        if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+        val bitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val uri = ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, contactId)
+                ContactsContract.Contacts.openContactPhotoInputStream(context.contentResolver, uri, false)?.use { stream ->
+                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+        if (bitmap != null) {
+            cache.put(contactId, bitmap)
+        } else {
+            missing.add(contactId)
+        }
+        return bitmap
+    }
+}
 
 /** The shape of a call: taller where someone was talking. Pure, so it can be tested. */
 object Timeline {
@@ -52,9 +100,27 @@ object Timeline {
     }
 }
 
-/** A person's mark: their initial, or a figure for a bare number. */
+/** A person's mark: their contact photo in a circle if available, else a Cookie9Sided initial or figure. */
 @Composable
-internal fun Avatar(who: String, size: Dp, modifier: Modifier = Modifier) {
+internal fun Avatar(who: String, size: Dp, contactId: Long? = null, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val initialPhoto = remember(contactId) { contactId?.let(ContactPhotos::peek) }
+    val photo by produceState(initialPhoto, contactId) {
+        if (contactId == null) {
+            value = null
+        } else if (value == null && !ContactPhotos.isKnownMissing(contactId)) {
+            value = ContactPhotos.load(context, contactId)
+        }
+    }
+    if (photo != null) {
+        Image(
+            bitmap = photo!!,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.size(size).clip(CircleShape),
+        )
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     val (fill, ink) = when (abs(who.hashCode() % 3)) {
         0 -> scheme.primaryContainer to scheme.onPrimaryContainer

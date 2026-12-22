@@ -295,13 +295,12 @@ class PhotoCallScreenTest {
         val other = call(Phase.Ringing, null, "Bistro delivery").copy(number = "+918031731453", person = null)
         show(call(Phase.Active, warm()), others = listOf(other))
         snap("photo-second-call")
-        rule.onNodeWithText("Also calling").clearOfStatusBar()
+        rule.onNodeWithText("On call").clearOfStatusBar()
+        rule.onNodeWithText("Also calling").assertIsDisplayed()
         notCut("Decline", 1)
         notCut("Hold & answer", 1)
-        val answerBottom = rule.onNodeWithText("Hold & answer").getUnclippedBoundsInRoot().bottom
-        val activeTop = rule.onNodeWithText("Ravi Kumar").getUnclippedBoundsInRoot().top
-        assertTrue("waiting card ($answerBottom) overlaps active caller ($activeTop)", answerBottom < activeTop)
-        rule.onNodeWithContentDescription("End call").clearOfNavigationBar()
+        rule.onNodeWithText("Hold & answer").clearOfNavigationBar()
+        rule.onNodeWithText("End current & answer").assertIsDisplayed()
         // the call you're on is still going: nothing calls it on hold
         rule.onNodeWithText("On hold").assertDoesNotExist()
     }
@@ -311,11 +310,12 @@ class PhotoCallScreenTest {
         val other = stranger(Phase.Ringing, number = "+918031731453", guess = Guess("Probably Swiggy delivery", brands = listOf("Swiggy")))
         show(call(Phase.Active, warm()), others = listOf(other), dark = true, blur = true)
         snap("photo-second-call-dark-delivery")
-        rule.onNodeWithText("Also calling").clearOfStatusBar()
+        rule.onNodeWithText("On call").clearOfStatusBar()
+        rule.onNodeWithText("Also calling").assertIsDisplayed()
         rule.onNodeWithText("Probably Swiggy delivery").assertIsDisplayed()
         notCut("Decline", 1)
         notCut("Hold & answer", 1)
-        rule.onNodeWithContentDescription("End call").clearOfNavigationBar()
+        rule.onNodeWithText("Hold & answer").clearOfNavigationBar()
         rule.onNodeWithText("On hold").assertDoesNotExist()
     }
 
@@ -324,11 +324,12 @@ class PhotoCallScreenTest {
         val other = call(Phase.Ringing, blue(), name = "Priya Sharma").copy(number = "+919876500009")
         show(call(Phase.Active, warm()), others = listOf(other), width = 360.dp)
         snap("photo-second-call-360")
-        rule.onNodeWithText("Also calling").clearOfStatusBar()
-        notCut("Priya Sharma", 1)
+        rule.onNodeWithText("On call").clearOfStatusBar()
+        rule.onNodeWithText("Also calling").assertIsDisplayed()
+        notCut("Priya Sharma", 2)
         notCut("Decline", 1)
         notCut("Hold & answer", 1)
-        rule.onNodeWithContentDescription("End call").clearOfNavigationBar()
+        rule.onNodeWithText("Hold & answer").clearOfNavigationBar()
     }
 
     @Test
@@ -348,19 +349,24 @@ class PhotoCallScreenTest {
             available = true,
             mode = CallAssistClient.Mode.Ivr,
             path = "1",
-            caption = "Press 1 for prepaid balance, press 2 for data pack, press 9 to talk to an advisor",
+            caption = "Press 1 for prepaid balance, press 2 for data pack, press 3 for roaming, press 4 for plan activation, press 6 for JioTunes, press 9 to talk to an advisor",
             options = listOf(
                 CallAssistClient.Option('1', "Prepaid balance"),
-                CallAssistClient.Option('2', "Data pack"),
+                CallAssistClient.Option('2', "Account & vouchers"),
+                CallAssistClient.Option('3', "Data & roaming"),
+                CallAssistClient.Option('4', "Activate upcoming plan"),
+                CallAssistClient.Option('6', "JioTunes"),
                 CallAssistClient.Option('9', "Talk to agent"),
-                CallAssistClient.Option('*', "Repeat menu"),
             ),
         )
-        show(call(Phase.Active, warm(), name = "Airtel Care"), assist = assist, dark = true)
+        show(call(Phase.Active, warm(), name = "JioHelpline"), assist = assist, dark = true)
         snap("photo-ivr-menu-dark")
         rule.onNodeWithText("Phone menu").clearOfStatusBar()
         rule.onNodeWithText("Prepaid balance").assertIsDisplayed()
-        rule.onNodeWithText("Talk to agent").assertIsDisplayed()
+        // Even with 6 options + 2-line transcript, the menu card must stay strictly above the caller title
+        val captionBottom = rule.onNodeWithText("Press 1 for prepaid", substring = true).getUnclippedBoundsInRoot().bottom
+        val titleTop = rule.onNodeWithText("JioHelpline").getUnclippedBoundsInRoot().top
+        assertTrue("IVR menu ($captionBottom) overlaps caller block ($titleTop)", captionBottom < titleTop - 16.dp)
         rule.onNodeWithContentDescription("End call").clearOfNavigationBar()
     }
 

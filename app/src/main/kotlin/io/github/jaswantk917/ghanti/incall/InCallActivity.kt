@@ -70,6 +70,12 @@ class InCallActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         locked.value = keyguard.isKeyguardLocked
+        CallAssistClient.setForeground(true)
+    }
+
+    override fun onPause() {
+        CallAssistClient.setForeground(false)
+        super.onPause()
     }
 
     override fun onDestroy() {

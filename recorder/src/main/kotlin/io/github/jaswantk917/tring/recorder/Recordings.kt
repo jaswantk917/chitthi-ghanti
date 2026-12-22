@@ -23,9 +23,28 @@ object Recordings {
 
     fun get(context: Context, id: Long): Recording? = query(context, "${MediaStore.Audio.Media._ID} = ?", arrayOf(id.toString())).firstOrNull()
 
+    data class StorageStats(val count: Int, val bytes: Long)
+
     fun list(context: Context): List<Recording> = query(
         context, "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Audio.Media.IS_PENDING} = 0", arrayOf(folder() + "%"),
     )
+
+    fun storageStats(context: Context): StorageStats {
+        val projection = arrayOf(MediaStore.Audio.Media.SIZE)
+        val selection = "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Audio.Media.IS_PENDING} = 0"
+        val args = arrayOf(folder() + "%")
+        var count = 0
+        var bytes = 0L
+        runCatching {
+            context.contentResolver.query(collection, projection, selection, args, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    count++
+                    bytes += cursor.getLong(0).coerceAtLeast(0L)
+                }
+            }
+        }
+        return StorageStats(count, bytes)
+    }
 
     private fun query(context: Context, selection: String, args: Array<String>): List<Recording> {
         val projection = arrayOf(

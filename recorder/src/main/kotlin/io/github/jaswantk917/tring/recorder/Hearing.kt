@@ -3,6 +3,7 @@ package io.github.jaswantk917.tring.recorder
 import android.content.Context
 import android.content.Intent
 import android.media.AudioFormat
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -16,7 +17,11 @@ import android.util.Log
  * The phone's own speech recognition on the caller's audio, word by word. One segmented session
  * runs until the audio stops, handing over each stretch between pauses as it finishes.
  */
-class Hearing(private val context: Context, private val onWords: (String) -> Unit) {
+class Hearing(
+    private val context: Context,
+    private val keepAlive: Boolean = false,
+    private val onWords: (String) -> Unit,
+) {
     private val main = Handler(Looper.getMainLooper())
     private val pipe = ParcelFileDescriptor.createPipe()
     private val sink = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
@@ -28,7 +33,19 @@ class Hearing(private val context: Context, private val onWords: (String) -> Uni
     private val said = Said()
 
     fun start() {
-        recognizer = runCatching { SpeechRecognizer.createOnDeviceSpeechRecognizer(context) }.getOrNull() ?: return
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post(::startOnMain)
+        } else {
+            startOnMain()
+        }
+    }
+
+    private fun startOnMain() {
+        if (!open) return
+        recognizer = runCatching { SpeechRecognizer.createOnDeviceSpeechRecognizer(context) }
+            .onFailure { Log.w(TAG, "couldn't create on-device recognizer", it) }
+            .getOrNull() ?: return
+        Log.i(TAG, "on-device recognizer started")
         recognizer?.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) = Unit
             override fun onBeginningOfSpeech() {
@@ -38,10 +55,15 @@ class Hearing(private val context: Context, private val onWords: (String) -> Uni
             override fun onRmsChanged(rmsdB: Float) = Unit
             override fun onBufferReceived(buffer: ByteArray?) = Unit
             override fun onEndOfSpeech() = Unit
-            override fun onError(error: Int) { Log.i(TAG, "recognizer stopped: $error") }
+            override fun onError(error: Int) {
+                Log.i(TAG, "recognizer stopped: $error")
+                if (keepAlive && open) restart()
+            }
             override fun onResults(results: Bundle?) = finished(results)
             override fun onSegmentResults(segmentResults: Bundle) = finished(segmentResults)
-            override fun onEndOfSegmentedSession() = Unit
+            override fun onEndOfSegmentedSession() {
+                if (keepAlive && open) restart()
+            }
             override fun onPartialResults(partialResults: Bundle?) {
                 said.partial(words(partialResults))
                 tell()
@@ -60,7 +82,14 @@ class Hearing(private val context: Context, private val onWords: (String) -> Uni
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe[0])
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, Pcm.RATE),
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, Pcm.RATE)
+                .apply {
+                    // Android 14+ on-device auto-switch between Indian English and Hindi mid-call
+                    if (keepAlive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                        putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, arrayListOf("en-IN", "hi-IN"))
+                    }
+                },
         )
     }
 
@@ -84,6 +113,12 @@ class Hearing(private val context: Context, private val onWords: (String) -> Uni
         }
     }
 
+    private fun restart() {
+        runCatching { recognizer?.destroy() }
+        recognizer = null
+        main.postDelayed({ if (open) startOnMain() }, RESTART_MS)
+    }
+
     private fun finished(results: Bundle?) {
         said.finished(words(results))
         tell()
@@ -97,5 +132,6 @@ class Hearing(private val context: Context, private val onWords: (String) -> Uni
 
     private companion object {
         const val TAG = "Hearing"
+        const val RESTART_MS = 350L
     }
 }
