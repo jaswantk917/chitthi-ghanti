@@ -39,4 +39,14 @@ class CapSpotTest {
     @Test
     fun noRoomAboveTheHeadNoCap() =
         assertEquals(null, CapSpots.place(io.github.jaswantk917.ghanti.ui.incall.CapSpot(0.5f, 0.06f, 0.22f), 1000f, 1000f, 1000f, 1000f))
+
+    @Test
+    fun faceSpotMapsIntoCroppedSquareForDialingHalo() {
+        // Off-center face in a wide 1600x1000 photo cropped into a 1000x1000 square (300px cropped on each side)
+        val face = CapSpots.faceFrom(midX = 1000f, midY = 400f, eyes = 120f, w = 1600, h = 1000)
+        val placed = CapSpots.placeFace(face, w = 1600f, h = 1000f, side = 1000f)
+        assertEquals(700f, placed.x, 1f)
+        assertEquals(418f, placed.y, 1f)
+        assertEquals(162f, placed.radius, 1f)
+    }
 }

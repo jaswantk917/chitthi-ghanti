@@ -31,6 +31,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -78,6 +79,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,12 +90,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.blur.BlurRadiusSpec
 import androidx.compose.ui.graphics.blur.BlurStop
@@ -127,7 +131,9 @@ import io.github.jaswantk917.ghanti.ui.util.LocalBlur
 import io.github.jaswantk917.ghanti.ui.util.pressScale
 import io.github.jaswantk917.ghanti.ui.util.rememberHaptics
 import kotlin.math.min
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The photo page: the contact's own photo across the top (or, without one, a picture made for the
@@ -163,7 +169,8 @@ internal fun PhotoPage(
     val haptics = rememberHaptics()
     val ended = endedAt != null
     val speaker = audio?.route == CallAudioState.ROUTE_SPEAKER && !ended
-    val waiting = (call.phase == Phase.Ringing || call.phase == Phase.Dialing) && !ended
+    val dialing = call.phase == Phase.Dialing && !ended
+    val waiting = (call.phase == Phase.Ringing || dialing) && !ended
 
     // the page settles in: the photo eases back from a little close and the words rise into place on Material's
     // slow spatial spring (a full-screen move); both fade in on the slow effects spring, which doesn't overshoot
@@ -179,12 +186,22 @@ internal fun PhotoPage(
     LaunchedEffect(waiting) {
         if (waiting) {
             while (true) {
-                breath.animateTo(1.035f, tween(2400, easing = FastOutSlowInEasing))
-                breath.animateTo(1f, tween(2400, easing = FastOutSlowInEasing))
+                breath.animateTo(if (dialing) 1.045f else 1.035f, tween(if (dialing) 1_900 else 2_400, easing = FastOutSlowInEasing))
+                breath.animateTo(1f, tween(if (dialing) 1_900 else 2_400, easing = FastOutSlowInEasing))
             }
         } else {
             breath.animateTo(1f, motion.slowSpatialSpec())
         }
+    }
+    // brief luminous bloom when an outgoing call transitions from dialing to connected
+    var wasDialing by remember { mutableStateOf(dialing) }
+    val connectBloom = remember { Animatable(0f) }
+    LaunchedEffect(call.phase, ended) {
+        if (wasDialing && call.phase == Phase.Active && !ended) {
+            connectBloom.snapTo(1f)
+            connectBloom.animateTo(0f, tween(520, easing = FastOutSlowInEasing))
+        }
+        wasDialing = dialing
     }
     // on speaker the phone is away from your face, so the photo comes forward, as the classic face does
     val zoom by animateFloatAsState(if (speaker) 1.07f else 1f, motion.slowSpatialSpec(), label = "zoom")
@@ -193,13 +210,13 @@ internal fun PhotoPage(
     val assistActive = other == null && !ended && assist.mode != CallAssistClient.Mode.Off
     val holdReady = assistActive && assist.mode == CallAssistClient.Mode.Hold && assist.holdStage == CallAssistClient.HoldStage.HumanReady
     val dark = isSystemInDarkTheme()
-    // on hold or while another call rings over this one (or Hold for Me is watching), the photo softens;
-    // once the call ends it loses all colour
+    // on hold, dialing, or while another call/assist takes focus, the photo softens; once connected it blooms to full colour
     val colour by animateFloatAsState(
         when {
             ended -> 0f
             call.phase == Phase.Holding -> 0.3f
             incoming != null || assistActive -> 0.32f
+            dialing -> 0.76f
             else -> 1f
         },
         motion.slowEffectsSpec(), label = "colour",
@@ -256,6 +273,14 @@ internal fun PhotoPage(
                         {
                             Box {
                                 Hero(art, scale = zoom * breath.value * (1.06f - 0.06f * enter.value), colour = colour, alpha = shown.value.coerceIn(0f, 1f), moving = waiting, pageHeight = pageHeight, reach = { reach.intValue }, birthday = Birthdays.isToday(call.person?.birthday, LocalDate.now()))
+                                if (dialing || connectBloom.value > 0f) {
+                                    DialingAura(
+                                        art = art,
+                                        dialing = dialing,
+                                        bloom = connectBloom.value,
+                                        modifier = Modifier.matchParentSize(),
+                                    )
+                                }
                                 Box(Modifier.matchParentSize().graphicsLayer { alpha = dim }.background(scheme.surface))
                             }
                         },
@@ -750,6 +775,95 @@ private fun WaitingActionPill(
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
                 autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 16.sp, stepSize = 1.sp),
+            )
+        }
+    }
+}
+
+/**
+ * Luminous sonar waves radiating from the caller's detected face (via on-device [CapSpots.findFace])
+ * while an outgoing call waits to connect — falling back cleanly to a centered halo `(0.5, 0.42)`
+ * when no face is found or on made art. Drawn in a lightweight Canvas overlay so the blurred photo
+ * layer is never re-blurred per frame.
+ */
+@Composable
+private fun DialingAura(art: CallArt, dialing: Boolean, bloom: Float, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val dark = isSystemInDarkTheme()
+    val photo = (art as? CallArt.Photo)?.image
+    val face by produceState<FaceSpot?>(null, photo) {
+        value = photo?.let { img -> withContext(Dispatchers.Default) { CapSpots.findFace(img.asAndroidBitmap()) } }
+    }
+    val wave by rememberInfiniteTransition(label = "dialing-wave").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2_200, easing = LinearEasing)),
+        label = "wave",
+    )
+    val auraAlpha by animateFloatAsState(
+        if (dialing) 1f else 0f,
+        MaterialTheme.motionScheme.slowEffectsSpec(),
+        label = "dialing-aura-alpha",
+    )
+    val ringColor = scheme.primary
+    val glowColor = if (dark) scheme.primaryContainer else scheme.primary
+    Canvas(modifier) {
+        val side = size.width
+        val placed = if (face != null && photo != null) {
+            CapSpots.placeFace(face!!, photo.width.toFloat(), photo.height.toFloat(), side)
+        } else {
+            FacePlace(x = side * 0.5f, y = side * 0.42f, radius = side * 0.16f)
+        }
+        val center = Offset(placed.x, placed.y)
+        val baseRadius = placed.radius
+        val travel = side * 0.48f
+
+        if (auraAlpha > 0.01f) {
+            // Soft atmospheric radial sheen pulsing gently behind the waves
+            val breathe = 0.5f + 0.5f * kotlin.math.sin(wave * 2f * kotlin.math.PI.toFloat())
+            val glowRadius = baseRadius + travel * 0.95f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to glowColor.copy(alpha = (if (dark) 0.24f else 0.16f) * auraAlpha * (0.75f + 0.25f * breathe)),
+                    0.65f to glowColor.copy(alpha = (if (dark) 0.08f else 0.05f) * auraAlpha),
+                    1f to Color.Transparent,
+                    center = center,
+                    radius = glowRadius,
+                ),
+                radius = glowRadius,
+                center = center,
+            )
+
+            // Three staggered expanding sonar rings radiating outward from the face / center halo
+            for (i in 0 until 3) {
+                val p = (wave + i / 3f) % 1f
+                val eased = 1f - (1f - p) * (1f - p)
+                val radius = baseRadius + travel * eased
+                val fadeIn = (p / 0.14f).coerceIn(0f, 1f)
+                val fadeOut = (1f - p) * (1f - p)
+                val alpha = fadeIn * fadeOut * (if (dark) 0.62f else 0.52f) * auraAlpha
+                val strokeWidth = (3.5f - 1.8f * eased).dp.toPx()
+                drawCircle(
+                    color = ringColor.copy(alpha = alpha),
+                    radius = radius,
+                    center = center,
+                    style = Stroke(width = strokeWidth),
+                )
+            }
+        }
+
+        if (bloom > 0.01f) {
+            val radius = baseRadius + travel * (0.35f + 0.65f * (1f - bloom))
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to AnswerGreen.copy(alpha = 0.28f * bloom),
+                    0.6f to scheme.primary.copy(alpha = 0.16f * bloom),
+                    1f to Color.Transparent,
+                    center = center,
+                    radius = radius,
+                ),
+                radius = radius,
+                center = center,
             )
         }
     }

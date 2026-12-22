@@ -249,6 +249,22 @@ class PhotoCallScreenTest {
     }
 
     @Test
+    fun dialingShowsCallingAuraAndAnimatedPill() {
+        show(call(Phase.Dialing, warm()), blur = true)
+        snap("photo-dialing-light")
+        rule.onNodeWithText("Calling…").assertIsDisplayed().clearOfStatusBar()
+        rule.onNodeWithContentDescription("End call").assertHeightIsAtLeast(128.dp).clearOfNavigationBar()
+    }
+
+    @Test
+    fun dialingAtNightWithBlur() {
+        show(call(Phase.Dialing, blue(), name = "Priya Sharma"), dark = true, blur = true)
+        snap("photo-dialing-dark")
+        rule.onNodeWithText("Calling…").assertIsDisplayed().clearOfStatusBar()
+        rule.onNodeWithContentDescription("End call").assertHeightIsAtLeast(128.dp).clearOfNavigationBar()
+    }
+
+    @Test
     fun onSpeakerAndMutedThePillsSquareUp() {
         show(call(Phase.Active, warm()), audio = speakerMuted)
         snap("photo-speaker-muted")

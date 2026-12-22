@@ -130,3 +130,13 @@
   2. **Indian-accented `"press"` STT mishearing** (`IvrParser.kt`): Pixel 9's `SpeechRecognizer` consistently transcribed `"press 1"` as `"Chris 1"` / `"chrish 1"` / `"क्रिस वन"`. Added `chris|chrish|क्रिस` to `EN_FOR_PRESS` / `DEV_EN_FOR_PRESS` when immediately followed by a digit, plus `dabaen`/`टपाएँ`/`तबाएँ`/`स्टार्ट` variants.
   3. **Gemini Nano degenerate loops & literal `KEY` quirk** (`IvrNano.kt`): Greedy `temp=0, topK=1` with `0-9, *, #` in the prompt caused `1|Option … #|Option` loops; `KEY|...` caused literal `KEY|Balance`. Fixed with `temp=0.2f, topK=8`, explicit `<digit>` format rule, placeholder-label filter (`Option`, `Key`, `Menu`, etc.), and a batch circuit-breaker (discards any batch with >= 3 repeated labels or >= 3 ungrounded digits exceeding 50% of output).
   4. **Verified live on Pixel 9 EdgeTPU** (`verifyLiveGeminiNanoOnRealCapturedTranscripts`): 5/5 real transcripts passed with 0 hallucinations (`icici_en_hi_chrish` → `1:English, 2:Hindi`; `icici_main_menu` → `0:Block UPI ID, *:Check Application Status, 1:Bank Account, 2:Credit/Prepaid Card`; `jio_promo_no_menu` → `NONE`; `jio_menu_shorthand` → `1:Balance, 2:Data Packs, 3:Plan Activation, 6:JioTunes, 9:Customer Care`).
+
+
+## 12. Tring `1.58` — Face-Centered Photo-Mode Dialing Aura
+
+- **Symptom**: While placing an outgoing call (`Phase.Dialing`) in Photo mode, the screen looked nearly identical to an active call (quiet `"Calling…"` text + subtle 3.5% photo breath), making it hard to tell at a glance whether the call was still ringing or connected.
+- **Fix & why** (`app/.../ui/incall/CapSpot.kt`, `CapSpotTest.kt`, `PhotoPage.kt`, `PhotoCallScreenTest.kt`):
+  - Extended Tring's zero-dependency on-device `FaceDetector` helper (`CapSpots.findFace` + `CapSpots.placeFace`) to detect the caller's actual face center & halo radius inside the `ContentScale.Crop` square hero, falling back cleanly to a centered halo `(0.5, 0.42)` when no face is found or on made art.
+  - Added lightweight GPU `DialingAura` overlay above `Hero` (three staggered concentric sonar rings + soft breathing radial sheen radiating from the detected face/center halo, without re-blurring the photo layer).
+  - Softened photo saturation to `0.76f` while dialing and added a crisp `connectBloom` transition (`520 ms`) when `Phase.Dialing` becomes `Phase.Active`, while keeping the clean `"Calling…"` status text (no extra pill box).
+  - Verified on Realme in light & dark+blur modes plus unit tests for `CapSpots.placeFace`.
