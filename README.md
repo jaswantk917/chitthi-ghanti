@@ -7,6 +7,11 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/jaswantk917/chitthi-ghanti/releases/latest">GitHub APK</a> ·
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/jaswantk917/chitthi-ghanti">Get via Obtainium</a>
+</p>
+
+<p align="center">
   <img src="docs/screens/chitthi.jpg" width="200" alt="Chitthi: a bank code on top, bills, travel and payments tagged">&nbsp;
   <img src="docs/screens/ghanti.jpg" width="200" alt="Ghanti: Recents with a delivery on its way">&nbsp;
   <img src="docs/screens/call.jpg" width="200" alt="A call from a delivery rider">&nbsp;
@@ -79,6 +84,10 @@ Release builds are signed with the keystore named by the `CG_UPLOAD_KEYSTORE`, `
 Kotlin and Jetpack Compose, Material 3 Expressive. It began as two apps, [chitthi](https://github.com/jaswantk917/chitthi) and [ghanti](https://github.com/jaswantk917/ghanti).
 
 </details>
+
+## License
+
+Copyright © 2026 Jaswant. All Rights Reserved — source-available for transparency and personal use of official builds only. See [LICENSE](LICENSE).
 
 <br>
 

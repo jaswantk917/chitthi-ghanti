@@ -436,7 +436,7 @@ private fun WelcomeStep() {
             ) {
                 Icon(Icons.Rounded.Lock, null, tint = scheme.onSecondaryContainer, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("Open source · 100% offline", style = MaterialTheme.typography.labelMedium, color = scheme.onSecondaryContainer)
+                Text("Private · 100% offline", style = MaterialTheme.typography.labelMedium, color = scheme.onSecondaryContainer)
             }
             Spacer(Modifier.height(10.dp))
             Text(
@@ -447,7 +447,7 @@ private fun WelcomeStep() {
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "The open-source add-on for Tring — private call recording, live screening, and on-device call assist.",
+                "The private add-on for Tring — on-device call recording, live screening, and AI call assist.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -538,7 +538,7 @@ private fun InstallTringStep(
                 if (installed) {
                     "Tring is already on this phone. Record buttons, IVR menus, Hold for Me, and call screening connect automatically inside Tring's call screen."
                 } else {
-                    "Tring++ is the open-source add-on for Tring (Phone & SMS). Install Tring first — Tring++ unlocks call recording, live screening, and call assist that Play Store doesn't allow in the main app."
+                    "Tring++ is the companion add-on for Tring (Phone & SMS). Install Tring first — Tring++ unlocks call recording, live screening, and call assist that Play Store doesn't allow in the main app."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,

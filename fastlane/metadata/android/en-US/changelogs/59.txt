@@ -1,0 +1,4 @@
+• Brand-new Material 3 Expressive onboarding for Ghanti (with interactive Photo vs Classic call screen picker) and Chitthi
+• Cleaner 2-pill live call notification (Hang up + Speaker) with lit-up active state and live Muted/Speaker/Bluetooth status subtitle
+• Face-centered dialing sonar aura in Photo mode while connecting
+• Upgraded to stable Compose 2026.12.00 (Material 3 1.5.0)

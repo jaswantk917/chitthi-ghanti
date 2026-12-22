@@ -1,0 +1,22 @@
+Two everyday apps in one install: Chitthi for SMS and Ghanti for calls, each with its own icon on your home screen. Use either, or both.
+
+CHITTHI: MESSAGES THAT SORT THEMSELVES
+• OTPs, banks and deliveries up top. People in their own place. Promos out of the way.
+• The newest verification code waits at the top and can be copied with one tap.
+• Send later: hold Send to schedule a message for tonight, tomorrow morning, or any time.
+• On-device smart sorting and suggested replies on supported phones.
+
+GHANTI: CALLS THAT KNOW WHO'S CALLING
+• Unknown callers ring quietly while still showing up so nothing is missed.
+• Waiting for an order or a ride? Expected Swiggy, Blinkit, Zomato, Uber or courier calls ring through with caller context.
+• Repeat callers (twice in three minutes) always break through.
+• Full-bleed Photo call screens tinted to each contact's colours, face-centered dialing aura, and Classic mode.
+• Per-contact ignore schedules, in-call notes, keypad with T9 search, hold, mute, speaker, merge, and dual SIM support.
+
+BLOCKING FOR BOTH
+• System-level number blocking plus rules for 140 telemarketers, promotional senders, keywords, or regex. Saved contacts are never caught.
+
+PRIVATE BY DESIGN
+No account. No ads. No analytics. Your messages, calls, and contacts never leave your phone.
+
+Chitthi needs to be your default SMS app, and Ghanti your default phone app. Switch back anytime in Android Settings.
