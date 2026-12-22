@@ -1,6 +1,7 @@
 package io.github.jaswantk917.ghanti.ui.home
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -14,6 +15,7 @@ import io.github.jaswantk917.ghanti.data.HomeState
 import io.github.jaswantk917.ghanti.data.RecordChoice
 import io.github.jaswantk917.ghanti.incall.Recorder
 import io.github.jaswantk917.ghanti.ui.theme.GhantiTheme
+import io.github.jaswantk917.ghanti.ui.util.LocalBlur
 
 /**
  * Ghanti's card for a saved person, shown anywhere else (Chitthi): it reads the person, their calls and Tring's
@@ -42,6 +44,7 @@ fun CardFromState(contactId: Long, state: HomeState, actions: ContactCardActions
     val usual by prefs.usual.collectAsState()
     val whatsAppNumbers by prefs.whatsAppNumbers.collectAsState()
     val rules by prefs.recordRules.collectAsState()
+    val ignoreRules by prefs.ignoreRules.collectAsState()
     val hiddenFaces by prefs.hiddenFaces.collectAsState()
     val pictures by prefs.pictures.collectAsState()
     val hasRecorder = remember { Recorder.installed(context) }
@@ -52,14 +55,17 @@ fun CardFromState(contactId: Long, state: HomeState, actions: ContactCardActions
         return
     }
     GhantiTheme(settings.palette, settings.amoled) {
-        ContactCard(
-            contact, usual[contact.id], state.recents, whatsAppNumbers,
-            record = RecordChoice(rules, settings.autoRecord).takeIf { hasRecorder },
-            hiddenFaces = hiddenFaces,
-            actions = actions,
-            onDismiss = onDismiss,
-            picture = pictures[contact.id],
-            elsewhere = state.whatsAppCalls,
-        )
+        CompositionLocalProvider(LocalBlur provides settings.blur) {
+            ContactCard(
+                contact, usual[contact.id], state.recents, whatsAppNumbers,
+                record = RecordChoice(rules, settings.autoRecord).takeIf { hasRecorder },
+                hiddenFaces = hiddenFaces,
+                actions = actions,
+                onDismiss = onDismiss,
+                picture = pictures[contact.id],
+                elsewhere = state.whatsAppCalls,
+                ignoreRules = ignoreRules,
+            )
+        }
     }
 }

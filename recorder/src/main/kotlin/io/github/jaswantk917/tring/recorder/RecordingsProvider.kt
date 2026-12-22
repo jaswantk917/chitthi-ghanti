@@ -40,13 +40,30 @@ class RecordingsProvider : ContentProvider() {
     /** Tring, before a call rings: will you take this one? Only then does it stay quiet for it. */
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         checkCaller()
-        if (method == "silenced" && arg != null) return Bundle().also { Screening.keptQuiet(arg) }
-        if (method == "describe" && arg != null) {
-            return Bundle().also { Callers.describe(requireContext(), arg, extras?.getString("label").orEmpty(), extras?.getBoolean("confirmed") == true) }
+        val context = requireContext()
+        when (method) {
+            "silenced" -> if (arg != null) return Bundle().also { Screening.keptQuiet(arg) }
+            "describe" -> if (arg != null) {
+                return Bundle().also { Callers.describe(context, arg, extras?.getString("label").orEmpty(), extras?.getBoolean("confirmed") == true) }
+            }
+            "assist_status" -> return Bundle().apply { putBoolean("ready", CallAssist.ready(context)) }
+            "assist_start" -> {
+                val mode = extras?.getString("mode").orEmpty()
+                val started = CallAssist.start(context, mode, arg.orEmpty())
+                return Bundle().apply { putBoolean("started", started) }
+            }
+            "assist_stop" -> return Bundle().also { CallAssist.stop(context) }
+            "assist_tone" -> {
+                val digit = arg?.firstOrNull()
+                if (digit != null) CallAssist.onDigitPressed(context, digit)
+                return Bundle()
+            }
+            "screen" -> if (arg != null) {
+                val taking = Screening.expect(context, arg, extras?.getBoolean("stranger") == true)
+                return Bundle().apply { putBoolean("taking", taking) }
+            }
         }
-        if (method != "screen" || arg == null) return null
-        val taking = Screening.expect(requireContext(), arg, extras?.getBoolean("stranger") == true)
-        return Bundle().apply { putBoolean("taking", taking) }
+        return null
     }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {

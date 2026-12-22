@@ -42,6 +42,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -141,6 +142,7 @@ import androidx.graphics.shapes.RoundedPolygon
 import io.github.jaswantk917.ghanti.GhantiApp
 import io.github.jaswantk917.ghanti.data.CallStyle
 import io.github.jaswantk917.ghanti.data.MemoList
+import io.github.jaswantk917.ghanti.incall.CallAssistClient
 import io.github.jaswantk917.ghanti.incall.CallUi
 import io.github.jaswantk917.ghanti.incall.Calls
 import io.github.jaswantk917.ghanti.incall.Phase
@@ -182,6 +184,8 @@ fun InCallScreen(
     style: CallStyle = CallStyle.Classic,
     /** the phone is locked: answering and declining take a swipe, so a pocket can't do either */
     locked: Boolean = false,
+    /** active-call assistant override for UI tests; defaults to live [CallAssistClient.state] */
+    assistOverride: CallAssistClient.Ui? = null,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // the photo page needs the height for its square photo and the buttons under it
@@ -189,9 +193,9 @@ fun InCallScreen(
         when (val top = rememberCallArt(call, if (fits) style else CallStyle.Classic)) {
             // read as the call arrives, before this screen opens, so this lasts a frame or two at most
             ArtState.Pending -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface))
-            ArtState.Classic -> CallScreen(call, others, audio, endedAt, noting, onNoting, onAddCall, locked, art = null)
+            ArtState.Classic -> CallScreen(call, others, audio, endedAt, noting, onNoting, onAddCall, locked, art = null, assistOverride = assistOverride)
             is ArtState.Ready -> PhotoTheme(top.art.seed) {
-                CallScreen(call, others, audio, endedAt, noting, onNoting, onAddCall, locked, top.art)
+                CallScreen(call, others, audio, endedAt, noting, onNoting, onAddCall, locked, top.art, assistOverride = assistOverride)
             }
         }
     }
@@ -208,9 +212,13 @@ private fun CallScreen(
     onAddCall: () -> Unit,
     locked: Boolean,
     art: CallArt?,
+    assistOverride: CallAssistClient.Ui? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = rememberHaptics()
+    val context = LocalContext.current
+    val liveAssist by CallAssistClient.state.collectAsState()
+    val assist = assistOverride ?: liveAssist
     val memos by GhantiApp.instance.memos.all.collectAsState()
     val memo = remember(memos, call.number, call.createdAt) { MemoList.match(memos, call.number, call.createdAt) }
     val before = remember(memos, call.number, call.createdAt) { MemoList.previousLabel(memos, call.number, call.createdAt) }
@@ -228,6 +236,7 @@ private fun CallScreen(
     // notes are for a call that's happening or just happened, and the keypad needs the room
     val notable = ended || call.phase == Phase.Active || call.phase == Phase.Holding || call.phase == Phase.Dialing
     val canNote = !keypad && notable && !call.isConference
+    val canAssist = !ended && !keypad && call.phase == Phase.Active && !call.isConference && assist.available
     // back closes the keypad before it leaves the call screen
     BackHandler(enabled = keypad) { keypad = false }
     call.waitingTones?.let { waiting ->
@@ -265,6 +274,12 @@ private fun CallScreen(
             AnimatedVisibility(canNote, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
                 NoteEntry(memo?.note.orEmpty(), short = hinted, onClick = { haptics.play(Haptic.Tap); onNoting(true) })
             }
+            if (canAssist && assist.mode == CallAssistClient.Mode.Off) {
+                AssistEntryChips(
+                    onIvr = { CallAssistClient.startIvr(context, call.number) },
+                    onHold = { CallAssistClient.startHold(context, call.number) },
+                )
+            }
         }
     }
 
@@ -276,8 +291,13 @@ private fun CallScreen(
                 mode = modeOf(call, ended, keypad),
                 tones = tones,
                 hints = { hintsRow(Alignment.Start) },
+                assist = if (!ended && call.phase == Phase.Active) assist else CallAssistClient.Ui(),
+                onSelectIvr = { d -> tones += d; Calls.tone(call.call, d); CallAssistClient.onTone(context, d) },
+                onStartHold = { CallAssistClient.startHold(context, call.number) },
+                onReturnFromHold = { CallAssistClient.returnFromHold(context) },
+                onStopAssist = { CallAssistClient.stop(context) },
                 onKeypad = { keypad = it },
-                onTone = { c -> tones += c },
+                onTone = { c -> tones += c; CallAssistClient.onTone(context, c) },
                 onReplies = { replies = true },
                 onRoutes = { routes = true },
                 onAddCall = onAddCall,
@@ -307,6 +327,20 @@ private fun CallScreen(
             ) {
                 AnimatedVisibility(others.isNotEmpty() && !ended, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                     others.firstOrNull()?.let { OtherCall(it, Modifier.padding(top = 12.dp)) }
+                }
+                AnimatedVisibility(
+                    others.isEmpty() && !ended && call.phase == Phase.Active && assist.mode != CallAssistClient.Mode.Off,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    CallAssistCard(
+                        assist = assist,
+                        onSelectOption = { d -> tones += d; Calls.tone(call.call, d); CallAssistClient.onTone(context, d) },
+                        onSwitchToHold = { CallAssistClient.startHold(context, call.number) },
+                        onReturnFromHold = { CallAssistClient.returnFromHold(context) },
+                        onClose = { CallAssistClient.stop(context) },
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
                 }
                 // with a call on hold above, the end button was squeezed to a sliver on a Pixel 9
                 val gap by animateDpAsState(if (waiting) 12.dp else if (compact) 20.dp else 36.dp, label = "gap")
@@ -394,7 +428,7 @@ private fun CallScreen(
                     when (mode) {
                         Mode.Incoming -> Incoming(call, locked, onMessage = { replies = true })
                         Mode.Controls -> Controls(call, audio, others, onKeypad = { keypad = true }, onRoutes = { routes = true }, onAddCall = onAddCall)
-                        Mode.Keypad -> KeypadArea(call, onTone = { c -> tones += c }, onHide = { keypad = false })
+                        Mode.Keypad -> KeypadArea(call, onTone = { c -> tones += c; CallAssistClient.onTone(context, c) }, onHide = { keypad = false })
                         Mode.Sim -> SimChooser(call)
                         Mode.Ended -> if (LocalDropped.current) DroppedOffer(call) else Spacer(Modifier.height(1.dp))
                     }
@@ -1101,18 +1135,22 @@ internal fun OtherCall(other: CallUi, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val ringing = other.phase == Phase.Ringing
     val shape = RoundedCornerShape(32.dp)
+    val hint = other.outcome?.guess?.let { if (it.ride) AvatarHint.Ride else AvatarHint.Delivery } ?: AvatarHint.None
     Box(modifier.fillMaxWidth().clip(shape)) {
         // the card is lit, not the words on it: the light draws over this layer only
         Box(
             Modifier.matchParentSize()
                 .background(if (ringing) scheme.primaryContainer else scheme.surfaceContainerHigh)
-                .then(if (ringing) Modifier.spotlit(shape) else Modifier),
+                .then(
+                    if (ringing) Modifier.spotlit(shape, restingRim = scheme.primary.copy(alpha = 0.45f))
+                    else Modifier.border(1.dp, scheme.outlineVariant.copy(alpha = 0.45f), shape),
+                ),
         )
         Row(
             Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Avatar(other.person?.name, other.person?.photo, other.number, size = 40.dp, picture = other.person?.picture, birthday = Birthdays.isToday(other.person?.birthday, LocalDate.now()))
+            Avatar(other.person?.name, other.person?.photo, other.number, size = 40.dp, picture = other.person?.picture, birthday = Birthdays.isToday(other.person?.birthday, LocalDate.now()), hint = hint)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -1127,10 +1165,14 @@ internal fun OtherCall(other: CallUi, modifier: Modifier = Modifier) {
                 )
             }
             if (ringing) {
-                SmallRound(Icons.Rounded.CallEnd, DeclineRed) { haptics.play(Haptic.Delete); Calls.decline(other.call) }
+                val bob = rememberInfiniteTransition(label = "otherBob").animateFloat(0f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "otherBob")
+                SmallRound(Icons.Rounded.CallEnd, "Decline", DeclineRed) { haptics.play(Haptic.Delete); Calls.decline(other.call) }
                 Spacer(Modifier.width(8.dp))
                 // answering a second call puts the first on hold
-                SmallRound(Icons.Rounded.Call, AnswerGreen) { haptics.play(Haptic.Success); Calls.answer(other.call) }
+                SmallRound(
+                    Icons.Rounded.Call, "Answer", AnswerGreen,
+                    modifier = Modifier.graphicsLayer { translationY = -3.dp.toPx() * bob.value },
+                ) { haptics.play(Haptic.Success); Calls.answer(other.call) }
             } else if (other.phase == Phase.Holding) {
                 TextButton(onClick = { haptics.play(Haptic.Segment); Calls.swap() }) { Text("Swap") }
             }
@@ -1147,13 +1189,13 @@ internal fun otherLabel(other: CallUi) = when (other.phase) {
 }
 
 @Composable
-private fun SmallRound(icon: ImageVector, color: Color, onClick: () -> Unit) {
+private fun SmallRound(icon: ImageVector, label: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Box(
-        Modifier.size(48.dp).pressScale(interaction, 0.9f).clip(CircleShape).background(color)
+        modifier.size(48.dp).pressScale(interaction, 0.9f).clip(CircleShape).background(color)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, tint = Color.White, modifier = Modifier.size(24.dp)) }
+    ) { Icon(icon, label, tint = Color.White, modifier = Modifier.size(24.dp)) }
 }
 
 @Composable

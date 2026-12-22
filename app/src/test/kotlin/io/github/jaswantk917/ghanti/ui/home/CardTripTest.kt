@@ -5,6 +5,7 @@ import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.BroadcastFrameClock
 import kotlinx.coroutines.CoroutineScope
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.animation.core.Animatable
@@ -220,5 +221,72 @@ class CardTripTest {
             val jump = steps.zipWithNext { a, b -> abs(b - a) }.max()
             assertTrue("thrown at $fling its speed jumped $jump px a frame", jump < 12f)
         }
+    }
+
+    @Test
+    fun smallDragOrTinyBounceDoesNotTriggerFalling() {
+        val trip = trip()
+        trip.rested(0f)
+        // dragged only 50 px past rest and moved down on release: must not detach
+        trip.letGoAt = 50f
+        trip.offset = { 60f }
+        assertFalse("small drag must not count as falling", trip.falling())
+
+        // dragged 100 px past rest, but only moved 1 px down: must not detach
+        trip.letGoAt = 100f
+        trip.offset = { 101f }
+        assertFalse("sub-threshold jitter must not count as falling", trip.falling())
+
+        // dragged 100 px past rest and actively falling: counts as falling
+        trip.offset = { 104f }
+        assertTrue("real downward release counts as falling", trip.falling())
+    }
+
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Test
+    fun finishHomeRevealsFaceLingersAndStopsFlying() {
+        val trip = trip()
+        CardOrigin.leave(trip.key)
+        trip.card = { Drawn(inCard, radius = 84f) }
+        trip.rested(0f)
+        trip.leg = CardTrip.Leg.Landed
+        frames({}) {
+            trip.flyHome(MotionScheme.expressive().defaultSpatialSpec())
+            assertTrue("still flying before finishHome hands back", trip.flying())
+            assertFalse("not finished before finishHome", trip.isFinished())
+            trip.finishHome()
+        }
+        assertEquals("face is visible again", null, CardOrigin.away)
+        assertFalse("stopped flying after finishHome", trip.flying())
+        assertFalse("no longer lingering after finishHome", trip.lingering)
+        assertTrue("marked finished", trip.isFinished())
+    }
+
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Test
+    fun liveFaceTracksMovedOriginWhileFlyingHome() {
+        var moved = face
+        val trip = CardTrip("recent:9000000099", face) { moved }
+        trip.card = { Drawn(inCard, radius = 84f) }
+        trip.rested(0f)
+        trip.leg = CardTrip.Leg.Landed
+        val shifted = face.translate(0f, -240f)
+        frames({ moved = shifted }) {
+            trip.flyHome(MotionScheme.expressive().defaultSpatialSpec())
+        }
+        assertEquals(shifted, trip.rect())
+    }
+
+    @Test
+    fun lowResPhotoMedallionMorphsIntoExactBarCircle() {
+        val density = Density(3f)
+        val box = Rect(0f, 100f, 1080f, 940f)
+        val open = density.drawnMedallionInBar(0f, box)
+        val bar = density.drawnMedallionInBar(1f, box)
+        val fullBar = density.drawnInBar(1f, box)
+        assertTrue("medallion is circular and unshaded", open.round && open.shade == 0f && abs(open.box.width - open.box.height) < 0.5f)
+        assertEquals("bar circle diameter matches full-photo bar avatar", 120f, bar.box.width, 0.5f)
+        assertEquals("bar circle center X matches full-photo bar avatar", fullBar.box.center.x, bar.box.center.x, 0.5f)
+        assertEquals("bar circle center Y matches full-photo bar avatar", fullBar.box.center.y, bar.box.center.y, 0.5f)
     }
 }

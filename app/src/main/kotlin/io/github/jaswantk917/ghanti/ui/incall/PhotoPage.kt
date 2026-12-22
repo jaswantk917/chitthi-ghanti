@@ -13,6 +13,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -36,6 +37,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,13 +57,18 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.DeliveryDining
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.LocalTaxi
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
@@ -87,6 +94,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.blur.BlurRadiusSpec
 import androidx.compose.ui.graphics.blur.BlurStop
 import androidx.compose.ui.graphics.graphicsLayer
@@ -105,9 +113,12 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
+import io.github.jaswantk917.ghanti.incall.CallAssistClient
 import io.github.jaswantk917.ghanti.incall.CallUi
 import io.github.jaswantk917.ghanti.incall.Calls
 import io.github.jaswantk917.ghanti.incall.Phase
+import io.github.jaswantk917.ghanti.ui.components.Avatar
+import io.github.jaswantk917.ghanti.ui.components.AvatarHint
 import io.github.jaswantk917.ghanti.ui.components.pressMorph
 import io.github.jaswantk917.ghanti.ui.util.Haptic
 import io.github.jaswantk917.ghanti.ui.util.LocalBlur
@@ -133,6 +144,11 @@ internal fun PhotoPage(
     mode: Mode,
     tones: String,
     hints: @Composable () -> Unit,
+    assist: CallAssistClient.Ui = CallAssistClient.Ui(),
+    onSelectIvr: (Char) -> Unit = {},
+    onStartHold: () -> Unit = {},
+    onReturnFromHold: () -> Unit = {},
+    onStopAssist: () -> Unit = {},
     onKeypad: (Boolean) -> Unit,
     onTone: (Char) -> Unit,
     onReplies: () -> Unit,
@@ -170,18 +186,36 @@ internal fun PhotoPage(
     }
     // on speaker the phone is away from your face, so the photo comes forward, as the classic face does
     val zoom by animateFloatAsState(if (speaker) 1.07f else 1f, motion.slowSpatialSpec(), label = "zoom")
-    // on hold the photo keeps a little colour; once the call ends it has none
+    val other = others.firstOrNull()
+    val incoming = other?.takeIf { it.phase == Phase.Ringing && !ended }
+    val assistActive = other == null && !ended && assist.mode != CallAssistClient.Mode.Off
+    val holdReady = assistActive && assist.mode == CallAssistClient.Mode.Hold && assist.holdStage == CallAssistClient.HoldStage.HumanReady
+    val dark = isSystemInDarkTheme()
+    // on hold or while another call rings over this one (or Hold for Me is watching), the photo softens;
+    // once the call ends it loses all colour
     val colour by animateFloatAsState(
         when {
             ended -> 0f
             call.phase == Phase.Holding -> 0.3f
+            incoming != null || assistActive -> 0.32f
             else -> 1f
         },
         motion.slowEffectsSpec(), label = "colour",
     )
 
-    // a call ringing over this one: the lights go down on this page, and up on the new caller's card
-    val dim by animateFloatAsState(if (others.any { it.phase == Phase.Ringing } && !ended) 0.5f else 0f, motion.slowEffectsSpec(), label = "dim")
+    // a call ringing over this one or Hold for Me alerting: dim the active page so the card owns focus
+    val dim by animateFloatAsState(
+        when {
+            incoming != null || holdReady -> if (dark) 0.78f else 0.72f
+            assistActive -> if (dark) 0.56f else 0.52f
+            else -> 0f
+        },
+        motion.slowEffectsSpec(), label = "dim",
+    )
+    val focusAlpha by animateFloatAsState(
+        if (incoming != null || holdReady) 0.52f else 1f,
+        motion.slowEffectsSpec(), label = "focus",
+    )
 
     // how far down the photo the page's bottom is: it changes as the words climb, and only the veil follows it
     val reach = remember { mutableIntStateOf(0) }
@@ -204,7 +238,7 @@ internal fun PhotoPage(
                             .navigationBarsPadding()
                             .padding(horizontal = 24.dp)
                             .graphicsLayer {
-                                alpha = shown.value.coerceIn(0f, 1f)
+                                alpha = shown.value.coerceIn(0f, 1f) * focusAlpha
                                 translationY = (1f - enter.value) * 28.dp.toPx()
                             },
                     ) {
@@ -302,15 +336,262 @@ internal fun PhotoPage(
                 content.place(0, top)
             }
         }
-        // a second call shows over the photo, under the status bar
+        // a second call shows over the photo, under the status bar: a full spotlight card while it's
+        // ringing so it's unmistakable over any photo, and a calm pill once it's waiting on hold
+        var lastOther by remember { mutableStateOf(other) }
+        if (other != null) lastOther = other
         AnimatedVisibility(
-            others.isNotEmpty() && !ended,
+            other != null && !ended,
             modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 16.dp, vertical = 12.dp),
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
+            enter = slideInVertically(motion.defaultSpatialSpec()) { -it / 2 } + fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f),
+            exit = slideOutVertically(motion.fastSpatialSpec()) { -it / 2 } + fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
         ) {
-            others.firstOrNull()?.let { OtherCall(it) }
+            lastOther?.let { shown ->
+                AnimatedContent(
+                    targetState = shown.phase == Phase.Ringing,
+                    transitionSpec = {
+                        (fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.95f)) togetherWith
+                            (fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.95f))
+                    },
+                    label = "other-call-style",
+                ) { ringing ->
+                    if (ringing) {
+                        WaitingCallCard(shown, canHoldCurrent = call.phase == Phase.Active && call.canHold)
+                    } else {
+                        OtherCall(shown)
+                    }
+                }
+            }
         }
+        // active-call assistant (IVR menu or Hold for Me) sits over the upper photo when no second call is waiting
+        AnimatedVisibility(
+            assistActive,
+            modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 16.dp, vertical = 12.dp),
+            enter = slideInVertically(motion.defaultSpatialSpec()) { -it / 2 } + fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f),
+            exit = slideOutVertically(motion.fastSpatialSpec()) { -it / 2 } + fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
+        ) {
+            CallAssistCard(
+                assist = assist,
+                onSelectOption = onSelectIvr,
+                onSwitchToHold = onStartHold,
+                onReturnFromHold = onReturnFromHold,
+                onClose = onStopAssist,
+            )
+        }
+    }
+}
+
+/**
+ * A second call ringing while you're on the photo page: a high-contrast card over the dimmed photo
+ * with a pulsing "Also calling" badge, ringed avatar, caller details, and full Decline / Hold & answer
+ * buttons so call waiting is unmistakable at a glance.
+ */
+@Composable
+private fun WaitingCallCard(other: CallUi, canHoldCurrent: Boolean) {
+    val haptics = rememberHaptics()
+    val scheme = MaterialTheme.colorScheme
+    val dark = isSystemInDarkTheme()
+    val shape = RoundedCornerShape(28.dp)
+    val accent = if (dark) Color(0xFF7BE89A) else AnswerGreen
+    val accentInk = if (dark) Color(0xFF9DF2B0) else Color(0xFF136F2E)
+    val cardSurface = if (dark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest
+    val guess = other.outcome?.guess
+    val hint = guess?.let { if (it.ride) AvatarHint.Ride else AvatarHint.Delivery } ?: AvatarHint.None
+    val pulse = rememberInfiniteTransition(label = "waiting-pulse").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(1_500, easing = LinearEasing)), label = "ring",
+    )
+
+    Box(Modifier.fillMaxWidth().clip(shape)) {
+        // the spotlight and luminous rim paint onto the card shell only, never washing out words or buttons
+        Box(
+            Modifier.matchParentSize()
+                .background(cardSurface)
+                .background(
+                    Brush.verticalGradient(
+                        0f to AnswerGreen.copy(alpha = if (dark) 0.16f else 0.08f),
+                        0.55f to Color.Transparent,
+                    ),
+                )
+                .spotlit(
+                    shape = shape,
+                    beam = if (dark) Color(0xFFA8F0B8) else AnswerGreen,
+                    restingRim = AnswerGreen.copy(alpha = if (dark) 0.68f else 0.58f),
+                ),
+        )
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(AnswerGreen.copy(alpha = if (dark) 0.22f else 0.13f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(12.dp).drawBehind {
+                            val p = pulse.value
+                            drawCircle(accent.copy(alpha = 0.5f * (1f - p)), radius = size.minDimension * (0.28f + 0.34f * p))
+                            drawCircle(accent, radius = size.minDimension * 0.28f)
+                        },
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text("Also calling", style = MaterialTheme.typography.labelLarge, color = accentInk, maxLines = 1)
+                }
+                if (other.silenced) {
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(scheme.surfaceContainerHigh)
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.NotificationsOff, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Silent", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(60.dp).drawBehind {
+                        val p = pulse.value
+                        drawCircle(
+                            color = accent.copy(alpha = 0.45f * (1f - p)),
+                            radius = size.minDimension * (0.43f + 0.12f * p),
+                            style = Stroke(width = 2.dp.toPx()),
+                        )
+                    },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Avatar(
+                        name = other.person?.name,
+                        photo = other.person?.photo,
+                        seed = other.number,
+                        size = 52.dp,
+                        picture = other.person?.picture,
+                        birthday = Birthdays.isToday(other.person?.birthday, LocalDate.now()),
+                        hint = hint,
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    val numberTitle = other.title.isNumber()
+                    Text(
+                        other.title,
+                        style = MaterialTheme.typography.headlineSmallEmphasized,
+                        color = scheme.onSurface,
+                        maxLines = if (numberTitle) 1 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        autoSize = if (numberTitle) TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 24.sp, stepSize = 1.sp) else null,
+                    )
+                    if (guess != null) {
+                        Spacer(Modifier.height(3.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                when {
+                                    guess.confident -> Icons.Rounded.Verified
+                                    guess.ride -> Icons.Rounded.LocalTaxi
+                                    else -> Icons.Rounded.DeliveryDining
+                                },
+                                contentDescription = null,
+                                tint = accentInk,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                guess.title + (guess.detail?.let { " · $it" } ?: ""),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = accentInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    } else {
+                        val sub = when {
+                            other.person != null || other.networkName != null -> other.number.takeIf { it.isNotBlank() }
+                            other.number.isNotBlank() -> "Not in your contacts"
+                            else -> null
+                        }
+                        if (sub != null) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                sub,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.StartEllipsis,
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                WaitingActionPill(
+                    icon = Icons.Rounded.CallEnd,
+                    label = "Decline",
+                    container = DeclineRed,
+                    bob = false,
+                    modifier = Modifier.weight(0.86f),
+                ) { haptics.play(Haptic.Delete); Calls.decline(other.call) }
+                WaitingActionPill(
+                    icon = Icons.Rounded.Call,
+                    label = if (canHoldCurrent) "Hold & answer" else "Answer",
+                    container = AnswerGreen,
+                    bob = true,
+                    modifier = Modifier.weight(1.14f),
+                ) { haptics.play(Haptic.Success); Calls.answer(other.call) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WaitingActionPill(
+    icon: ImageVector,
+    label: String,
+    container: Color,
+    bob: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val nudge = if (bob) {
+        rememberInfiniteTransition(label = "waiting-bob").animateFloat(0f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "bob").value
+    } else 0f
+    Row(
+        modifier
+            .height(52.dp)
+            .pressScale(interaction, 0.95f)
+            .clip(CircleShape)
+            .background(container)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(20.dp).graphicsLayer {
+                translationY = -2.dp.toPx() * nudge
+                val s = 1f + 0.06f * nudge
+                scaleX = s
+                scaleY = s
+            },
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.titleSmall,
+            color = Color.White,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 15.sp, stepSize = 1.sp),
+        )
     }
 }
 

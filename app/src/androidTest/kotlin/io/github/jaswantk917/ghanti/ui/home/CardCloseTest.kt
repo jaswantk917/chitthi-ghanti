@@ -144,6 +144,14 @@ class CardCloseTest {
         goesHome(frames("high"))
     }
 
+    @Test fun lowResPhotoFliesCleanlyInAndBack() {
+        show(top = 520.dp, watch = "small-in", lowRes = true)
+        rest()
+        shot("small-open")
+        pressBack()
+        goesHome(frames("small-back"))
+    }
+
     @Test fun noBrightLineAsItShrinksIntoTheBar() {
         show(top = 520.dp)
         rest()
@@ -247,9 +255,9 @@ class CardCloseTest {
         return abs(d.x * (at.y - a.y) - d.y * (at.x - a.x)) / d.getDistance()
     }
 
-    private fun show(top: Dp, watch: String? = null) {
-        val photo = io.github.jaswantk917.ghanti.ui.incall.Picks.savePhoto(rule.activity, asha.id, madeUpBitmap())
-        val face = madeUpBitmap().asImageBitmap()
+    private fun show(top: Dp, watch: String? = null, lowRes: Boolean = false) {
+        val photo = io.github.jaswantk917.ghanti.ui.incall.Picks.savePhoto(rule.activity, asha.id, madeUpBitmap(if (lowRes) 240 else 720))
+        val face = madeUpBitmap(if (lowRes) 240 else 720).asImageBitmap()
         rule.runOnUiThread {
             rule.activity.setShowWhenLocked(true); rule.activity.setTurnScreenOn(true)
             // these run long, a frame at a time: the screen stays on for them (this window only, not the phone's setting)
@@ -309,15 +317,16 @@ class CardCloseTest {
     }
 
     /** colour bands and a round "head"; white at its foot, where a bright line along its edge would show most */
-    private fun madeUpBitmap(): Bitmap {
-        val bitmap = Bitmap.createBitmap(720, 720, Bitmap.Config.ARGB_8888)
+    private fun madeUpBitmap(size: Int = 720): Bitmap {
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val s = size / 720f
         android.graphics.Canvas(bitmap).apply {
             val paint = android.graphics.Paint()
             listOf(0xFF2E6F95.toInt(), 0xFF5FA8D3.toInt(), 0xFFF4A259.toInt(), 0xFFF5F5F5.toInt()).forEachIndexed { i, c ->
-                paint.color = c; drawRect(0f, i * 180f, 720f, (i + 1) * 180f, paint)
+                paint.color = c; drawRect(0f, i * 180f * s, size.toFloat(), (i + 1) * 180f * s, paint)
             }
-            paint.color = 0xFFF2D0A9.toInt(); drawCircle(360f, 300f, 150f, paint)
-            paint.color = 0xFF3D2B1F.toInt(); drawCircle(305f, 280f, 16f, paint); drawCircle(415f, 280f, 16f, paint)
+            paint.color = 0xFFF2D0A9.toInt(); drawCircle(360f * s, 300f * s, 150f * s, paint)
+            paint.color = 0xFF3D2B1F.toInt(); drawCircle(305f * s, 280f * s, 16f * s, paint); drawCircle(415f * s, 280f * s, 16f * s, paint)
         }
         return bitmap
     }

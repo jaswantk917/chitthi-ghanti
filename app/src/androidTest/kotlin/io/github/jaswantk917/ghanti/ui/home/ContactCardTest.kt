@@ -53,6 +53,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasContentDescription
 import io.github.jaswantk917.ghanti.data.CallEntry
 import io.github.jaswantk917.ghanti.data.Contact
+import io.github.jaswantk917.ghanti.data.IgnoreRule
+import io.github.jaswantk917.ghanti.data.IgnoreRules
 import io.github.jaswantk917.ghanti.data.Kind
 import io.github.jaswantk917.ghanti.data.PhoneNumber
 import io.github.jaswantk917.ghanti.data.RecentRow
@@ -486,6 +488,50 @@ class ContactCardTest {
         // only the recorded call has a player
         assertEquals(1, rule.onAllNodesWithContentDescription("Play recording").fetchSemanticsNodes().size)
         snap("contact-card-recording")
+    }
+
+    @Test
+    fun callsCanBeIgnoredAlwaysOrOnASchedule() {
+        var rules by mutableStateOf<Map<String, IgnoreRule>>(emptyMap())
+        val ignoring = object : ContactCardActions by actions {
+            override fun setIgnoreRule(numbers: List<String>, rule: IgnoreRule?) {
+                val keys = numbers.map { it.filter(Char::isDigit).takeLast(10) }
+                rules = if (rule == null) rules - keys.toSet() else rules + keys.associateWith { rule }
+            }
+        }
+        rule.runOnUiThread { rule.activity.setShowWhenLocked(true); rule.activity.setTurnScreenOn(true) }
+        rule.setContent {
+            GhantiTheme(amoled = false) {
+                ContactCard(asha, null, recents, emptySet(), record = null, hiddenFaces = emptySet(), actions = ignoring, onDismiss = {}, ignoreRules = rules)
+            }
+        }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1_500)
+        rule.waitForIdle()
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Ignore their calls"))
+        rule.onNodeWithText("Their calls ring as usual").assertIsDisplayed()
+        // Always
+        rule.onNodeWithText("Always").performClick()
+        rule.mainClock.advanceTimeBy(600)
+        rule.waitForIdle()
+        rule.onNodeWithText("Always rings without a sound").assertIsDisplayed()
+        rule.onNodeWithText("Quiet now").assertIsDisplayed()
+        snap("contact-card-ignore-always")
+        // Schedule -> Work hours preset -> All day
+        rule.onNodeWithText("Schedule").performClick()
+        rule.mainClock.advanceTimeBy(600)
+        rule.waitForIdle()
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Suggest above Recents"))
+        rule.onNodeWithText("Work hours").performClick()
+        rule.mainClock.advanceTimeBy(600)
+        rule.waitForIdle()
+        rule.onNodeWithText("Weekdays · 9 am – 6 pm").assertIsDisplayed()
+        snap("contact-card-ignore-schedule")
+        rule.onNodeWithText("All day").performClick()
+        rule.mainClock.advanceTimeBy(600)
+        rule.waitForIdle()
+        rule.onNodeWithText("Weekdays · all day").assertIsDisplayed()
+        assertEquals(IgnoreRule.Schedule(IgnoreRules.WEEKDAYS, allDay = true, startMin = 9 * 60, endMin = 18 * 60), rules["9000000004"])
     }
 
     /** the whole screen as it is: the card is its own window over the test's */

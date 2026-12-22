@@ -47,6 +47,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.jaswantk917.ghanti.data.CallStyle
 import io.github.jaswantk917.ghanti.data.Person
+import io.github.jaswantk917.ghanti.incall.CallAssistClient
 import io.github.jaswantk917.ghanti.incall.CallUi
 import io.github.jaswantk917.ghanti.incall.Phase
 import io.github.jaswantk917.ghanti.screen.Outcome
@@ -117,6 +118,7 @@ class PhotoCallScreenTest {
         width: Dp? = null,
         style: CallStyle = CallStyle.Photo,
         blur: Boolean = false,
+        assist: CallAssistClient.Ui? = null,
     ) {
         rule.runOnUiThread {
             // the phone may lock mid-run; the test screen shows over it and keeps the screen on while it's up
@@ -135,7 +137,7 @@ class PhotoCallScreenTest {
                 GhantiTheme(amoled = false) {
                     CompositionLocalProvider(LocalBlur provides blur) {
                         Box(if (width != null) Modifier.requiredWidth(width) else Modifier) {
-                            InCallScreen(call, others, audio, endedAt, noting = false, onNoting = {}, onAddCall = {}, style = style, locked = locked)
+                            InCallScreen(call, others, audio, endedAt, noting = false, onNoting = {}, onAddCall = {}, style = style, locked = locked, assistOverride = assist)
                         }
                     }
                 }
@@ -294,9 +296,87 @@ class PhotoCallScreenTest {
         show(call(Phase.Active, warm()), others = listOf(other))
         snap("photo-second-call")
         rule.onNodeWithText("Also calling").clearOfStatusBar()
+        notCut("Decline", 1)
+        notCut("Hold & answer", 1)
+        val answerBottom = rule.onNodeWithText("Hold & answer").getUnclippedBoundsInRoot().bottom
+        val activeTop = rule.onNodeWithText("Ravi Kumar").getUnclippedBoundsInRoot().top
+        assertTrue("waiting card ($answerBottom) overlaps active caller ($activeTop)", answerBottom < activeTop)
         rule.onNodeWithContentDescription("End call").clearOfNavigationBar()
         // the call you're on is still going: nothing calls it on hold
         rule.onNodeWithText("On hold").assertDoesNotExist()
+    }
+
+    @Test
+    fun aSecondCallAtNightWithADeliveryGuess() {
+        val other = stranger(Phase.Ringing, number = "+918031731453", guess = Guess("Probably Swiggy delivery", brands = listOf("Swiggy")))
+        show(call(Phase.Active, warm()), others = listOf(other), dark = true, blur = true)
+        snap("photo-second-call-dark-delivery")
+        rule.onNodeWithText("Also calling").clearOfStatusBar()
+        rule.onNodeWithText("Probably Swiggy delivery").assertIsDisplayed()
+        notCut("Decline", 1)
+        notCut("Hold & answer", 1)
+        rule.onNodeWithContentDescription("End call").clearOfNavigationBar()
+        rule.onNodeWithText("On hold").assertDoesNotExist()
+    }
+
+    @Test
+    fun aSecondCallFromASavedContactOnANarrowPhone() {
+        val other = call(Phase.Ringing, blue(), name = "Priya Sharma").copy(number = "+919876500009")
+        show(call(Phase.Active, warm()), others = listOf(other), width = 360.dp)
+        snap("photo-second-call-360")
+        rule.onNodeWithText("Also calling").clearOfStatusBar()
+        notCut("Priya Sharma", 1)
+        notCut("Decline", 1)
+        notCut("Hold & answer", 1)
+        rule.onNodeWithContentDescription("End call").clearOfNavigationBar()
+    }
+
+    @Test
+    fun aHeldSecondCallStaysACalmPill() {
+        val held = call(Phase.Holding, blue(), name = "Priya Sharma").copy(number = "+919876500009")
+        show(call(Phase.Active, warm()), others = listOf(held), dark = true)
+        snap("photo-second-call-held-dark")
+        rule.onNodeWithText("On hold").clearOfStatusBar()
+        rule.onNodeWithText("Swap").assertIsDisplayed()
+        rule.onNodeWithText("Hold & answer").assertDoesNotExist()
+        rule.onNodeWithContentDescription("End call").clearOfNavigationBar()
+    }
+
+    @Test
+    fun ivrMenuShowsLiveOptionsOverThePhoto() {
+        val assist = CallAssistClient.Ui(
+            available = true,
+            mode = CallAssistClient.Mode.Ivr,
+            path = "1",
+            caption = "Press 1 for prepaid balance, press 2 for data pack, press 9 to talk to an advisor",
+            options = listOf(
+                CallAssistClient.Option('1', "Prepaid balance"),
+                CallAssistClient.Option('2', "Data pack"),
+                CallAssistClient.Option('9', "Talk to agent"),
+                CallAssistClient.Option('*', "Repeat menu"),
+            ),
+        )
+        show(call(Phase.Active, warm(), name = "Airtel Care"), assist = assist, dark = true)
+        snap("photo-ivr-menu-dark")
+        rule.onNodeWithText("Phone menu").clearOfStatusBar()
+        rule.onNodeWithText("Prepaid balance").assertIsDisplayed()
+        rule.onNodeWithText("Talk to agent").assertIsDisplayed()
+        rule.onNodeWithContentDescription("End call").clearOfNavigationBar()
+    }
+
+    @Test
+    fun holdForMeLightsUpWhenAHumanPicksUp() {
+        val assist = CallAssistClient.Ui(
+            available = true,
+            mode = CallAssistClient.Mode.Hold,
+            holdStage = CallAssistClient.HoldStage.HumanReady,
+            caption = "Hello, thank you for calling HDFC Bank, my name is Priya, how may I help you?",
+        )
+        show(call(Phase.Active, warm(), name = "HDFC Bank"), assist = assist, dark = false)
+        snap("photo-hold-human-ready")
+        rule.onNodeWithText("Someone's on the line").clearOfStatusBar()
+        rule.onNodeWithText("Return to call").assertIsDisplayed()
+        rule.onNodeWithContentDescription("End call").clearOfNavigationBar()
     }
 
     @Test

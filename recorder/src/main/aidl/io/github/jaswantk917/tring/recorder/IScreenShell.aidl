@@ -12,4 +12,6 @@ interface IScreenShell {
     void speak(in ParcelFileDescriptor pcm) = 5;
     void stopAudio() = 6;
     boolean audioReady() = 7;
+    ParcelFileDescriptor tapDownlink() = 8;
+    void stopDownlink() = 9;
 }

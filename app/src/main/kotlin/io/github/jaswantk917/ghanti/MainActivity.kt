@@ -42,6 +42,7 @@ import androidx.lifecycle.lifecycleScope
 import io.github.jaswantk917.block.BlockedActivity
 import io.github.jaswantk917.block.SystemBlocks
 import io.github.jaswantk917.ghanti.data.AutoRecord
+import io.github.jaswantk917.ghanti.data.IgnoreRule
 import io.github.jaswantk917.ghanti.data.RecordRule
 import io.github.jaswantk917.ghanti.data.RecordChoice
 import io.github.jaswantk917.ghanti.data.FullPhotos
@@ -228,6 +229,7 @@ class MainActivity : ComponentActivity() {
                 override fun setPicture(contactId: Long, key: String?) = app.prefs.setPicture(contactId, key)
                 override fun setUsual(contactId: Long, number: String?) = app.prefs.setUsual(contactId, number)
                 override fun setRecordRule(numbers: List<String>, rule: RecordRule?) = app.prefs.setRecordRule(numbers, rule)
+                override fun setIgnoreRule(numbers: List<String>, rule: IgnoreRule?) = app.prefs.setIgnoreRule(numbers, rule)
                 override fun hideFace(number: String, hidden: Boolean) = app.prefs.setFaceHidden(number, hidden)
                 override fun saveMemo(number: String, at: Long, label: String?, note: String) = app.memos.save(number, at, label, note)
                 override fun delete(row: RecentRow) {
@@ -291,6 +293,7 @@ class MainActivity : ComponentActivity() {
         imeis?.let { found -> ImeiSheet(found, onCopy = actions::copy, onDismiss = { imeis = null }) }
         SaveNumberChoice(saving, onTap = { haptics.play(Haptic.Tap) }, onClose = { saving = null })
         val whatsAppNumbers by app.prefs.whatsAppNumbers.collectAsState()
+        val ignoreRules by app.prefs.ignoreRules.collectAsState()
         card?.let { id ->
             val contact = state.contacts.firstOrNull { it.id == id }
             if (contact == null) {
@@ -305,6 +308,7 @@ class MainActivity : ComponentActivity() {
                     onDismiss = { card = null },
                     picture = app.prefs.pictures.value[contact.id],
                     elsewhere = state.whatsAppCalls,
+                    ignoreRules = ignoreRules,
                 )
             }
         }

@@ -85,6 +85,32 @@ class Summarizer {
         }
     }
 
+    /** cleans IVR voice-menu prompts into short button labels (digit|Label per line); null if unavailable */
+    suspend fun ivrOptions(transcript: String): List<IvrParser.Option>? {
+        val raw = generate(
+            system = """
+                Extract phone menu options from the automated voice transcript (English, Hindi or Hinglish).
+                Output one option per line as: DIGIT|Short 2-4 word label in English.
+                Valid digits: 0-9, *, #. Example:
+                1|Prepaid
+                2|Postpaid
+                9|Talk to agent
+                *|Repeat menu
+                Only include options explicitly spoken. Output NONE if there are no menu options. No preamble.
+            """.trimIndent(),
+            prompt = transcript.take(900),
+            maxTokens = 120,
+        ) ?: return null
+        if (raw.equals("NONE", ignoreCase = true)) return emptyList()
+        return raw.lines().mapNotNull { line ->
+            val parts = line.split('|', limit = 2)
+            if (parts.size != 2) return@mapNotNull null
+            val digit = IvrParser.toDigit(parts[0]) ?: return@mapNotNull null
+            val label = IvrParser.tidyLabel(parts[1])
+            if (label.length < 2) null else IvrParser.Option(digit, label)
+        }
+    }
+
     private suspend fun generate(system: String, prompt: String, maxTokens: Int): String? = try {
         busy.withLock {
             val options: GenerateContentRequest.Builder.() -> Unit = {

@@ -58,21 +58,25 @@ import kotlin.math.roundToInt
  * as the card comes up, and shrinks back into it as the card goes, so it's one picture moving, never two.
  */
 object CardOrigin {
+    internal class Origin(val key: String, val rect: Rect, val coordinates: LayoutCoordinates?) {
+        fun liveRect(): Rect = coordinates?.takeIf { it.isAttached }?.screenRect() ?: rect
+    }
+
     /** the face whose picture is out in the card just now; it stays unseen meanwhile */
     var away by mutableStateOf<String?>(null)
         private set
-    private var pending: Pair<String, Rect>? = null
+    private var pending: Origin? = null
     private var at = 0L
 
     /** a face was tapped to open its card; [key] names that face so it can step aside while its picture is away */
     fun start(key: String, face: LayoutCoordinates?) {
         if (face == null || !face.isAttached) return
-        pending = key to face.screenRect()
+        pending = Origin(key, face.screenRect(), face)
         at = SystemClock.uptimeMillis()
     }
 
     /** the face the card being opened came from, if it came from one just now; each tap opens one card */
-    internal fun take(): Pair<String, Rect>? {
+    internal fun take(): Origin? {
         val p = pending?.takeIf { SystemClock.uptimeMillis() - at < 1_500 }
         pending = null
         return p
@@ -102,7 +106,7 @@ internal fun LayoutCoordinates.screenRect(): Rect {
  * card's own slide, which goes on creeping for a while after the card's left the screen.
  */
 @Stable
-internal class CardTrip(val key: String, val face: Rect) {
+internal class CardTrip(val key: String, val face: Rect, private val liveFace: (() -> Rect)? = null) {
     enum class Leg { Out, Landed, Home }
 
     /** on the way in: 0 where it set off from (the face, at first), 1 in the card */
@@ -123,10 +127,19 @@ internal class CardTrip(val key: String, val face: Rect) {
     /** the face, as the picture is drawn there: round, none of the card's fade */
     val faceShape = Drawn(face, radius = face.minDimension / 2f, shade = 0f, round = true)
 
+    private fun targetFace(): Drawn {
+        val r = liveFace?.invoke() ?: return faceShape
+        return Drawn(r, radius = r.minDimension / 2f, shade = 0f, round = true)
+    }
+
     /** where it set off from on the way in, and where it left the card on the way home */
     private var from = faceShape
     private var left: Drawn? = null
     private var flights = 0
+
+    /** finished flying home and handed back to the real face */
+    var landedHome by mutableStateOf(false)
+        private set
 
     /**
      * In on the card's own spring, made to settle rather than snap the last bit of the way, then the card's picture
@@ -162,6 +175,8 @@ internal class CardTrip(val key: String, val face: Rect) {
         // on its way already (held a moment, then let go on down again), it carries on as it was going
         var along = home.velocity
         var off = Offset(driftX.velocity, driftY.velocity)
+        landedHome = false
+        lingering = false
         if (leg != Leg.Home) {
             flights++
             left = shape()
@@ -178,6 +193,21 @@ internal class CardTrip(val key: String, val face: Rect) {
             launch { driftX.animateTo(0f, spec, initialVelocity = off.x) }
             launch { driftY.animateTo(0f, spec, initialVelocity = off.y) }
             home.animateTo(0f, spec.landing(), initialVelocity = along)
+        }
+    }
+
+    /** reveals the real face underneath; waits until [sheetGone] before hiding the flying copy so a closing sheet never covers the face */
+    suspend fun finishHome(sheetGone: () -> Boolean = { true }) {
+        val mine = flights
+        CardOrigin.back(key)
+        snapshotFlow { sheetGone() || flights != mine || leg != Leg.Home }.first { it }
+        if (flights != mine || leg != Leg.Home) return
+        lingering = true
+        landedHome = true
+        try {
+            repeat(3) { withFrameNanos { } }
+        } finally {
+            lingering = false
         }
     }
 
@@ -220,13 +250,16 @@ internal class CardTrip(val key: String, val face: Rect) {
     /** how far down the card was as a finger let it go; NaN once it's come to rest again, or while it's held */
     var letGoAt by mutableFloatStateOf(Float.NaN)
 
-    /** let go of part way down and going on down: the card's on its way out, as Back would send it */
-    fun falling(): Boolean = !letGoAt.isNaN() && offset() > letGoAt + 1f
+    /** let go of well past rest and moving down: the card's on its way out, not a small drag bouncing back up */
+    fun falling(): Boolean = !letGoAt.isNaN() && !rest.isNaN() && offset() > letGoAt + 2f && (offset() - rest) > 80f
 
     /** Caught on its way down and pulled back up: from wherever the picture is now, back into the card. */
     suspend fun flyBack(spec: FiniteAnimationSpec<Float>) {
         if (leg != Leg.Home) return
         from = shape()
+        landedHome = false
+        lingering = false
+        letGoAt = Float.NaN
         home.stop()
         driftX.snapTo(0f)
         driftY.snapTo(0f)
@@ -237,6 +270,9 @@ internal class CardTrip(val key: String, val face: Rect) {
 
     /** whether it's home: landed on the face on its way out */
     fun isHome(): Boolean = leg == Leg.Home && !home.isRunning && home.value <= 0f && !driftX.isRunning && !driftY.isRunning
+
+    /** whether it's home and finished lingering over the face */
+    fun isFinished(): Boolean = landedHome && !lingering
 
     /** the card's big picture, where it lands; it moves as the card slides, and the picture follows it */
     var photo: LayoutCoordinates? = null
@@ -305,7 +341,7 @@ internal class CardTrip(val key: String, val face: Rect) {
     fun flying(): Boolean = when (leg) {
         Leg.Out -> open() || p.isRunning
         Leg.Landed -> false
-        Leg.Home -> true
+        Leg.Home -> !landedHome
     }
 
     /** the card's own picture as it's drawn just now; none before it's laid out */
@@ -342,11 +378,11 @@ internal class CardTrip(val key: String, val face: Rect) {
 
     /** where the picture is, and the part of it that shows: the round face at one end, the card's picture as drawn at the other */
     fun shape(): Drawn {
-        val card = card() ?: return if (leg == Leg.Home) between(faceShape, left ?: from, home.value).moved(drift()) else from
+        val card = card() ?: return if (leg == Leg.Home) between(targetFace(), left ?: from, home.value).moved(drift()) else from
         return when (leg) {
             Leg.Out -> between(from, card.moved(aimFor(toRest())), p.value)
             Leg.Landed -> card
-            Leg.Home -> between(faceShape, left ?: card, home.value).moved(drift())
+            Leg.Home -> between(targetFace(), left ?: card, home.value).moved(drift())
         }
     }
 
@@ -383,7 +419,7 @@ internal class Drawn(val box: Rect, val insetX: Float = 0f, val insetY: Float = 
  * the card, still sliding up, doesn't cut it off; gone once it's landed.
  */
 @Composable
-internal fun TripPicture(trip: CardTrip, art: CallArt) {
+internal fun TripPicture(trip: CardTrip, art: CallArt, leaveOrigin: Boolean = true) {
     val page = MaterialTheme.colorScheme.surface
     Popup(
         popupPositionProvider = TopLeft,
@@ -395,11 +431,14 @@ internal fun TripPicture(trip: CardTrip, art: CallArt) {
         ),
     ) {
         var origin by remember { mutableStateOf<Offset?>(null) }
-        // the face steps aside once its picture is up over it, not before, so there's never a gap
-        LaunchedEffect(Unit) {
-            withFrameNanos {}
-            withFrameNanos {}
-            CardOrigin.leave(trip.key)
+        // the face steps aside once its picture is up over it, not before, so there's never a gap.
+        // a handoff popup mounted on dismiss must never re-hide a face that's already come back
+        if (leaveOrigin) {
+            LaunchedEffect(Unit) {
+                withFrameNanos {}
+                withFrameNanos {}
+                if (trip.leg != CardTrip.Leg.Home || !trip.isHome()) CardOrigin.leave(trip.key)
+            }
         }
         Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.localToScreen(Offset.Zero) }) {
             val at = origin ?: return@Box
@@ -435,16 +474,16 @@ internal fun TripPicture(trip: CardTrip, art: CallArt) {
                         compositingStrategy = CompositingStrategy.Offscreen
                     },
             ) {
-                if (art is CallArt.Photo) {
-                    Image(art.image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                } else {
-                    MadeTop(art, scale = 1f, colour = 1f, moving = false)
+                when (art) {
+                    is CallArt.Photo -> Image(art.image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    is CallArt.Small -> Image(art.image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    else -> MadeTop(art, scale = 1f, colour = 1f, moving = false)
                 }
                 // the card picture's foot, fading into the card, comes with it
                 Box(
                     Modifier.fillMaxSize()
                         .graphicsLayer { alpha = trip.shape().shade }
-                        .background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to page.copy(alpha = 0.9f))),
+                        .background(Brush.verticalGradient(0.45f to Color.Transparent, 0.82f to page.copy(alpha = 0.72f), 1f to page)),
                 )
             }
         }

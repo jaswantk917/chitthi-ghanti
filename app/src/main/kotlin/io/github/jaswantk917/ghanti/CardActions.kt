@@ -13,6 +13,7 @@ import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import io.github.jaswantk917.ghanti.data.IgnoreRule
 import io.github.jaswantk917.ghanti.data.RecordRule
 import io.github.jaswantk917.ghanti.data.WhatsApp
 import io.github.jaswantk917.ghanti.ui.home.ContactCardActions
@@ -54,6 +55,7 @@ open class CardActions(private val activity: ComponentActivity, private val onLe
 
     override fun setCallOnWhatsApp(numbers: List<String>, on: Boolean) = prefs.setCallOnWhatsApp(numbers, on)
     override fun setRecordRule(numbers: List<String>, rule: RecordRule?) = prefs.setRecordRule(numbers, rule)
+    override fun setIgnoreRule(numbers: List<String>, rule: IgnoreRule?) = prefs.setIgnoreRule(numbers, rule)
     override fun hideFace(number: String, hidden: Boolean) = prefs.setFaceHidden(number, hidden)
     override fun setPicture(contactId: Long, key: String?) = prefs.setPicture(contactId, key)
 }

@@ -1,5 +1,7 @@
 package io.github.jaswantk917.ghanti.ui.home
 
+import android.os.Build
+import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.heading
@@ -68,7 +70,29 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.border
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
+import io.github.jaswantk917.ghanti.data.IgnoreRule
+import io.github.jaswantk917.ghanti.data.IgnoreRules
+import io.github.jaswantk917.ghanti.ui.components.springPick
+import java.time.DayOfWeek
+import java.time.format.TextStyle
 import io.github.jaswantk917.ghanti.ui.util.clockTime
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CallEnd
@@ -81,6 +105,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyColumn
 import android.content.ContentUris
 import android.net.Uri
@@ -107,11 +132,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Chat
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Face
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.WifiCalling3
 import androidx.compose.material3.Icon
@@ -119,7 +148,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -156,7 +184,9 @@ import io.github.jaswantk917.ghanti.data.RecordRule
 import io.github.jaswantk917.ghanti.ui.components.SpringSegments
 import io.github.jaswantk917.ghanti.ui.incall.PhotoTheme
 import io.github.jaswantk917.ghanti.ui.util.Haptic
+import io.github.jaswantk917.ghanti.ui.util.LocalBlur
 import io.github.jaswantk917.ghanti.ui.util.dayLabel
+import io.github.jaswantk917.ghanti.ui.util.edgeBlur
 import io.github.jaswantk917.ghanti.ui.util.pressScale
 import io.github.jaswantk917.ghanti.ui.util.rememberHaptics
 import kotlinx.coroutines.Dispatchers
@@ -180,6 +210,8 @@ interface ContactCardActions {
     fun setCallOnWhatsApp(numbers: List<String>, on: Boolean)
     /** null: their calls follow the setting again */
     fun setRecordRule(numbers: List<String>, rule: RecordRule?)
+    /** null: their calls ring as usual again */
+    fun setIgnoreRule(numbers: List<String>, rule: IgnoreRule?) {}
     fun hideFace(number: String, hidden: Boolean)
     /** what they show with no photo: a Picks key, or null for their initial */
     fun setPicture(contactId: Long, key: String?) {}
@@ -218,6 +250,8 @@ fun ContactCard(
     elsewhere: List<CallEntry> = emptyList(),
     /** your last few texts with them */
     texts: (Context, List<String>) -> List<CardText> = CardTexts::load,
+    /** per-person call ignore rules, keyed by last 10 digits */
+    ignoreRules: Map<String, IgnoreRule> = emptyMap(),
 ) {
     val context = LocalContext.current
     // the face you tapped to open this, if you did: its picture grows into the card's top
@@ -254,8 +288,11 @@ fun ContactCard(
         else -> Picks.art(pick, contact.name)
     } ?: CallArt.Letter(contact.name.firstOrNull { it.isLetter() }?.uppercase(), ArtColors.forName(contact.name))
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val trip = remember(contact.id) { origin?.let { CardTrip(it.first, it.second) } }
+    val trip = remember(contact.id) { origin?.let { CardTrip(it.key, it.rect, it::liveRect) } }
     val motion = MaterialTheme.motionScheme
+    val going = rememberCoroutineScope()
+    var sheetUp by remember { mutableStateOf(true) }
+    var flownOut by remember { mutableStateOf(false) }
     if (trip != null) {
         trip.offset = { runCatching { sheet.requireOffset() }.getOrDefault(Float.NaN) }
         trip.near = with(LocalDensity.current) { 14.dp.toPx() }
@@ -274,9 +311,9 @@ fun ContactCard(
                     trip.rested(now)
                 }
         }
-        // let go of, where its picture is each frame, for how fast it's going if it goes
+        // let go of, where its picture is each frame of the sheet's own slide, for how fast it's going if it goes
         LaunchedEffect(trip) {
-            snapshotFlow { !trip.letGoAt.isNaN() && trip.leg != CardTrip.Leg.Home }.collectLatest { on ->
+            snapshotFlow { !trip.letGoAt.isNaN() && !trip.held && trip.leg != CardTrip.Leg.Home }.collectLatest { on ->
                 trip.unsample()
                 if (on) while (true) withFrameNanos { trip.sample(it) }
             }
@@ -287,14 +324,21 @@ fun ContactCard(
             snapshotFlow { sheet.targetValue }.first { it == SheetValue.Expanded }
             // let go of part way down, it's going once it goes on down: the sheet says it's closing only once it's past
             // half way, by when the card's well on its way
-            snapshotFlow { (!trip.held && (sheet.targetValue == SheetValue.Hidden || trip.falling())) to trip.held }.collectLatest { (going, held) ->
+            snapshotFlow {
+                val closing = sheet.targetValue == SheetValue.Hidden
+                val dismiss = closing || (!trip.held && trip.falling())
+                // once committed to Hidden or the sheet is already closing, a stray brush must not freeze the flight
+                dismiss to (trip.held && !closing && sheetUp)
+            }.collectLatest { (dismiss, held) ->
                 if (held) return@collectLatest
-                if (going) {
-                    // let go of on its way down, it sets off as fast as the finger left it; if the card's thrown back
-                    // up instead, it turns and goes back in with it
-                    val thrown = if (trip.letGoAt.isNaN()) Offset.Zero else trip.speed(coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f)
-                    trip.flyHome(motion.defaultSpatialSpec(), thrown, if (trip.letGoAt.isNaN()) Offset.Zero else trip.lead())
-                    CardOrigin.back(trip.key)
+                if (dismiss) {
+                    // let go of on its way down, it sets off as fast as the sheet was moving (capped so an extreme flick
+                    // never shoots the photo off the bottom of the screen); left already captures this frame's position
+                    val raw = if (trip.letGoAt.isNaN()) Offset.Zero else trip.speed(coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f)
+                    val speed = raw.getDistance()
+                    val thrown = if (speed > 9_000f) raw * (9_000f / speed) else raw
+                    trip.flyHome(motion.defaultSpatialSpec(), thrown, Offset.Zero)
+                    trip.finishHome(sheetGone = { !sheetUp })
                 } else if (trip.leg == CardTrip.Leg.Home) {
                     CardOrigin.leave(trip.key)
                     trip.flyBack(motion.defaultSpatialSpec())
@@ -305,37 +349,52 @@ fun ContactCard(
     }
     // the card's gone once its picture is home. The sheet's off the screen before then, and its window would still
     // take every touch, so the list behind couldn't scroll: it goes at once, and the picture flies on in a window of
-    // its own over the list. That one's up a few frames before the sheet's goes, right on the picture in the sheet,
-    // so the picture is never missing for a frame
-    val going = rememberCoroutineScope()
-    var sheetUp by remember { mutableStateOf(true) }
-    var flownOut by remember { mutableStateOf(false) }
+    // its own over the list. Only mounted if the photo is still mid-flight, and never re-hiding the face
     PhotoTheme(art.seed) {
         if (sheetUp) ModalBottomSheet(
             onDismissRequest = {
-                if (trip == null || trip.leg != CardTrip.Leg.Home) onDismiss()
-                else going.launch {
-                    flownOut = true
-                    repeat(3) { withFrameNanos { } }
-                    sheetUp = false
-                    withTimeoutOrNull(3_000) { snapshotFlow { trip.isHome() }.first { it } }
+                if (trip == null || trip.isFinished()) {
                     onDismiss()
+                } else going.launch {
+                    if (trip.leg != CardTrip.Leg.Home) {
+                        if (trip.card() == null) {
+                            onDismiss()
+                            return@launch
+                        }
+                        flownOut = true
+                        repeat(2) { withFrameNanos { } }
+                        sheetUp = false
+                        trip.flyHome(motion.defaultSpatialSpec())
+                        trip.finishHome()
+                        onDismiss()
+                    } else if (trip.isHome()) {
+                        // already landed on the face and CardOrigin.back() has revealed the real face behind the sheet
+                        onDismiss()
+                    } else {
+                        flownOut = true
+                        repeat(2) { withFrameNanos { } }
+                        sheetUp = false
+                        withTimeoutOrNull(3_000) { snapshotFlow { trip.isFinished() }.first { it } }
+                        onDismiss()
+                    }
                 }
             },
             sheetState = sheet,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
             dragHandle = null,
         ) {
             Card(
-                contact, usual, ready, art, recents, elsewhere, callOnWhatsApp, record, hiddenFaces, actions,
+                contact, usual, ready, art, recents, elsewhere, callOnWhatsApp, record, hiddenFaces, ignoreRules, actions,
                 // someone with a sharp photo of their own needs no other
                 pick = if (ownSharp) NO_PICKING else pick,
                 onPick = { key -> pick = key; actions.setPicture(contact.id, key) },
                 trip = trip,
             )
-            trip?.let { TripPicture(it, art) }
+            trip?.let { TripPicture(it, art, leaveOrigin = true) }
         }
-        if (flownOut) trip?.let { TripPicture(it, art) }
+        if (flownOut) trip?.let { TripPicture(it, art, leaveOrigin = false) }
     }
 }
 
@@ -350,6 +409,7 @@ private fun Card(
     callOnWhatsApp: Set<String>,
     record: RecordChoice?,
     hiddenFaces: Set<String>,
+    ignoreRules: Map<String, IgnoreRule>,
     actions: ContactCardActions,
     pick: String?,
     onPick: (String?) -> Unit,
@@ -439,7 +499,10 @@ private fun Card(
                 while (true) {
                     val down = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
                     if (down && !trip.held) trip.letGoAt = Float.NaN
-                    if (!down && trip.held) trip.letGoAt = trip.offset()
+                    if (!down && trip.held) {
+                        val now = trip.offset()
+                        trip.letGoAt = if (!trip.rest.isNaN() && !now.isNaN() && now > trip.rest + 8f) now else Float.NaN
+                    }
                     trip.held = down
                 }
             }
@@ -447,7 +510,16 @@ private fun Card(
     ) {
     // the name is laid out narrow enough that, shrunk into the bar, it ends before the bar's buttons
     val nameWidth = minOf(maxWidth - 48.dp, (maxWidth - BAR_NAME_X - BAR_ACTIONS) / small)
-    LazyColumn(Modifier.fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = bottom), flingBehavior = fling) {
+    val blur = LocalBlur.current
+    LazyColumn(
+        Modifier.fillMaxWidth().edgeBlur(
+            top = { (HEADER + 14.dp) * ((collapse() - 0.7f) / 0.3f).coerceIn(0f, 1f) },
+            bottom = bottom,
+        ),
+        state = list,
+        contentPadding = PaddingValues(bottom = bottom),
+        flingBehavior = fling,
+    ) {
         // room for the picture, drawn over the list so it can shrink up into the bar
         item(key = "bloom") { Spacer(Modifier.fillMaxWidth().height(BLOOM_HEIGHT)) }
         item(key = "card") { Column(
@@ -462,41 +534,92 @@ private fun Card(
                 contact.name, style = nameStyle, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.width(nameWidth).alpha(0f).semantics { heading() },
             )
-            Spacer(Modifier.height(6.dp))
-            contact.birthday?.let { birthday ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (Birthdays.isToday(birthday, today)) {
-                        BirthdayCake(size = 22.dp)
-                        Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.height(8.dp))
+            val ignoreRule = IgnoreRules.ruleFor(ignoreRules, numbers)
+            val activeIgnore = ignoreRule?.takeIf { it.isActive(System.currentTimeMillis()) }
+            if (contact.birthday != null || activeIgnore != null) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    contact.birthday?.let { birthday ->
+                        Row(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(scheme.tertiaryContainer)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (Birthdays.isToday(birthday, today)) {
+                                BirthdayCake(size = 20.dp)
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(CardLines.birthday(birthday, today), style = MaterialTheme.typography.labelLarge, color = scheme.onTertiaryContainer)
+                        }
                     }
-                    Text(CardLines.birthday(birthday, today), style = MaterialTheme.typography.titleSmall, color = scheme.tertiary)
+                    activeIgnore?.let { active ->
+                        Row(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(scheme.secondaryContainer)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.NotificationsOff, null, tint = scheme.onSecondaryContainer, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(IgnoreRules.activeBadge(active), style = MaterialTheme.typography.labelLarge, color = scheme.onSecondaryContainer)
+                        }
+                    }
                 }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(8.dp))
             }
-            if (talk != null) Text(talk, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
-            if (best != null) Text(best, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
-            Spacer(Modifier.height(20.dp))
+            if (talk != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.History, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(talk, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                }
+            }
+            if (best != null) {
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Schedule, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(best, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.height(18.dp))
 
             if (number != null) {
                 val voice = look.whatsApp?.voice
                 val chat = look.whatsApp?.chat
-                Row(
-                    Modifier.onGloballyPositioned { val r = it.boundsInRoot(); callTop = r.top; callHeight = r.height.coerceAtLeast(1f) },
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Way(Icons.Rounded.Call, "Call", strong = true, tall = true, index = 0) { haptics.play(Haptic.Send); actions.phoneCall(number) }
-                    if (voice != null) Way(Icons.Rounded.WifiCalling3, "WhatsApp call", strong = false, tall = true, index = 1) { haptics.play(Haptic.Send); actions.whatsApp(voice) }
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Way(Icons.Rounded.Sms, "Text", strong = false, tall = false, index = 2) { haptics.play(Haptic.Tap); actions.message(number) }
-                    if (chat != null) Way(Icons.Rounded.Chat, "WhatsApp chat", strong = false, tall = false, index = 3) { haptics.play(Haptic.Tap); actions.whatsApp(chat) }
+                if (voice != null || chat != null) {
+                    Row(
+                        Modifier.onGloballyPositioned { val r = it.boundsInRoot(); callTop = r.top; callHeight = r.height.coerceAtLeast(1f) },
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Way(Icons.Rounded.Call, "Call", strong = true, tall = true, index = 0) { haptics.play(Haptic.Send); actions.phoneCall(number) }
+                        if (voice != null) Way(Icons.Rounded.WifiCalling3, "WhatsApp call", strong = false, tall = true, index = 1) { haptics.play(Haptic.Send); actions.whatsApp(voice) }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Way(Icons.Rounded.Sms, "Text", strong = false, tall = false, index = 2, subtle = true) { haptics.play(Haptic.Tap); actions.message(number) }
+                        if (chat != null) Way(Icons.Rounded.Chat, "WhatsApp chat", strong = false, tall = false, index = 3, subtle = true) { haptics.play(Haptic.Tap); actions.whatsApp(chat) }
+                    }
+                } else {
+                    Row(
+                        Modifier.onGloballyPositioned { val r = it.boundsInRoot(); callTop = r.top; callHeight = r.height.coerceAtLeast(1f) },
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Way(Icons.Rounded.Call, "Call", strong = true, tall = true, index = 0, weight = 1.35f) { haptics.play(Haptic.Send); actions.phoneCall(number) }
+                        Way(Icons.Rounded.Sms, "Text", strong = false, tall = true, index = 1, weight = 1f) { haptics.play(Haptic.Tap); actions.message(number) }
+                    }
                 }
             }
 
-            // more than one number: each is a row; a tap calls that one, a long press copies it
+            // numbers: each is a clean card row; tap calls, copy button or long press copies
             if (contact.numbers.size > 1) {
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(16.dp))
                 Group(contact.numbers.map { n -> { shape: RoundedCornerShape ->
                     val interaction = remember { MutableInteractionSource() }
                     Row(
@@ -507,27 +630,49 @@ private fun Card(
                                 onLongClick = { haptics.play(Haptic.Copy); actions.copy(n.number) },
                             )
                             .pressScale(interaction, 0.98f)
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                            .padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text(n.number, style = MaterialTheme.typography.titleMedium)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(n.number, style = MaterialTheme.typography.titleMedium)
+                                if (n.number == number) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(Icons.Rounded.FiberManualRecord, "Usual number", tint = scheme.primary, modifier = Modifier.size(8.dp))
+                                }
+                            }
                             Text(n.label, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                         }
-                        // the one a quick tap on them calls
-                        if (n.number == number) Icon(Icons.Rounded.FiberManualRecord, "Usual number", tint = scheme.primary, modifier = Modifier.size(10.dp))
+                        IconButton(onClick = { haptics.play(Haptic.Copy); actions.copy(n.number) }) {
+                            Icon(Icons.Rounded.ContentCopy, "Copy number", tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        }
                     }
                 } })
             } else if (number != null) {
+                val single = contact.numbers.firstOrNull()
+                val interaction = remember { MutableInteractionSource() }
                 Spacer(Modifier.height(14.dp))
-                Text(
-                    number,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                        .combinedClickable(onClick = {}, onLongClick = { haptics.play(Haptic.Copy); actions.copy(number) })
-                        .padding(vertical = 4.dp),
-                )
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(scheme.surfaceContainerHigh)
+                        .combinedClickable(
+                            interactionSource = interaction, indication = null,
+                            onClick = { haptics.play(Haptic.Send); actions.phoneCall(number) },
+                            onLongClick = { haptics.play(Haptic.Copy); actions.copy(number) },
+                        )
+                        .pressScale(interaction, 0.98f)
+                        .padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(number, style = MaterialTheme.typography.titleMedium)
+                        if (single != null && single.label.isNotBlank()) {
+                            Text(single.label, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                        }
+                    }
+                    IconButton(onClick = { haptics.play(Haptic.Copy); actions.copy(number) }) {
+                        Icon(Icons.Rounded.ContentCopy, "Copy number", tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                }
             }
 
             // what Tring does for this person
@@ -535,6 +680,13 @@ private fun Card(
             Text("Tring for ${contact.name.substringBefore(' ')}", style = MaterialTheme.typography.titleSmall, color = scheme.primary)
             Spacer(Modifier.height(10.dp))
             val toggles = buildList<@Composable (RoundedCornerShape) -> Unit> {
+                if (numbers.isNotEmpty()) {
+                    add { shape ->
+                        Box(Modifier.fillMaxWidth().clip(shape).background(scheme.surfaceContainerHigh).padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 14.dp)) {
+                            IgnoreCallsRow(ignoreRule, onRule = { actions.setIgnoreRule(numbers, it) })
+                        }
+                    }
+                }
                 if (look.whatsApp?.voice != null) {
                     val on = keys.any { it in callOnWhatsApp }
                     add { shape -> Toggle(shape, Icons.Rounded.WifiCalling3, "Call on WhatsApp", "A tap on their face or call starts a WhatsApp call", on) { actions.setCallOnWhatsApp(numbers, !on) } }
@@ -556,11 +708,24 @@ private fun Card(
                 Spacer(Modifier.height(10.dp))
                 Picker(contact, pick, onPick, own = look.photo)
             }
-            Spacer(Modifier.height(12.dp))
-            TextButton(onClick = { haptics.play(Haptic.Tap); actions.openInContacts(contact.id) }) {
-                Icon(Icons.Rounded.OpenInNew, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Open in Contacts")
+            Spacer(Modifier.height(18.dp))
+            val contactsInteraction = remember { MutableInteractionSource() }
+            Row(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(scheme.surfaceContainerHigh)
+                    .combinedClickable(
+                        interactionSource = contactsInteraction, indication = null,
+                        onClick = { haptics.play(Haptic.Tap); actions.openInContacts(contact.id) },
+                    )
+                    .pressScale(contactsInteraction, 0.98f)
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.OpenInNew, null, tint = scheme.primary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(14.dp))
+                Text("Open in Contacts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
             }
         }
         }
@@ -568,33 +733,41 @@ private fun Card(
             item(key = "texts") {
                 Text(
                     "Texts", style = MaterialTheme.typography.titleSmall, color = scheme.primary,
-                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 6.dp),
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 10.dp),
                 )
             }
-            items(look.texts, key = { "text-${it.at}-${it.body.hashCode()}" }) { text -> TextRow(text) { actions.message(text.number) } }
+            itemsIndexed(look.texts, key = { _, it -> "text-${it.at}-${it.body.hashCode()}" }) { i, text ->
+                TextRow(text, shape = groupShape(i, look.texts.lastIndex)) { actions.message(text.number) }
+            }
         }
         if (history.isNotEmpty()) {
             item(key = "history") {
                 Text(
                     "History", style = MaterialTheme.typography.titleSmall, color = scheme.primary,
-                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 6.dp),
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 10.dp),
                 )
             }
-            items(history, key = { it.first.id }) { (entry, note) ->
-                HistoryRow(entry, note) { recordings[entry.id]?.let { RecordingPlayer(it, playback) } }
+            itemsIndexed(history, key = { _, it -> it.first.id }) { i, (entry, note) ->
+                HistoryRow(entry, note, shape = groupShape(i, history.lastIndex)) { recordings[entry.id]?.let { RecordingPlayer(it, playback) } }
             }
         }
     }
-    // the bar's shade comes in under the picture and name as they arrive; a tap on it goes back to the top
+    // the bar's see-through wash comes in under the picture and name as they arrive (blurring rows behind it
+    // when Use blur is on, like Ghanti and Chitthi), with a soft fade tail below the 64 dp bar so scrolled rows
+    // never clash behind the name or buttons; a tap on the bar goes back to the top
     if (inBar) {
         Box(
-            Modifier.fillMaxWidth().height(HEADER)
+            Modifier.fillMaxWidth().height(HEADER + 14.dp)
                 .graphicsLayer {
-                    val t = ((collapse() - 0.7f) / 0.3f).coerceIn(0f, 1f)
-                    alpha = t
-                    shadowElevation = 3.dp.toPx() * t
+                    alpha = ((collapse() - 0.7f) / 0.3f).coerceIn(0f, 1f)
                 }
-                .background(scheme.surfaceContainer)
+                .background(
+                    if (blur) Brush.verticalGradient(0f to scheme.surface.copy(alpha = 0.88f), 0.78f to scheme.surface.copy(alpha = 0.72f), 1f to scheme.surface.copy(alpha = 0f))
+                    else Brush.verticalGradient(0f to scheme.surface, 0.82f to scheme.surface.copy(alpha = 0.96f), 1f to scheme.surface.copy(alpha = 0f)),
+                ),
+        )
+        Box(
+            Modifier.fillMaxWidth().height(HEADER)
                 .onGloballyPositioned { barBottom = it.boundsInRoot().bottom }
                 .clickable(enabled = docked, interactionSource = null, indication = null) {
                     haptics.play(Haptic.Segment)
@@ -607,25 +780,94 @@ private fun Card(
     // circle and flies to the bar's start. It gets small a little ahead of the list, so the two never cross
     trip?.open = { collapse() < 0.01f }
     // flown in while the card's scrolled, the picture lands on this one as it's drawn, part way into the bar
-    trip?.drawn = { box -> density.drawnInBar(collapse(), box) }
+    trip?.drawn = { box -> if (art is CallArt.Small) density.drawnMedallionInBar(collapse(), box) else density.drawnInBar(collapse(), box) }
+    if (art is CallArt.Small) {
+        val page = scheme.surface
+        // soft blurred backdrop stays fixed-size inside the card so .blur() never recomputes during flight or scroll
+        Box(
+            Modifier.fillMaxWidth().height(BLOOM_HEIGHT)
+                .graphicsLayer {
+                    val show = when {
+                        trip == null -> bloom.value
+                        trip.leg == CardTrip.Leg.Out -> trip.p.value
+                        trip.leg == CardTrip.Leg.Home -> trip.home.value
+                        else -> 1f
+                    }
+                    alpha = (show * (1f - collapse() / 0.55f)).coerceIn(0f, 1f)
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+                    clip = true
+                    compositingStrategy = CompositingStrategy.Offscreen
+                },
+        ) {
+            Box(Modifier.fillMaxSize().background(scheme.primaryContainer))
+            Image(
+                art.image, null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().blur(56.dp).graphicsLayer { alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.72f else 0.22f },
+            )
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 0.82f to page.copy(alpha = 0.72f), 1f to page)))
+        }
+        // crisp circular medallion: matches the list face and the pinned bar avatar 1:1 with zero shape or blur jump
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().height(BLOOM_HEIGHT).onGloballyPositioned {
+                if (trip != null) trip.photo = it
+            },
+        ) {
+            val w = with(density) { maxWidth.toPx() }
+            val h = with(density) { maxHeight.toPx() }
+            val openSide = minOf(w * 0.52f, h * 0.62f)
+            val openSideDp = with(density) { openSide.toDp() }
+            Box(
+                Modifier.size(openSideDp).graphicsLayer {
+                    if (trip != null && trip.flying()) alpha = 0f
+                    val d = density.drawnMedallionInBar(collapse(), Rect(0f, 0f, w, h))
+                    val scale = (d.box.width / openSide) * (if (trip == null) bloom.value.coerceIn(0f, 1.05f) else 1f)
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = d.box.center.x - (openSide * scale) / 2f
+                    translationY = d.box.center.y - (openSide * scale) / 2f
+                    shape = CircleShape
+                    clip = true
+                },
+            ) {
+                Image(art.image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                if (Birthdays.isToday(contact.birthday, today) && (trip != null || bloom.value >= 0.98f)) PhotoCap(art.image)
+            }
+        }
+    } else {
+        Box(
+            Modifier.fillMaxWidth().height(BLOOM_HEIGHT).onGloballyPositioned {
+                if (trip != null) trip.photo = it
+            }.graphicsLayer {
+                // out on its own, on its way in from the face you opened it from or back into it
+                if (trip != null && trip.flying()) alpha = 0f
+                val w = size.width
+                val h = size.height
+                val g = inBar(collapse(), w, h)
+                shape = GenericShape { _, _ -> addRoundRect(RoundRect(g.insetX, g.insetY, w - g.insetX, h - g.insetY, CornerRadius(g.radius))) }
+                clip = true
+                scaleX = g.scale
+                scaleY = g.scale
+                transformOrigin = TransformOrigin.Center
+                translationX = g.dx
+                translationY = g.dy
+            },
+        ) { Bloom(art, bloom.value, birthday = Birthdays.isToday(contact.birthday, today), fade = { 1f - collapse() }) }
+    }
+    // subtle floating drag pill over the hero photo; fades out as soon as the card begins collapsing or dismissing
     Box(
-        Modifier.fillMaxWidth().height(BLOOM_HEIGHT).onGloballyPositioned {
-            if (trip != null) trip.photo = it
-        }.graphicsLayer {
-            // out on its own, on its way in from the face you opened it from or back into it
-            if (trip != null && trip.flying()) alpha = 0f
-            val w = size.width
-            val h = size.height
-            val g = inBar(collapse(), w, h)
-            shape = GenericShape { _, _ -> addRoundRect(RoundRect(g.insetX, g.insetY, w - g.insetX, h - g.insetY, CornerRadius(g.radius))) }
-            clip = true
-            scaleX = g.scale
-            scaleY = g.scale
-            transformOrigin = TransformOrigin.Center
-            translationX = g.dx
-            translationY = g.dy
-        },
-    ) { Bloom(art, bloom.value, birthday = Birthdays.isToday(contact.birthday, today), fade = { 1f - collapse() }) }
+        Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 10.dp)
+            .graphicsLayer {
+                alpha = if (trip != null && trip.leg == CardTrip.Leg.Home) 0f else ((1f - collapse() / 0.25f) * words.value).coerceIn(0f, 1f)
+            }
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.22f))
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+    ) {
+        Box(Modifier.size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.85f)))
+    }
     // the big name itself shrinks and slides into the bar beside the picture
     Text(
         contact.name, style = nameStyle, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -679,7 +921,7 @@ internal fun Density.inBar(c: Float, w: Float, h: Float): InBar {
         dy = androidx.compose.ui.util.lerp(0f, HEADER.toPx() / 2f - h / 2f, e),
         insetX = androidx.compose.ui.util.lerp(0f, (w - side) / 2f, e),
         insetY = androidx.compose.ui.util.lerp(0f, (h - side) / 2f, e),
-        radius = androidx.compose.ui.util.lerp(32.dp.toPx(), side / 2f, e),
+        radius = androidx.compose.ui.util.lerp(28.dp.toPx(), side / 2f, e),
     )
 }
 
@@ -692,6 +934,18 @@ internal fun Density.drawnInBar(c: Float, box: Rect): Drawn {
     return Drawn(Rect(mid.x - w, mid.y - h, mid.x + w, mid.y + h), g.insetX * g.scale, g.insetY * g.scale, g.radius * g.scale, shade = 1f - c)
 }
 
+/** a low-res photo's circular medallion, from centered in the hero ([c] = 0) straight into the pinned bar's circle ([c] = 1) */
+internal fun Density.drawnMedallionInBar(c: Float, box: Rect): Drawn {
+    val e = 1f - (1f - c) * (1f - c)
+    val openSide = minOf(box.width * 0.52f, box.height * 0.62f)
+    val barSide = BAR_AVATAR.toPx()
+    val side = androidx.compose.ui.util.lerp(openSide, barSide, e)
+    val cx = androidx.compose.ui.util.lerp(box.center.x, box.left + (BAR_PAD + BAR_AVATAR / 2).toPx(), e)
+    val cy = androidx.compose.ui.util.lerp(box.top + box.height * 0.46f, box.top + HEADER.toPx() / 2f, e)
+    val half = side / 2f
+    return Drawn(Rect(cx - half, cy - half, cx + half, cy + half), radius = half, shade = 0f, round = true)
+}
+
 /** the bar the picture and name go up into, and where they sit in it */
 private val HEADER = 64.dp
 private val BAR_PAD = 20.dp
@@ -700,49 +954,87 @@ private val BAR_NAME_X = BAR_PAD + BAR_AVATAR + 14.dp
 /** the bar's two buttons and their gaps */
 private val BAR_ACTIONS = 116.dp
 
-/** one of your texts with them, on a line; a tap opens the chat */
+/** one of your texts with them, in a grouped card row; a tap opens the chat */
 @Composable
-private fun TextRow(text: CardText, onOpen: () -> Unit) {
+private fun TextRow(text: CardText, shape: RoundedCornerShape, onOpen: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val haptics = rememberHaptics()
+    val interaction = remember { MutableInteractionSource() }
     Row(
-        Modifier.fillMaxWidth().clickable { haptics.play(Haptic.Tap); onOpen() }.padding(horizontal = 24.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 1.5.dp)
+            .clip(shape)
+            .background(scheme.surfaceContainerHigh)
+            .combinedClickable(interactionSource = interaction, indication = null, onClick = { haptics.play(Haptic.Tap); onOpen() })
+            .pressScale(interaction, 0.98f)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Sms, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(16.dp))
+        Box(
+            Modifier.size(34.dp).clip(CircleShape).background(scheme.primaryContainer.copy(alpha = 0.7f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.Sms, null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(17.dp))
+        }
+        Spacer(Modifier.width(12.dp))
         Text(
             if (text.mine) "You: ${text.body}" else text.body,
-            style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.width(12.dp))
-        Text(dayLabel(text.at), style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+        Spacer(Modifier.width(10.dp))
+        Text(dayLabel(text.at), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
     }
 }
 
+private data class HistoryBadge(val icon: ImageVector, val bg: Color, val tint: Color, val what: String)
+
 /** one call with them: which way it went, when, how long, and its note */
 @Composable
-private fun HistoryRow(entry: CallEntry, note: String?, recording: @Composable () -> Unit = {}) {
+private fun HistoryRow(entry: CallEntry, note: String?, shape: RoundedCornerShape, recording: @Composable () -> Unit = {}) {
     val scheme = MaterialTheme.colorScheme
-    val (icon, tint, what) = if (entry.whatsApp) Triple(Icons.Rounded.WifiCalling3, scheme.primary, "WhatsApp call") else when (entry.kind) {
-        Kind.Outgoing -> Triple(Icons.Rounded.CallMade, scheme.primary, if (entry.durationSec > 0) CardLines.length(entry.durationSec) else "No answer")
-        Kind.Incoming -> Triple(Icons.Rounded.CallReceived, scheme.primary, CardLines.length(entry.durationSec))
-        Kind.Missed -> Triple(Icons.Rounded.CallMissed, scheme.error, "Missed")
-        Kind.Declined -> Triple(Icons.Rounded.CallEnd, scheme.onSurfaceVariant, "Declined")
-        Kind.Blocked -> Triple(Icons.Rounded.Block, scheme.onSurfaceVariant, "Blocked")
+    val badge = if (entry.whatsApp) {
+        HistoryBadge(Icons.Rounded.WifiCalling3, scheme.primaryContainer.copy(alpha = 0.7f), scheme.onPrimaryContainer, "WhatsApp call")
+    } else when (entry.kind) {
+        Kind.Outgoing -> HistoryBadge(Icons.Rounded.CallMade, scheme.primaryContainer.copy(alpha = 0.7f), scheme.onPrimaryContainer, if (entry.durationSec > 0) CardLines.length(entry.durationSec) else "No answer")
+        Kind.Incoming -> HistoryBadge(Icons.Rounded.CallReceived, scheme.tertiaryContainer.copy(alpha = 0.85f), scheme.onTertiaryContainer, CardLines.length(entry.durationSec))
+        Kind.Missed -> HistoryBadge(Icons.Rounded.CallMissed, scheme.errorContainer, scheme.onErrorContainer, "Missed")
+        Kind.Declined -> HistoryBadge(Icons.Rounded.CallEnd, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, "Declined")
+        Kind.Blocked -> HistoryBadge(Icons.Rounded.Block, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, "Blocked")
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
-        Icon(icon, null, tint = tint, modifier = Modifier.padding(top = 2.dp).size(18.dp))
-        Spacer(Modifier.width(16.dp))
+    Row(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 1.5.dp)
+            .clip(shape)
+            .background(scheme.surfaceContainerHigh)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            Modifier.size(34.dp).clip(CircleShape).background(badge.bg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(badge.icon, null, tint = badge.tint, modifier = Modifier.size(17.dp))
+        }
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("${dayLabel(entry.date)}, ${clockTime(entry.date)}", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Text(what, style = MaterialTheme.typography.labelLarge, color = if (entry.kind == Kind.Missed) scheme.error else scheme.onSurfaceVariant)
+                Spacer(Modifier.width(8.dp))
+                Text(badge.what, style = MaterialTheme.typography.labelLarge, color = if (entry.kind == Kind.Missed) scheme.error else scheme.onSurfaceVariant)
             }
             recording()
-            if (note != null) Text(note, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (note != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(note, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
+}
+
+private fun groupShape(index: Int, lastIndex: Int): RoundedCornerShape {
+    val top = if (index == 0) 20.dp else 4.dp
+    val bottom = if (index == lastIndex) 20.dp else 4.dp
+    return RoundedCornerShape(top, top, bottom, bottom)
 }
 
 /** stands for "this card can't pick a picture": they have a photo of their own */
@@ -857,7 +1149,7 @@ private fun Bloom(art: CallArt, p: Float, birthday: Boolean = false, fade: () ->
         val f = p.coerceIn(0f, 1.05f)
         val width = lerp(START, maxWidth, f)
         val height = lerp(START, BLOOM_HEIGHT, f)
-        val corner = lerp(START / 2, 32.dp, f.coerceIn(0f, 1f))
+        val corner = lerp(START / 2, 28.dp, f.coerceIn(0f, 1f))
         Box(
             Modifier.align(Alignment.Center).size(width, height)
                 .graphicsLayer {
@@ -879,7 +1171,7 @@ private fun Bloom(art: CallArt, p: Float, birthday: Boolean = false, fade: () ->
                 }
             }
             // gone by the time it's a small round picture in the bar
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = fade() }.background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to page.copy(alpha = 0.9f * f.coerceIn(0f, 1f)))))
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = fade() }.background(Brush.verticalGradient(0.45f to Color.Transparent, 0.82f to page.copy(alpha = 0.72f * f.coerceIn(0f, 1f)), 1f to page.copy(alpha = f.coerceIn(0f, 1f)))))
         }
     }
 }
@@ -889,7 +1181,16 @@ private val START = 96.dp
 
 /** a way to reach them; the two in a row share it, and each comes in a beat after the one before */
 @Composable
-private fun RowScope.Way(icon: ImageVector, label: String, strong: Boolean, tall: Boolean, index: Int, onClick: () -> Unit) {
+private fun RowScope.Way(
+    icon: ImageVector,
+    label: String,
+    strong: Boolean,
+    tall: Boolean,
+    index: Int,
+    subtle: Boolean = false,
+    weight: Float = 1f,
+    onClick: () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val enter = remember { Animatable(0.85f) }
@@ -898,21 +1199,280 @@ private fun RowScope.Way(icon: ImageVector, label: String, strong: Boolean, tall
         motionDelay(160L + index * 50L)
         enter.animateTo(1f, motion.fastSpatialSpec())
     }
+    val bg = when {
+        strong -> scheme.primary
+        subtle -> scheme.surfaceContainerHigh
+        else -> scheme.secondaryContainer
+    }
+    val tint = when {
+        strong -> scheme.onPrimary
+        subtle -> scheme.onSurface
+        else -> scheme.onSecondaryContainer
+    }
     Row(
-        Modifier.weight(1f).heightIn(min = if (tall) 64.dp else 52.dp)
+        Modifier.weight(weight).heightIn(min = if (tall) 58.dp else 48.dp)
             .graphicsLayer { scaleX = enter.value; scaleY = enter.value }
             .pressScale(interaction, 0.94f)
-            .clip(RoundedCornerShape(if (tall) 22.dp else 18.dp))
-            .background(if (strong) scheme.primary else scheme.secondaryContainer)
+            .clip(RoundedCornerShape(if (tall) 20.dp else 16.dp))
+            .background(bg)
             .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
-        val tint = if (strong) scheme.onPrimary else scheme.onSecondaryContainer
-        Icon(icon, null, tint = tint, modifier = Modifier.size(if (tall) 24.dp else 20.dp))
-        Spacer(Modifier.width(10.dp))
-        Text(label, style = if (tall) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge, color = tint, maxLines = 1)
+        Icon(icon, null, tint = tint, modifier = Modifier.size(if (tall) 22.dp else 18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, style = if (tall) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * Ignore their calls: off, always, or on a recurring day/time schedule. Matching Ghanti's calm style,
+ * ignored calls ring without a sound rather than blocking the person outright.
+ */
+@Composable
+internal fun IgnoreCallsRow(rule: IgnoreRule?, onRule: (IgnoreRule?) -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val haptics = rememberHaptics()
+    val picked = when (rule) {
+        null -> 0
+        IgnoreRule.Always -> 1
+        is IgnoreRule.Schedule -> 2
+    }
+    var lastSchedule by remember { mutableStateOf(rule as? IgnoreRule.Schedule ?: IgnoreRules.presets.first().schedule) }
+    if (rule is IgnoreRule.Schedule) lastSchedule = rule
+    val activeNow = rule?.isActive(System.currentTimeMillis()) == true
+    var pickingTime by remember { mutableStateOf<Boolean?>(null) } // true = start, false = end
+
+    Column(modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Rounded.NotificationsOff,
+                null,
+                tint = when {
+                    activeNow -> scheme.tertiary
+                    rule != null -> scheme.primary
+                    else -> scheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text("Ignore their calls", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            AnimatedVisibility(
+                activeNow,
+                enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.85f),
+                exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
+            ) {
+                Text(
+                    "Quiet now",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onTertiaryContainer,
+                    modifier = Modifier.clip(CircleShape).background(scheme.tertiaryContainer).padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        SpringSegments(
+            labels = listOf("Off", "Always", "Schedule"),
+            selected = picked,
+            onSelect = { i ->
+                if (i != picked) {
+                    haptics.play(if (i == 0) Haptic.ToggleOff else Haptic.Segment)
+                    onRule(
+                        when (i) {
+                            1 -> IgnoreRule.Always
+                            2 -> lastSchedule
+                            else -> null
+                        },
+                    )
+                }
+            },
+        )
+        AnimatedVisibility(
+            rule is IgnoreRule.Schedule,
+            enter = expandVertically(motion.defaultSpatialSpec(), expandFrom = Alignment.Top) + fadeIn(motion.defaultEffectsSpec()),
+            exit = shrinkVertically(motion.defaultSpatialSpec(), shrinkTowards = Alignment.Top) + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            val sched = (rule as? IgnoreRule.Schedule) ?: lastSchedule
+            Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                // One-tap presets for the common quiet windows
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    IgnoreRules.presets.forEach { preset ->
+                        val on = sched == preset.schedule
+                        val interaction = remember { MutableInteractionSource() }
+                        Row(
+                            Modifier
+                                .springPick(on)
+                                .pressScale(interaction, 0.94f)
+                                .clip(CircleShape)
+                                .background(if (on) scheme.primaryContainer else scheme.surfaceContainer)
+                                .clickable(interactionSource = interaction, indication = null) {
+                                    haptics.play(Haptic.Segment)
+                                    onRule(preset.schedule)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (on) {
+                                Icon(Icons.Rounded.Check, null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(5.dp))
+                            }
+                            Text(
+                                preset.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (on) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                // Days of the week: M T W T F S S
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DayOfWeek.entries.forEach { day ->
+                        val on = day in sched.days
+                        val interaction = remember { MutableInteractionSource() }
+                        val letter = day.getDisplayName(TextStyle.NARROW, Locale.ENGLISH)
+                        val full = day.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .springPick(on)
+                                .pressScale(interaction, 0.9f)
+                                .clip(CircleShape)
+                                .background(if (on) scheme.primary else scheme.surfaceContainer)
+                                .selectable(selected = on, interactionSource = interaction, indication = null, role = Role.Checkbox) {
+                                    if (on && sched.days.size == 1) {
+                                        haptics.play(Haptic.Error)
+                                    } else {
+                                        haptics.play(Haptic.Segment)
+                                        val nextDays = if (on) sched.days - day else sched.days + day
+                                        onRule(sched.copy(days = nextDays))
+                                    }
+                                }
+                                .semantics { contentDescription = full },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                letter,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (on) scheme.onPrimary else scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                // All day toggle + From/To time pills
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val allDayInteraction = remember { MutableInteractionSource() }
+                    Row(
+                        Modifier
+                            .springPick(sched.allDay)
+                            .pressScale(allDayInteraction, 0.94f)
+                            .clip(CircleShape)
+                            .background(if (sched.allDay) scheme.primaryContainer else scheme.surfaceContainer)
+                            .clickable(interactionSource = allDayInteraction, indication = null) {
+                                haptics.play(Haptic.Segment)
+                                onRule(sched.copy(allDay = !sched.allDay))
+                            }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "All day",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (sched.allDay) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    if (!sched.allDay) {
+                        TimeChip(
+                            label = IgnoreRules.formatMin(sched.startMin),
+                            description = "Start time ${IgnoreRules.formatMin(sched.startMin)}",
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            haptics.play(Haptic.Tap)
+                            pickingTime = true
+                        }
+                        Text("–", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                        val overnight = sched.startMin > sched.endMin
+                        TimeChip(
+                            label = IgnoreRules.formatMin(sched.endMin),
+                            sub = if (overnight) "next day" else null,
+                            description = "End time ${IgnoreRules.formatMin(sched.endMin)}",
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            haptics.play(Haptic.Tap)
+                            pickingTime = false
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        AnimatedContent(
+            IgnoreRules.summary(rule),
+            transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
+            label = "ignore-summary",
+        ) { line ->
+            Text(line, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 2)
+        }
+    }
+
+    pickingTime?.let { isStart ->
+        val sched = (rule as? IgnoreRule.Schedule) ?: lastSchedule
+        val initial = if (isStart) sched.startMin else sched.endMin
+        val state = rememberTimePickerState(initialHour = initial / 60, initialMinute = initial % 60, is24Hour = false)
+        AlertDialog(
+            onDismissRequest = { pickingTime = null },
+            title = { Text(if (isStart) "Start ignoring" else "Stop ignoring") },
+            text = { TimePicker(state) },
+            confirmButton = {
+                Button(onClick = {
+                    haptics.play(Haptic.Segment)
+                    val pickedMin = state.hour * 60 + state.minute
+                    val next = if (isStart) sched.copy(startMin = pickedMin, allDay = false) else sched.copy(endMin = pickedMin, allDay = false)
+                    onRule(next)
+                    pickingTime = null
+                }) { Text("Set") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickingTime = null }) { Text("Cancel") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun TimeChip(label: String, description: String, modifier: Modifier = Modifier, sub: String? = null, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier
+            .pressScale(interaction, 0.95f)
+            .clip(RoundedCornerShape(14.dp))
+            .background(scheme.surfaceContainer)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .semantics { contentDescription = description }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(Icons.Rounded.Schedule, null, tint = scheme.primary, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(6.dp))
+        Column(horizontalAlignment = Alignment.Start) {
+            Text(label, style = MaterialTheme.typography.labelLarge, color = scheme.onSurface, maxLines = 1)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1)
+        }
     }
 }
 

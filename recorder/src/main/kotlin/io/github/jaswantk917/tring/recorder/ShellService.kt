@@ -25,6 +25,7 @@ class ShellService : IScreenShell.Stub() {
     private val timer = Executors.newSingleThreadScheduledExecutor()
     private var guard: Guard? = null
     private var line: CallLine? = null
+    private var downlink: DownlinkTap? = null
 
     override fun destroy() {
         System.exit(0)
@@ -83,6 +84,20 @@ class ShellService : IScreenShell.Stub() {
     override fun stopAudio() {
         line?.stop()
         line = null
+    }
+
+    @Synchronized
+    override fun tapDownlink(): ParcelFileDescriptor {
+        downlink?.stop()
+        val (read, write) = ParcelFileDescriptor.createPipe()
+        downlink = DownlinkTap(write)
+        return read
+    }
+
+    @Synchronized
+    override fun stopDownlink() {
+        downlink?.stop()
+        downlink = null
     }
 
     private fun telecom(adapter: IBinder): Any =
@@ -188,16 +203,59 @@ class ShellService : IScreenShell.Stub() {
             }
         }
 
-        private fun mode(): Int {
-            val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "audio")
-            val audio = Class.forName("android.media.IAudioService\$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, binder)
-            return Class.forName("android.media.IAudioService").getMethod("getMode").invoke(audio) as Int
+        private fun mode(): Int = audioMode()
+    }
+
+    /** streams clean remote-only VOICE_DOWNLINK PCM during an active call (MODE_IN_CALL) for Hold for Me and IVR */
+    private class DownlinkTap(private val out: ParcelFileDescriptor) {
+        @Volatile private var running = true
+
+        init {
+            thread(name = "call-downlink") {
+                try {
+                    run()
+                } catch (e: Exception) {
+                    Log.w(TAG, "downlink tap failed", e)
+                } finally {
+                    runCatching { out.close() }
+                }
+            }
+        }
+
+        fun stop() {
+            running = false
+        }
+
+        private fun run() {
+            val deadline = System.currentTimeMillis() + WAIT_MS
+            while (audioMode() != MODE_IN_CALL) {
+                if (!running || System.currentTimeMillis() > deadline) return
+                Thread.sleep(60)
+            }
+            val record = openDownlink() ?: return
+            try {
+                record.startRecording()
+                val buffer = ByteArray(1_280)
+                ParcelFileDescriptor.AutoCloseOutputStream(out).use { sink ->
+                    var reads = 0
+                    while (running && (reads++ % MODE_EVERY != 0 || audioMode() == MODE_IN_CALL)) {
+                        val n = record.read(buffer, 0, buffer.size)
+                        if (n <= 0) break
+                        sink.write(buffer, 0, n)
+                        sink.flush()
+                    }
+                }
+            } finally {
+                runCatching { record.stop() }
+                record.release()
+            }
         }
     }
 
     private companion object {
         const val TAG = "ShellService"
         const val USE_CASE_SCREENING = 2
+        const val MODE_IN_CALL = 2
         const val MODE_CALL_SCREENING = 4
         const val USAGE_CALL_ASSISTANT = 17
         const val PRESET_VOICE_DOWNLINK = 3
@@ -207,6 +265,12 @@ class ShellService : IScreenShell.Stub() {
         const val SETTLE_MS = 300L
         const val MODE_EVERY = 12
         const val SHELL_PACKAGE = "com.android.shell"
+
+        fun audioMode(): Int {
+            val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "audio")
+            val audio = Class.forName("android.media.IAudioService\$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+            return Class.forName("android.media.IAudioService").getMethod("getMode").invoke(audio) as Int
+        }
 
         // Shizuku starts this process as "android" under the shell's uid, and audioserver refuses that pair
         val shellIdentity: Context by lazy {
@@ -237,6 +301,24 @@ class ShellService : IScreenShell.Stub() {
             AudioRecord.Builder::class.java.getMethod("setAudioAttributes", AudioAttributes::class.java).invoke(builder, attributes.build())
             AudioRecord.Builder::class.java.getMethod("setCallRedirectionMode", Int::class.javaPrimitiveType).invoke(builder, REDIRECT_PSTN)
             return builder.build()
+        }
+
+        /** VOICE_DOWNLINK in MODE_IN_CALL: tries direct capture first, then call-redirection fallback */
+        fun openDownlink(): AudioRecord? {
+            val direct = runCatching {
+                val attributes = AudioAttributes.Builder()
+                AudioAttributes.Builder::class.java.getMethod("setInternalCapturePreset", Int::class.javaPrimitiveType).invoke(attributes, PRESET_VOICE_DOWNLINK)
+                val builder = AudioRecord.Builder().setContext(shellIdentity)
+                    .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(Pcm.RATE).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
+                AudioRecord.Builder::class.java.getMethod("setAudioAttributes", AudioAttributes::class.java).invoke(builder, attributes.build())
+                builder.build()
+            }.getOrNull()
+            if (direct?.state == AudioRecord.STATE_INITIALIZED) return direct
+            direct?.release()
+            val fallback = runCatching { openRecord() }.getOrNull()
+            if (fallback?.state == AudioRecord.STATE_INITIALIZED) return fallback
+            fallback?.release()
+            return null
         }
     }
 }

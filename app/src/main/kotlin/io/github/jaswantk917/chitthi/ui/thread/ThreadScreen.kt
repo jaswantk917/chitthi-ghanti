@@ -216,7 +216,6 @@ fun ThreadScreen(
     var openPending by remember { mutableStateOf<Scheduled?>(null) }
     var retime by remember { mutableStateOf<Scheduled?>(null) }
     val flight = remember { Flight() }
-    val landing = remember { FaceLanding() }
     flight.newestMine = messages.lastOrNull { !it.incoming }?.key
 
     val newest = messages.lastOrNull()
@@ -233,7 +232,7 @@ fun ThreadScreen(
     }
 
     CompositionLocalProvider(LocalFlight provides flight) {
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).onGloballyPositioned { landing.page = it }) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         LazyColumn(
             state = list,
             reverseLayout = true,
@@ -259,7 +258,6 @@ fun ThreadScreen(
         TopBar(
             sender = sender,
             actions = actions,
-            landing = landing,
             modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { topHeight = with(density) { it.height.toDp() } },
         )
 
@@ -277,7 +275,6 @@ fun ThreadScreen(
             }
         }
         FlyingText(flight)
-        FlyingFace(sender, landing)
     }
     }
 
@@ -315,7 +312,7 @@ fun ThreadScreen(
 }
 
 @Composable
-private fun TopBar(sender: SenderInfo, actions: ThreadActions, modifier: Modifier = Modifier, landing: FaceLanding? = null) {
+private fun TopBar(sender: SenderInfo, actions: ThreadActions, modifier: Modifier = Modifier) {
     val haptics = rememberHaptics()
     val surface = MaterialTheme.colorScheme.surface
     Row(
@@ -344,13 +341,7 @@ private fun TopBar(sender: SenderInfo, actions: ThreadActions, modifier: Modifie
                 .combinedClickable(interactionSource = face, indication = null, enabled = person, onClick = { haptics.play(Haptic.Tap); actions.contact() }),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // unseen while the picture you tapped is still travelling up here
-            Avatar(
-                sender, size = 42.dp,
-                modifier = Modifier
-                    .onGloballyPositioned { landing?.measure(it) }
-                    .graphicsLayer { alpha = if (ChatFace.key == sender.key) 0f else 1f },
-            )
+            Avatar(sender, size = 42.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(sender.title, style = MaterialTheme.typography.titleLargeEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)

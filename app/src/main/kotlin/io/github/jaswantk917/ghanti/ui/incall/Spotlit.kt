@@ -29,7 +29,11 @@ import androidx.compose.ui.unit.dp
  * it's stable.
  */
 @Composable
-internal fun Modifier.spotlit(shape: Shape): Modifier {
+internal fun Modifier.spotlit(
+    shape: Shape,
+    beam: Color = if (isSystemInDarkTheme()) Color.White else MaterialTheme.colorScheme.primary,
+    restingRim: Color = Color.Transparent,
+): Modifier {
     // across in a breath, then a pause, about a ring's rhythm
     val sweep = rememberInfiniteTransition(label = "sweep").animateFloat(
         initialValue = -0.3f,
@@ -44,28 +48,31 @@ internal fun Modifier.spotlit(shape: Shape): Modifier {
         ),
         label = "beam",
     )
-    // white shows on a dark card; on a light one the beam takes the theme's own colour, or it would vanish
-    val beam = if (isSystemInDarkTheme()) Color.White else MaterialTheme.colorScheme.primary
     // the state is read while drawing, so the sweep only redraws the card
     return drawWithContent {
         drawContent()
         val x = size.width * sweep.value
         val h = size.height
         val centre = Offset(x, h / 2)
-        drawRect(Brush.radialGradient(listOf(beam.copy(alpha = 0.34f), beam.copy(alpha = 0.12f), Color.Transparent), centre, radius = h * 1.3f))
+        val radius = minOf(size.width * 0.55f, h * 1.3f).coerceAtLeast(h * 0.75f)
+        drawRect(Brush.radialGradient(listOf(beam.copy(alpha = 0.28f), beam.copy(alpha = 0.09f), Color.Transparent), centre, radius = radius))
         // a slanted glint at the beam's heart
         drawRect(
             Brush.linearGradient(
-                listOf(Color.Transparent, beam.copy(alpha = 0.22f), Color.Transparent),
-                start = Offset(x - h * 0.55f, 0f),
-                end = Offset(x + h * 0.2f, h),
+                listOf(Color.Transparent, beam.copy(alpha = 0.18f), Color.Transparent),
+                start = Offset(x - radius * 0.45f, 0f),
+                end = Offset(x + radius * 0.2f, h),
             ),
         )
-        // the rim lights up near the beam and stays dark away from it
+        val outline = shape.createOutline(size, layoutDirection, this)
+        if (restingRim.alpha > 0f) {
+            drawOutline(outline, restingRim, style = Stroke(width = 2.5.dp.toPx()))
+        }
+        // the rim lights up near the beam (outer half clips cleanly to the card's shape)
         drawOutline(
-            shape.createOutline(size, layoutDirection, this),
-            Brush.radialGradient(listOf(beam.copy(alpha = 0.7f), Color.Transparent), centre, radius = h * 1.6f),
-            style = Stroke(width = 1.5.dp.toPx()),
+            outline,
+            Brush.radialGradient(listOf(beam.copy(alpha = 0.9f), Color.Transparent), centre, radius = radius * 1.25f),
+            style = Stroke(width = 3.5.dp.toPx()),
         )
     }
 }

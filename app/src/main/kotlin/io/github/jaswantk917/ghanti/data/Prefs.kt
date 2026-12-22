@@ -94,6 +94,24 @@ class Prefs(context: Context) {
         ruleState.value = next
     }
 
+    /** the last 10 digits of a number to that person's ignore rule: Always or a recurring Schedule */
+    private val ignorePrefs = context.getSharedPreferences("ghanti_ignore_rules", Context.MODE_PRIVATE)
+    private val ignoreState = MutableStateFlow(
+        ignorePrefs.all.mapNotNull { (key, value) -> IgnoreRules.decode(value as? String)?.let { key to it } }.toMap(),
+    )
+    val ignoreRules: StateFlow<Map<String, IgnoreRule>> = ignoreState
+
+    /** null: their calls ring as usual again */
+    fun setIgnoreRule(numbers: List<String>, rule: IgnoreRule?) {
+        val keys = numbers.map(DeliveryRules::last10).filter { it.isNotEmpty() }
+        val next = if (rule == null) ignoreState.value - keys.toSet() else ignoreState.value + keys.associateWith { rule }
+        ignorePrefs.edit().apply {
+            val encoded = rule?.let(IgnoreRules::encode)
+            keys.forEach { if (encoded == null) remove(it) else putString(it, encoded) }
+        }.apply()
+        ignoreState.value = next
+    }
+
     /** the last 10 digits of each number you said not to suggest above Recents */
     private val hiddenFacePrefs = context.getSharedPreferences("ghanti_hidden_faces", Context.MODE_PRIVATE)
     private val hiddenFaceState = MutableStateFlow(hiddenFacePrefs.getStringSet("numbers", null).orEmpty().toSet())

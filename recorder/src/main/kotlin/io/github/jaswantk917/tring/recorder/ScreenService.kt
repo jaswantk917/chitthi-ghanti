@@ -7,5 +7,8 @@ import android.telecom.InCallService
 class ScreenService : InCallService() {
     override fun onCallAdded(call: Call) = Screening.added(this, call)
 
-    override fun onCallRemoved(call: Call) = Screening.removed(call)
+    override fun onCallRemoved(call: Call) {
+        Screening.removed(call)
+        if (calls.isEmpty()) CallAssist.stop(this)
+    }
 }

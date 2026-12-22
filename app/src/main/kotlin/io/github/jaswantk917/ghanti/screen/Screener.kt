@@ -6,6 +6,7 @@ import io.github.jaswantk917.block.BlockRules
 import io.github.jaswantk917.chitthi.ChitthiApp
 import io.github.jaswantk917.ghanti.GhantiApp
 import io.github.jaswantk917.ghanti.data.Contacts
+import io.github.jaswantk917.ghanti.data.IgnoreRules
 import io.github.jaswantk917.ghanti.data.MemoList
 import io.github.jaswantk917.ghanti.data.Recents
 import io.github.jaswantk917.ghanti.incall.Recorder
@@ -30,6 +31,13 @@ class Screener : CallScreeningService() {
         // a blocking rule rejects it outright; Android's own block list never even gets here
         if (BlockRules.forCall(ChitthiApp.instance.blocks.rules.value, number, isContact) != null) {
             respondToCall(details, CallResponse.Builder().setDisallowCall(true).setRejectCall(true).setSkipNotification(true).build())
+            return
+        }
+        // someone you chose to ignore right now (always or within their quiet schedule): rings without a sound
+        if (IgnoreRules.isIgnored(app.prefs.ignoreRules.value, number, now)) {
+            app.screenLog.add(Outcome(DeliveryRules.last10(number), now, rang = false, guess = null, repeat = false))
+            if (Recorder.installed(this)) ScreenHandoff.silenced(this, number)
+            respondToCall(details, CallResponse.Builder().setSilenceCall(true).build())
             return
         }
         val decision = DeliveryRules.decide(

@@ -27,6 +27,7 @@ class GhantiInCallService : InCallService() {
             if (state == ScreenHandoff.SIMULATED_RINGING) RingThrough.ringNow(this@GhantiInCallService, call)
             if (state == Call.STATE_ACTIVE) {
                 if (ScreenHandoff.wasScreened(call)) showCall()
+                CallAssistClient.refreshAvailability(this@GhantiInCallService)
                 autoRecord(call)
             }
         }
@@ -41,10 +42,13 @@ class GhantiInCallService : InCallService() {
         super.onCreate()
         Calls.service = this
         Recorder.listen(this)
+        CallAssistClient.listen(this)
     }
 
     override fun onDestroy() {
         Calls.service = null
+        CallAssistClient.stop(this)
+        CallAssistClient.unlisten(this)
         Recorder.stop(this)
         Recorder.unlisten(this)
         releaseProximity()
@@ -84,7 +88,10 @@ class GhantiInCallService : InCallService() {
         autoRecorded.remove(call)
         Calls.untrack(call)
         changed()
-        if (Calls.calls.value.isEmpty()) Recorder.stop(this)
+        if (Calls.calls.value.isEmpty()) {
+            CallAssistClient.stop(this)
+            Recorder.stop(this)
+        }
     }
 
     private fun autoRecord(call: Call) {

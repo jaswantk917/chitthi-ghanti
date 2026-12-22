@@ -1,8 +1,6 @@
 package io.github.jaswantk917.chitthi.ui.inbox
 
 import io.github.jaswantk917.ghanti.ui.home.CardOrigin
-import io.github.jaswantk917.chitthi.ui.thread.ChatFace
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -207,8 +205,6 @@ fun InboxScreen(
         }
     }
     var menuFor by remember { mutableStateOf<Conversation?>(null) }
-    // a chat that never opened mustn't leave its row without a picture
-    LaunchedEffect(ChatFace.key) { if (ChatFace.key != null) { kotlinx.coroutines.delay(2_500); ChatFace.landed() } }
 
     LaunchedEffect(pager) {
         snapshotFlow { pager.currentPage }.distinctUntilChanged().drop(1).collect { haptics.play(Haptic.Segment) }
@@ -480,7 +476,6 @@ private fun ConversationRow(
     onFace: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val interaction = remember { MutableInteractionSource() }
     var faceAt by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val unread = conversation.unread > 0
     val scheme = MaterialTheme.colorScheme
@@ -488,11 +483,8 @@ private fun ConversationRow(
         modifier
             .fillMaxWidth()
             .background(scheme.surface)
-            .pressScale(interaction)
             .combinedClickable(
-                interactionSource = interaction, indication = null,
-                // the picture sets off for the chat's top bar from here
-                onClick = { faceAt?.takeIf { it.isAttached }?.let { ChatFace.start(conversation.sender.key, it.boundsInRoot()) }; onClick() },
+                onClick = onClick,
                 onLongClick = onLongPress,
             )
             .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -503,8 +495,8 @@ private fun ConversationRow(
         Box(
             Modifier
                 .onGloballyPositioned { faceAt = it }
-                // gone from the row while it travels, into the chat or the contact card; back when you return
-                .graphicsLayer { alpha = if (ChatFace.key == conversation.sender.key || CardOrigin.away == "chat:" + conversation.sender.key) 0f else 1f }
+                // gone from the row while its picture is up in the contact card; back when you return
+                .graphicsLayer { alpha = if (CardOrigin.away == "chat:" + conversation.sender.key) 0f else 1f }
                 .pressScale(face)
                 .clip(CircleShape)
                 .combinedClickable(interactionSource = face, indication = null, enabled = person, onClick = {
