@@ -112,3 +112,11 @@
   - Added full-text search across names, summaries, and transcripts + horizontal filter chips (`All`, `Messages`, `Screened`, `Long`) with empty-search recovery.
   - Detail screen: `"Card >"` contact affordance, summary Copy button, Share menu (`Share audio (.m4a)` vs `Share summary & transcript`), and tappable `SpokenMinute` timestamp pills that seek & highlight the active minute.
   - Settings: pinned blurred top bar (`edgeBlur`), full-row clickable toggles, `"Call assist"` section (master switch, live readiness, saved IVR menu count & clear), `"AMOLED black"` toggle, storage used, and `Tring++` version.
+
+
+## 10. Tring `1.56` — Preventing Gemini Nano IVR Hallucinations
+
+- **Symptom**: On live ICICI Bank (`18001080`) call (`"good afternoon welcome to ICICI Bank phone banking for English Chris one Hin..."`), Gemini Nano extracted `1 English` + `2 Hindi` accurately, then autocompleted an imaginary Indian-language menu (`3 Hinglish`, `4 Tamil`, `5 Telugu`, `6 Marathi`, `7 Gujarati`, `8 Bengali`, `9 Talk to agent`, `* Repeat menu`), parroting `"Hinglish"` and few-shot digits (`9`, `*`) from its system prompt.
+- **Fix & why** (`app/.../incall/IvrNano.kt`, `IvrNanoTest.kt`):
+  - **Hard digit-grounding filter** (`isDigitGrounded(digit, transcript)`): rejects any Nano option whose digit does not appear in the live transcript as a standalone numeral (not inside a phone number like `18001080`) or spoken EN/HI/Hinglish/Devanagari digit word. Even if Nano tries to autocomplete extra options, ungrounded digits are mathematically impossible to surface or cache.
+  - **Zero-example greedy prompt**: removed the 6-item few-shot example and language names from `SystemInstruction`, set `temperature = 0.0f` and `topK = 1` for deterministic extraction only.

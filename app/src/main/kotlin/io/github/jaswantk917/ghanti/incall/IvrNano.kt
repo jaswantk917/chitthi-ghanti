@@ -32,34 +32,30 @@ internal object IvrNano {
     suspend fun extract(transcript: String): List<CallAssistClient.Option>? {
         if (transcript.length < 12) return null
         if (!ready()) return null
+        val window = transcript.takeLast(1100)
         val raw = withTimeoutOrNull(TIMEOUT_MS) {
             try {
                 busy.withLock {
                     val options: GenerateContentRequest.Builder.() -> Unit = {
-                        temperature = 0.1f
-                        topK = 8
-                        maxOutputTokens = 160
+                        temperature = 0.0f
+                        topK = 1
+                        maxOutputTokens = 120
                     }
                     model.generateContent(
                         generateContentRequest(
                             SystemInstruction(
                                 """
-                                Extract ALL phone IVR keypad menu options from this live speech transcript (English, Hindi, Hinglish, or English written in Devanagari).
-                                Watch for shorthand lists like "A के लिए 1, B के लिए 2, C के लिए 3 दबाएं" or "Press 1 for A, 2 for B".
-                                Fix minor speech-recognition typos and translate Hindi/Hinglish into crisp 2-4 word English labels.
-                                Output ONE option per line in exact format: DIGIT|Short label
-                                Valid digits: 0-9, *, #.
-                                Example:
-                                1|Charges & usage
-                                2|Account & vouchers
-                                3|Data packs & roaming
-                                6|JioTunes
-                                9|Talk to agent
-                                *|Repeat menu
-                                Only list keypad options actually spoken. Output NONE if none were spoken. No preamble or bullets.
+                                Strict IVR transcript extractor.
+                                Read ONLY the transcript. Output ONLY keypad options explicitly spoken in it.
+                                Format: DIGIT|2-4 word English label (one per line). Valid digits: 0-9, *, #.
+                                Rules:
+                                - Include a digit ONLY if that exact number or key is spoken in the transcript.
+                                - Never predict, guess, or complete extra menu items.
+                                - Translate non-English option names into short English labels.
+                                - Output NONE if no keypad option is spoken. No bullets or preamble.
                                 """.trimIndent(),
                             ),
-                            TextPart(transcript.takeLast(1100)),
+                            TextPart(window),
                             options,
                         ),
                     ).candidates.firstOrNull()?.text?.trim()
@@ -69,12 +65,17 @@ internal object IvrNano {
                 null
             }
         } ?: return null
-        val parsed = parseLines(raw)
+        val parsed = parseLines(raw, window)
         Log.i(TAG, "Nano IVR extracted ${parsed.size}: ${parsed.joinToString { "${it.digit}:${it.label}" }}")
         return parsed
     }
 
-    internal fun parseLines(raw: String): List<CallAssistClient.Option> {
+    /**
+     * Parses structured `DIGIT|LABEL` lines from Nano output. When [transcript] is non-null, strictly
+     * rejects any option whose digit (numeric or spoken word) does not actually appear in [transcript],
+     * preventing small-model autocomplete hallucinations.
+     */
+    internal fun parseLines(raw: String, transcript: String? = null): List<CallAssistClient.Option> {
         if (raw.isBlank() || raw.equals("NONE", ignoreCase = true)) return emptyList()
         val seen = LinkedHashMap<Char, CallAssistClient.Option>()
         for (line in raw.lines()) {
@@ -84,10 +85,33 @@ internal object IvrNano {
                 ?: continue
             val digit = toDigit(cleaned.substring(0, sepIdx)) ?: continue
             val label = cleaned.substring(sepIdx + 1).trim().replace("**", "").take(36).trim()
-            if (label.length >= 2) seen[digit] = CallAssistClient.Option(digit, label, cached = false)
+            if (label.length < 2) continue
+            if (transcript != null && !isDigitGrounded(digit, transcript)) continue
+            seen[digit] = CallAssistClient.Option(digit, label, cached = false)
         }
         return seen.values.toList()
     }
+
+    /** True iff [digit] appears in [transcript] as a standalone numeral or EN/HI/Hinglish/Devanagari word. */
+    internal fun isDigitGrounded(digit: Char, transcript: String): Boolean {
+        val pattern = GROUNDING_PATTERNS[digit] ?: return false
+        return pattern.containsMatchIn(transcript)
+    }
+
+    private val GROUNDING_PATTERNS: Map<Char, Regex> = mapOf(
+        '0' to Regex("""(?<![0-9०-९])[0०](?![0-9०-९])|\b(?:zero|shunya)\b|शून्य|शून्या|जीरो|ज़िरो|ज़ीरो|जिरो""", RegexOption.IGNORE_CASE),
+        '1' to Regex("""(?<![0-9०-९])[1१](?![0-9०-९])|\b(?:one|ek)\b|एक|वन|वैन""", RegexOption.IGNORE_CASE),
+        '2' to Regex("""(?<![0-9०-९])[2२](?![0-9०-९])|\b(?:two|do)\b|दो|दू|टू|तू""", RegexOption.IGNORE_CASE),
+        '3' to Regex("""(?<![0-9०-९])[3३](?![0-9०-९])|\b(?:three|teen)\b|तीन|थ्री|ट्री""", RegexOption.IGNORE_CASE),
+        '4' to Regex("""(?<![0-9०-९])[4४](?![0-9०-९])|\b(?:four|char|chaar)\b|चार|फोर|फ़ोर""", RegexOption.IGNORE_CASE),
+        '5' to Regex("""(?<![0-9०-९])[5५](?![0-9०-९])|\b(?:five|paanch|panch)\b|पांच|पाँच|पाच|फाइव|फ़ाइव""", RegexOption.IGNORE_CASE),
+        '6' to Regex("""(?<![0-9०-९])[6६](?![0-9०-९])|\b(?:six|chhe|cheh)\b|छह|छः|छे|छै|सिक्स""", RegexOption.IGNORE_CASE),
+        '7' to Regex("""(?<![0-9०-९])[7७](?![0-9०-९])|\b(?:seven|saat|sat)\b|सात|सेवन|सैवन""", RegexOption.IGNORE_CASE),
+        '8' to Regex("""(?<![0-9०-९])[8८](?![0-9०-९])|\b(?:eight|aath|ath)\b|आठ|आट|एट|ऐट""", RegexOption.IGNORE_CASE),
+        '9' to Regex("""(?<![0-9०-९])[9९](?![0-9०-९])|\b(?:nine|nau)\b|नौ|नो|नव|नाइन|नाईन""", RegexOption.IGNORE_CASE),
+        '*' to Regex("""\*|\b(?:star|asterisk)\b|स्टार|तारा""", RegexOption.IGNORE_CASE),
+        '#' to Regex("""#|\b(?:hash|pound)\b|हैश|हॅश|हश|हेश|हैस""", RegexOption.IGNORE_CASE),
+    )
 
     private fun toDigit(raw: String): Char? = when (raw.trim().lowercase()) {
         "0", "zero" -> '0'
