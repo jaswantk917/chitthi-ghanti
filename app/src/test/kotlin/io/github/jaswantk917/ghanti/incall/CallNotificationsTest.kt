@@ -37,4 +37,15 @@ class CallNotificationsTest {
         assertEquals(R.drawable.call_speaker, CallNotifications.speakerIcon(speaker = true))
         assertEquals(R.drawable.call_speaker_off, CallNotifications.speakerIcon(speaker = false))
     }
+
+    @Test
+    fun `turning speaker off returns to earpiece even when a watch is connected over bluetooth`() {
+        val mask = CallAudioState.ROUTE_EARPIECE or CallAudioState.ROUTE_SPEAKER or CallAudioState.ROUTE_BLUETOOTH
+        // Call started on earpiece while Samsung Watch 8 is connected in the background
+        assertEquals(CallAudioState.ROUTE_WIRED_OR_EARPIECE, Calls.returnFromSpeakerRoute(CallAudioState.ROUTE_EARPIECE, mask))
+        // Call actually active on Bluetooth earbuds before switching to speaker -> returns to Bluetooth
+        assertEquals(CallAudioState.ROUTE_BLUETOOTH, Calls.returnFromSpeakerRoute(CallAudioState.ROUTE_BLUETOOTH, mask))
+        // Bluetooth disconnected while on speaker -> falls back safely to earpiece/wired
+        assertEquals(CallAudioState.ROUTE_WIRED_OR_EARPIECE, Calls.returnFromSpeakerRoute(CallAudioState.ROUTE_BLUETOOTH, CallAudioState.ROUTE_EARPIECE or CallAudioState.ROUTE_SPEAKER))
+    }
 }

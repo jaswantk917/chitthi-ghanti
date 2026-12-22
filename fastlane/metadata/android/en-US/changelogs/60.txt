@@ -1,0 +1,1 @@
+• Fixed speaker toggle routing to a background-connected smartwatch (e.g. Galaxy Watch) instead of returning to the phone earpiece

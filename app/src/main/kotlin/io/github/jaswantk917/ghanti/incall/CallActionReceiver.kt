@@ -13,12 +13,11 @@ class CallActionReceiver : BroadcastReceiver() {
             DECLINE -> Calls.ringing?.let { Calls.decline(it.call) }
             HANG_UP -> Calls.live?.let { Calls.hangUp(it.call) }
             MUTE -> Calls.mute(Calls.audio.value?.isMuted != true)
-            // off the speaker, return to Bluetooth if connected, otherwise wired headset or earpiece
+            // off the speaker, return to whatever route was actually in use before speaker (never an idle watch)
             SPEAKER -> {
                 val audio = Calls.audio.value
                 val next = if (audio?.route == CallAudioState.ROUTE_SPEAKER) {
-                    if (audio.supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH != 0) CallAudioState.ROUTE_BLUETOOTH
-                    else CallAudioState.ROUTE_WIRED_OR_EARPIECE
+                    Calls.returnFromSpeakerRoute(audio)
                 } else {
                     CallAudioState.ROUTE_SPEAKER
                 }

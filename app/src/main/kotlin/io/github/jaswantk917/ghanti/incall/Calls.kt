@@ -70,6 +70,8 @@ object Calls {
     val calls: StateFlow<List<CallUi>> = _calls
     private val _audio = MutableStateFlow<CallAudioState?>(null)
     val audio: StateFlow<CallAudioState?> = _audio
+    /** Last active non-speaker audio route, so turning speaker off never dumps audio onto a background-connected watch. */
+    private var previousNonSpeakerRoute: Int = CallAudioState.ROUTE_WIRED_OR_EARPIECE
     private val _ended = MutableStateFlow<Ended?>(null)
     /** the call that just finished, for the "Call ended" beat */
     val ended: StateFlow<Ended?> = _ended
@@ -102,12 +104,34 @@ object Calls {
         }
         conferenceNames.remove(call)
         waitingTones.remove(call)
+        if (tracked.isEmpty()) previousNonSpeakerRoute = CallAudioState.ROUTE_WIRED_OR_EARPIECE
         publish()
     }
 
     internal fun setAudio(state: CallAudioState?) {
         _audio.value = state
+        onAudioRoute(state?.route)
     }
+
+    internal fun onAudioRoute(route: Int?) {
+        when {
+            route == null -> previousNonSpeakerRoute = CallAudioState.ROUTE_WIRED_OR_EARPIECE
+            route != CallAudioState.ROUTE_SPEAKER -> previousNonSpeakerRoute = route
+        }
+    }
+
+    /** Route to return to when turning speaker off: only Bluetooth if the call was actually on Bluetooth beforehand. */
+    internal fun returnFromSpeakerRoute(audio: CallAudioState?): Int =
+        returnFromSpeakerRoute(previousNonSpeakerRoute, audio?.supportedRouteMask ?: 0)
+
+    internal fun returnFromSpeakerRoute(previousRoute: Int, supportedRouteMask: Int): Int =
+        if (previousRoute == CallAudioState.ROUTE_BLUETOOTH &&
+            supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH != 0
+        ) {
+            CallAudioState.ROUTE_BLUETOOTH
+        } else {
+            CallAudioState.ROUTE_WIRED_OR_EARPIECE
+        }
 
     internal fun publish() {
         // a call's number can change under it: when a conference drops to one person, the network

@@ -990,7 +990,7 @@ internal fun callActions(
             } else null,
         ) {
             haptics.play(if (speaker) Haptic.ToggleOff else Haptic.ToggleOn)
-            Calls.route(if (speaker) CallAudioState.ROUTE_EARPIECE else CallAudioState.ROUTE_SPEAKER)
+            Calls.route(if (speaker) Calls.returnFromSpeakerRoute(audio) else CallAudioState.ROUTE_SPEAKER)
         },
         CallAction(
             CallAction.Kind.Hold, Icons.Rounded.Pause, if (held) "On hold" else "Hold", held, MaterialShapes.Puffy,
