@@ -1,8 +1,8 @@
 [versions]
 agp = "9.4.1"
 kotlin = "2.3.21"
-# the beta BOM: Compose UI 1.13 (progressive blur) + Material 3 1.5 (the full Expressive set)
-composeBom = "2026.10.00"
+# stable BOM: Compose UI 1.13.1 (progressive blur) + Material 3 1.5.0 (full Expressive set)
+composeBom = "2026.12.00"
 activityCompose = "1.11.0"
 coreKtx = "1.17.0"
 lifecycle = "2.9.4"
@@ -31,7 +31,7 @@ activity-compose = { module = "androidx.activity:activity-compose", version.ref 
 core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
-compose-bom = { module = "androidx.compose:compose-bom-beta", version.ref = "composeBom" }
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 compose-ui = { module = "androidx.compose.ui:ui" }
 compose-ui-graphics = { module = "androidx.compose.ui:ui-graphics" }
 compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }

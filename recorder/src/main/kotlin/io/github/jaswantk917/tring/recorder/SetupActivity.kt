@@ -153,6 +153,9 @@ internal fun SetupPage(resumed: Int, onBack: () -> Unit, ask: (String) -> Unit) 
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp, bottom = 20.dp),
                 )
 
+                TringCompanionSection(resumed)
+                Spacer(Modifier.size(14.dp))
+
                 Section("Recording", if (mic && service && notes) "On" else null) {
                     Step("Microphone", "So your side of the call is heard.", mic, "Allow") { ask(Manifest.permission.RECORD_AUDIO) }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -199,6 +202,10 @@ internal fun SetupPage(resumed: Int, onBack: () -> Unit, ask: (String) -> Unit) 
                     )
                     if (modelIn) LinkRow("Remove the clearer model", "Frees ${IndicModel.SIZE / 1_000_000} MB. Transcripts it wrote stay.", external = false) { confirmRemove = true }
                     LinkRow("Play Protect", "Paused it to install this? Turn it back on.") { open(Intent("com.google.android.gms.settings.VERIFY_APPS_SETTINGS")) }
+                    LinkRow("Setup guide", "Re-run the step-by-step Tring++ walkthrough.", external = false) {
+                        OnboardingPrefs.reset(context)
+                        onBack()
+                    }
                     LinkRow("Guide and source", "New versions are on GitHub.") { open(Intent(Intent.ACTION_VIEW, Uri.parse(REPO))) }
                     InfoRow("Version", "Tring++ ${BuildConfig.VERSION_NAME}")
                 }
@@ -242,6 +249,65 @@ internal fun SetupPage(resumed: Int, onBack: () -> Unit, ask: (String) -> Unit) 
             confirmButton = { TextButton(onClick = { IndicModel.delete(context); modelIn = false; confirmRemove = false }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Keep") } },
         )
+    }
+}
+
+@Composable
+private fun TringCompanionSection(resumed: Int) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val installed = remember(resumed) { TringLink.isInstalled(context) }
+    Section("Tring phone app", if (installed) "Installed" else null) {
+        if (installed) {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(24.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Tring connected", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Record button, IVR menu, Hold for Me & screening work inside Tring.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                FilledTonalButton(onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    TringLink.openTring(context)
+                }) { Text("Open") }
+            }
+        } else {
+            Text(
+                "Tring++ requires Tring (Phone & SMS). Install Tring to unlock in-call recording controls, IVR menus, and Hold for Me.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        TringLink.openPlayStore(context)
+                    },
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                ) { Text("Google Play") }
+                FilledTonalButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        TringLink.openGitHub(context)
+                    },
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                ) { Text("GitHub") }
+            }
+        }
     }
 }
 

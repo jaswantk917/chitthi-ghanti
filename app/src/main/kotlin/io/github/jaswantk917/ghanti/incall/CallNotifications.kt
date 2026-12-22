@@ -1,6 +1,9 @@
 package io.github.jaswantk917.ghanti.incall
 
 import android.telecom.CallAudioState
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -112,6 +115,46 @@ object CallNotifications {
         }
     }
 
+    // Distinct active-state pill tint for CallStyle's emphasized Speaker button (auto-contrasted by Android)
+    private const val ACTIVE_SPEAKER_COLOR = 0xFF1A73E8.toInt()
+
+    internal fun ongoingSubtitle(
+        phase: Phase,
+        heldTitle: String?,
+        muted: Boolean,
+        route: Int,
+        bluetoothName: String? = null,
+    ): String? {
+        val parts = buildList {
+            when (phase) {
+                Phase.Dialing -> add("Calling…")
+                Phase.Holding -> add("On hold")
+                Phase.ChooseSim -> add("Choose a SIM")
+                else -> heldTitle?.let { add("$it on hold") }
+            }
+            if (phase == Phase.Active || phase == Phase.Dialing || phase == Phase.Holding) {
+                if (muted) add("Muted")
+                when (route) {
+                    CallAudioState.ROUTE_SPEAKER -> add("Speaker")
+                    CallAudioState.ROUTE_BLUETOOTH -> add(bluetoothName?.takeIf { it.isNotBlank() } ?: "Bluetooth")
+                    CallAudioState.ROUTE_WIRED_HEADSET -> add("Headphones")
+                }
+            }
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
+
+    internal fun speakerLabel(speaker: Boolean): CharSequence = if (speaker) {
+        SpannableString("Speaker on").apply {
+            setSpan(ForegroundColorSpan(ACTIVE_SPEAKER_COLOR), 0, length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        }
+    } else {
+        "Speaker"
+    }
+
+    internal fun speakerIcon(speaker: Boolean): Int =
+        if (speaker) R.drawable.call_speaker else R.drawable.call_speaker_off
+
     /** [held]: another call waiting on hold behind this one, named under it */
     internal fun build(context: Context, call: CallUi, held: CallUi? = null): android.app.Notification {
         // the number is how Do Not Disturb's "repeat callers" knows someone called before: Android
@@ -148,23 +191,18 @@ object CallNotifications {
                 .setContentText(call.outcome?.guess?.title ?: if (call.silenced) "Ringing silently · not in your contacts" else null)
             if (!call.silenced && !call.screened) builder.setFullScreenIntent(open, true)
         } else {
+            val audio = Calls.audio.value
+            val muted = audio?.isMuted == true
+            val route = audio?.route ?: CallAudioState.ROUTE_EARPIECE
+            val speaker = route == CallAudioState.ROUTE_SPEAKER
+            val btName = audio?.activeBluetoothDevice?.let { runCatching { it.name }.getOrNull() }
             builder.setStyle(NotificationCompat.CallStyle.forOngoingCall(person, action(context, CallActionReceiver.HANG_UP)))
-                .setContentText(
-                    when (call.phase) {
-                        Phase.Dialing -> "Calling…"
-                        Phase.Holding -> "On hold"
-                        Phase.ChooseSim -> "Choose a SIM"
-                        else -> held?.let { "${it.title} on hold" }
-                    }
-                )
+                .setContentText(ongoingSubtitle(call.phase, held?.title, muted, route, btName))
             if (call.phase == Phase.Active && call.connectedAt > 0) builder.setUsesChronometer(true).setWhen(call.connectedAt)
-            // mute and speaker beside hang up, as on the call screen; posted again as either changes
+            // Keep to one extra pill beside Hang up: Android's CallStyle divides the row evenly and forces
+            // icon + text on every button, so 3 pills clip labels; 2 pills fit cleanly and light up when on.
             if (call.phase == Phase.Active || call.phase == Phase.Dialing || call.phase == Phase.Holding) {
-                val audio = Calls.audio.value
-                val muted = audio?.isMuted == true
-                val speaker = audio?.route == CallAudioState.ROUTE_SPEAKER
-                builder.addAction(if (muted) R.drawable.call_mic else R.drawable.call_mic_off, if (muted) "Unmute" else "Mute", action(context, CallActionReceiver.MUTE))
-                    .addAction(R.drawable.call_speaker, if (speaker) "Speaker off" else "Speaker", action(context, CallActionReceiver.SPEAKER))
+                builder.addAction(speakerIcon(speaker), speakerLabel(speaker), action(context, CallActionReceiver.SPEAKER))
             }
         }
         return builder.build()

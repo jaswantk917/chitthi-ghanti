@@ -184,6 +184,8 @@ class RecordingsActivity : ComponentActivity() {
     private val processor by lazy { Processor.get(this) }
     private var recordings by mutableStateOf<List<Recording>?>(null)
     private var setupDone by mutableStateOf(true)
+    private var showOnboarding by mutableStateOf(false)
+    private var resumedTick by mutableIntStateOf(0)
     private var update by mutableStateOf<Release?>(null)
     private var open by mutableStateOf<Long?>(null)
     private val deleteRequest = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { refresh() }
@@ -192,6 +194,9 @@ class RecordingsActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         open = savedInstanceState?.getLong(EXTRA_OPEN, -1)?.takeIf { it >= 0 } ?: opened(intent)
+        val initialReady = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && recorderOn(this)
+        setupDone = initialReady
+        showOnboarding = open == null && OnboardingPrefs.shouldShow(this, initialReady)
         Updates.schedule(this)
         lifecycleScope.launch {
             runCatching { Updates.check(this@RecordingsActivity) }
@@ -199,27 +204,42 @@ class RecordingsActivity : ComponentActivity() {
         }
         setContent {
             RecorderTheme {
-                RecorderApp(
-                    recordings = recordings,
-                    setupDone = setupDone,
-                    update = update,
-                    open = open,
-                    notes = notes,
-                    processor = processor,
-                    onOpen = { open = it },
-                    onSetup = { startActivity(Intent(this, SetupActivity::class.java)) },
-                    onUpdate = { runCatching { startActivity(Updates.download(it)) } },
-                    onShare = ::share,
-                    onShareText = ::shareText,
-                    onDelete = ::delete,
-                )
+                if (showOnboarding) {
+                    RecorderOnboarding(
+                        resumed = resumedTick,
+                        onAskPermission = { requestPermissions(arrayOf(it), 9) },
+                        onDone = {
+                            OnboardingPrefs.markDone(this)
+                            showOnboarding = false
+                            refresh()
+                        },
+                    )
+                } else {
+                    RecorderApp(
+                        recordings = recordings,
+                        setupDone = setupDone,
+                        update = update,
+                        open = open,
+                        notes = notes,
+                        processor = processor,
+                        onOpen = { open = it },
+                        onSetup = { startActivity(Intent(this, SetupActivity::class.java)) },
+                        onUpdate = { runCatching { startActivity(Updates.download(it)) } },
+                        onShare = ::share,
+                        onShareText = ::shareText,
+                        onDelete = ::delete,
+                    )
+                }
             }
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        opened(intent)?.let { open = it }
+        opened(intent)?.let {
+            open = it
+            showOnboarding = false
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -229,13 +249,27 @@ class RecordingsActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // names from your contacts, asked once; refused, it's in Settings
-        val asked = getSharedPreferences("asked", MODE_PRIVATE)
-        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED && !asked.getBoolean("contacts", false)) {
-            asked.edit().putBoolean("contacts", true).apply()
-            requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 7)
+        Shell.refresh()
+        resumedTick++
+        if (!OnboardingPrefs.isDone(this) && open == null) {
+            showOnboarding = true
+        }
+        // Only ask for Contacts in the background after onboarding is finished
+        if (!showOnboarding) {
+            val asked = getSharedPreferences("asked", MODE_PRIVATE)
+            if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED && !asked.getBoolean("contacts", false)) {
+                asked.edit().putBoolean("contacts", true).apply()
+                requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 7)
+            }
         }
         update = Updates.available(this)
+        refresh()
+    }
+
+    @Deprecated("Deprecated in ComponentActivity")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        resumedTick++
         refresh()
     }
 

@@ -78,6 +78,7 @@ import io.github.jaswantk917.chitthi.ui.thread.ThreadScreen
 import io.github.jaswantk917.chitthi.ui.util.Haptic
 import io.github.jaswantk917.chitthi.ui.util.LocalBlur
 import io.github.jaswantk917.chitthi.ui.util.rememberHaptics
+import io.github.jaswantk917.chitthi.ui.welcome.ChitthiOnboardingState
 import io.github.jaswantk917.chitthi.ui.welcome.WelcomeScreen
 import io.github.jaswantk917.chitthi.work.OtpSweepWorker
 import io.github.jaswantk917.ghanti.CardActions
@@ -217,25 +218,33 @@ class MainActivity : ComponentActivity() {
         val haptics = rememberHaptics()
         var ready by remember { mutableStateOf(isReady()) }
         var declined by remember { mutableStateOf(false) }
+        var permTick by remember { mutableStateOf(0) }
+        val onboardPrefs = remember { getSharedPreferences("chitthi_onboarding", MODE_PRIVATE) }
+        var onboardingDone by remember { mutableStateOf(onboardPrefs.getBoolean("done", false) || isReady()) }
         fun started() {
             app.inbox.start()
             app.inbox.refresh(contactsToo = true)
-        }
-        // the SMS role grants the SMS permissions itself; this asks for the rest
-        val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            ready = isReady()
-            if (ready) started()
         }
         val rest = buildList {
             add(Manifest.permission.READ_CONTACTS)
             add(Manifest.permission.READ_PHONE_STATE)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
         }.toTypedArray()
+        val hasPermissions = remember(permTick, ready) {
+            rest.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        }
+        // the SMS role grants the SMS permissions itself; this asks for the rest
+        val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            permTick++
+            ready = isReady()
+            if (ready) started()
+        }
         val becomeSmsApp = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            ready = isReady()
             if (isSmsApp()) {
                 haptics.play(Haptic.Success)
                 declined = false
-                permissions.launch(rest)
+                started()
             } else {
                 declined = true
             }
@@ -247,6 +256,7 @@ class MainActivity : ComponentActivity() {
                 ready = now
                 if (now) started()
             }
+            permTick++
             onPauseOrDispose {}
         }
         val askForRole = {
@@ -255,10 +265,20 @@ class MainActivity : ComponentActivity() {
                 becomeSmsApp.launch(roles.createRequestRoleIntent(RoleManager.ROLE_SMS))
             }
         }
-        if (!ready) {
+        if (!ready || !onboardingDone) {
             WelcomeScreen(
-                declined = declined,
-                onStart = { if (isSmsApp()) permissions.launch(rest) else askForRole() },
+                state = ChitthiOnboardingState(
+                    isSmsApp = isSmsApp(),
+                    hasPermissions = hasPermissions,
+                    declined = declined,
+                ),
+                onAskSmsApp = askForRole,
+                onAskPermissions = { permissions.launch(rest) },
+                onFinish = {
+                    onboardPrefs.edit().putBoolean("done", true).apply()
+                    onboardingDone = true
+                    if (isReady()) started()
+                },
             )
             return
         }

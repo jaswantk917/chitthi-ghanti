@@ -58,6 +58,7 @@ import io.github.jaswantk917.ghanti.signals.Signal
 import io.github.jaswantk917.ghanti.signals.StrangersRing
 import io.github.jaswantk917.ghanti.signals.Strength
 import io.github.jaswantk917.ghanti.ui.home.ExpectingSheet
+import io.github.jaswantk917.ghanti.ui.home.GhantiOnboardingState
 import io.github.jaswantk917.ghanti.ui.home.GhantiWelcome
 import io.github.jaswantk917.ghanti.ui.home.HomeActions
 import io.github.jaswantk917.ghanti.ui.home.HomeScreen
@@ -165,22 +166,27 @@ class MainActivity : ComponentActivity() {
         }
 
         var declined by remember { mutableStateOf(false) }
-        // one after the other: the phone app role, then its permissions, then the caller ID role that decides which calls ring
+        var permTick by remember { mutableStateOf(0) }
+        val onboardPrefs = remember { getSharedPreferences("ghanti_onboarding", MODE_PRIVATE) }
+        // Existing users who already made Ghanti their phone app skip straight to Home
+        var onboardingDone by remember {
+            mutableStateOf(onboardPrefs.getBoolean("done", false) || setup.isPhoneApp)
+        }
+        val hasPermissions = remember(permTick, setup) {
+            wanted.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        }
         val screeningRole = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { refreshSetup() }
         val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            home.start()
+            permTick++
+            if (setup.isPhoneApp) home.start()
             pendingCall?.let { number -> pendingCall = null; if (canCall()) place(number) }
-            if (setup.isPhoneApp && !setup.screensCalls) {
-                screeningRole.launch(getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING))
-            }
         }
         val role = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             refreshSetup()
             declined = !setup.isPhoneApp
             if (setup.isPhoneApp) {
                 haptics.play(Haptic.Success)
-                val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-                if (missing.isNotEmpty()) permissions.launch(missing.toTypedArray()) else home.start()
+                home.start()
             }
         }
         LaunchedEffect(settings.screen.silenceUnknown) { refreshSetup() }
@@ -262,8 +268,30 @@ class MainActivity : ComponentActivity() {
         val hiddenFaces by app.prefs.hiddenFaces.collectAsState()
         val strangersRing by app.prefs.strangersRing.collectAsState()
         val hasRecorder = remember { Recorder.installed(this) }
-        if (!setup.isPhoneApp) {
-            GhantiWelcome(declined, onStart = { role.launch(getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_DIALER)) })
+        if (!setup.isPhoneApp || !onboardingDone) {
+            GhantiWelcome(
+                state = GhantiOnboardingState(
+                    isPhoneApp = setup.isPhoneApp,
+                    hasPermissions = hasPermissions,
+                    screensCalls = setup.screensCalls,
+                    readsNotifications = setup.readsNotifications,
+                    callStyle = settings.callStyle,
+                    declined = declined,
+                ),
+                onSelectStyle = { style -> app.prefs.update { it.copy(callStyle = style) } },
+                onAskPhoneApp = { role.launch(getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_DIALER)) },
+                onAskPermissions = {
+                    val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+                    if (missing.isNotEmpty()) permissions.launch(missing.toTypedArray()) else permTick++
+                },
+                onAskScreening = { screeningRole.launch(getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)) },
+                onAllowNotifications = ::openListenerSettings,
+                onFinish = {
+                    onboardPrefs.edit().putBoolean("done", true).apply()
+                    onboardingDone = true
+                    home.start()
+                },
+            )
             return
         }
         HomeScreen(state, setup, expecting, usual, actions, record = RecordChoice(recordRules, settings.autoRecord).takeIf { hasRecorder }, hiddenFaces = hiddenFaces, strangersRingUntil = strangersRing.until)
