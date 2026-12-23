@@ -70,6 +70,20 @@ object FullPhotos {
         }
     }
 
+    /**
+     * Asks Play services right now for a specific contact's high-res photo (used when opening a contact card
+     * that currently only has a small thumbnail). Returns true if a sync request was sent.
+     */
+    fun askForContact(context: Context, contactId: Long): Boolean = runCatching {
+        val app = context.applicationContext
+        if (!canAsk(app)) return@runCatching false
+        val waiting = smallOnly(app, contactIds = listOf(contactId))
+        if (waiting.isEmpty()) return@runCatching false
+        waiting.forEach { ask(app, it) }
+        remember(app, waiting)
+        true
+    }.getOrDefault(false)
+
     /** the raw contacts to ask for: not asked before, at most [limit] */
     internal fun pick(waiting: List<Long>, asked: Set<String>, limit: Int): List<Long> =
         waiting.filter { it.toString() !in asked }.distinct().take(limit)

@@ -132,11 +132,13 @@ object PhotoColors {
     private fun hct(hue: Float, chroma: Float, tone: Int) = Color(ColorUtils.M3HCTToColor(hue.mod(360f), chroma, tone.toFloat()))
 
     /**
-     * the smallest full photo the page takes. Contacts keep full photos at up to 720 px, but Google's
-     * synced ones mostly come down at 512 (480 for some): stretched across the screen they're a little
-     * soft, which the user chose over leaving them classic. Smaller ones and the 96 px thumbnails show small, in a shape
+     * the smallest full photo the page takes. Android's tiny contact thumbnails are 96 px (up to 128 px
+     * on some OEMs), while synced Google/WhatsApp/cropped contact photos often come down at 200–400 px.
+     * Treating 200 px and up as full-bleed avoids flagging real contact photos as low-res, while keeping
+     * tiny thumbnails small in a medallion.
      */
-    const val MIN_SIDE = 480
+    const val MIN_SIDE = 200
+    fun isSharp(width: Int, height: Int): Boolean = min(width, height) >= MIN_SIDE
     private const val BINS = 36
     internal const val MIN_CHROMA = 12f
     internal val GREY = Seed(60f, 4f)
@@ -158,6 +160,10 @@ object CallPhotos {
 
     suspend fun load(context: Context, uri: Uri): PhotoState = cache.get(uri) ?: withContext(Dispatchers.IO) { read(context, uri) }.also { cache.put(uri, it) }
 
+    /** Re-reads [uri] bypassing any cached miss (e.g. after Play services syncs a high-res photo). */
+    suspend fun reload(context: Context, uri: Uri): PhotoState =
+        withContext(Dispatchers.IO) { read(context, uri) }.also { cache.put(uri, it) }
+
     private fun read(context: Context, uri: Uri): PhotoState = runCatching {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -167,7 +173,7 @@ object CallPhotos {
         while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= LONGEST) sample *= 2
         val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
             ?: return@runCatching PhotoState.None
-        PhotoState.Ready(CallPhoto(bitmap.asImageBitmap(), seedOf(bitmap), sharp = min(bounds.outWidth, bounds.outHeight) >= PhotoColors.MIN_SIDE))
+        PhotoState.Ready(CallPhoto(bitmap.asImageBitmap(), seedOf(bitmap), sharp = PhotoColors.isSharp(bounds.outWidth, bounds.outHeight)))
     }.getOrDefault(PhotoState.None)
 
     fun seedOf(bitmap: Bitmap): PhotoColors.Seed {

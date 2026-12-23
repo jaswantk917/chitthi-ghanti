@@ -1,6 +1,16 @@
 package io.github.jaswantk917.ghanti.ui.home
 
+import android.database.ContentObserver
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import io.github.jaswantk917.ghanti.data.FullPhotos
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.ui.semantics.testTag
@@ -260,31 +270,75 @@ fun ContactCard(
     var pick by rememberSaveable(contact.id) { mutableStateOf(picture) }
     val look by produceState<CardLook?>(null, contact.id) {
         value = withContext(Dispatchers.IO) {
-            val full = Uri.withAppendedPath(ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, contact.id), ContactsContract.Contacts.Photo.DISPLAY_PHOTO)
-            val art = when (val read = CallPhotos.load(context, full)) {
-                is PhotoState.Ready -> if (read.photo.sharp) CallArt.Photo(read.photo.image, read.photo.seed) else CallArt.Small(read.photo.image, read.photo.seed)
-                else -> when (val small = contact.photo?.let { CallPhotos.load(context, it) }) {
-                    is PhotoState.Ready -> CallArt.Small(small.photo.image, small.photo.seed)
-                    else -> null
+            coroutineScope {
+                val full = Uri.withAppendedPath(ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, contact.id), ContactsContract.Contacts.Photo.DISPLAY_PHOTO)
+                val artJob = async {
+                    when (val read = CallPhotos.load(context, full)) {
+                        is PhotoState.Ready -> if (read.photo.sharp) CallArt.Photo(read.photo.image, read.photo.seed) else CallArt.Small(read.photo.image, read.photo.seed)
+                        else -> when (val small = contact.photo?.let { CallPhotos.load(context, it) }) {
+                            is PhotoState.Ready -> CallArt.Small(small.photo.image, small.photo.seed)
+                            else -> null
+                        }
+                    }
                 }
+                val waJob = async { WhatsApp.forContact(context, contact.id, contact.usualNumber(usual)?.number) }
+                val textsJob = async { texts(context, contact.numbers.map { it.number }) }
+                val framedJob = async { framedArt(context, picture) }
+                CardLook(artJob.await(), waJob.await(), textsJob.await(), framedJob.await())
             }
-            CardLook(art, WhatsApp.forContact(context, contact.id, contact.usualNumber(usual)?.number), texts(context, contact.numbers.map { it.number }), framedArt(context, picture))
         }
     }
-    // a few milliseconds of reading: the tap's tick already answered it, and the card opens once, in its own colours
-    val ready = look ?: return
+    // If loading takes longer than a brief beat (decoding a big photo or querying texts), show an
+    // M3 Expressive loading pill instead of leaving the screen looking frozen.
+    val ready = look
+    if (ready == null) {
+        CardLoadingOverlay(onDismiss = onDismiss)
+        return
+    }
+    var syncedPhoto by remember(contact.id) { mutableStateOf<CallArt.Photo?>(null) }
+    var fetchingFullPhoto by remember(contact.id) { mutableStateOf(false) }
+    val effectivePhoto = syncedPhoto ?: ready.photo
     // their own sharp photo always wins; a photo you framed beats a small one of theirs; drawn picks only stand in for none
-    val ownSharp = ready.photo is CallArt.Photo
+    val ownSharp = effectivePhoto is CallArt.Photo
+    // When a contact currently only has a small thumbnail, ask Play services for their high-res photo
+    // right away and upgrade the hero seamlessly if it arrives while the card is open.
+    LaunchedEffect(contact.id, ready.photo is CallArt.Small) {
+        if (ready.photo !is CallArt.Small) return@LaunchedEffect
+        val asked = withContext(Dispatchers.IO) { FullPhotos.askForContact(context, contact.id) }
+        if (!asked) return@LaunchedEffect
+        fetchingFullPhoto = true
+        val full = Uri.withAppendedPath(ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, contact.id), ContactsContract.Contacts.Photo.DISPLAY_PHOTO)
+        val ticks = Channel<Unit>(Channel.CONFLATED)
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { ticks.trySend(Unit) }
+        }
+        val resolver = context.contentResolver
+        runCatching { resolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, observer) }
+        try {
+            val deadline = System.currentTimeMillis() + 6_000L
+            while (System.currentTimeMillis() < deadline) {
+                val read = CallPhotos.reload(context, full)
+                if (read is PhotoState.Ready && read.photo.sharp) {
+                    syncedPhoto = CallArt.Photo(read.photo.image, read.photo.seed)
+                    break
+                }
+                withTimeoutOrNull(900L) { ticks.receive() }
+            }
+        } finally {
+            runCatching { resolver.unregisterContentObserver(observer) }
+            fetchingFullPhoto = false
+        }
+    }
     var framed by remember(contact.id) { mutableStateOf(ready.framed) }
-    LaunchedEffect(pick) {
+    LaunchedEffect(pick, ownSharp) {
         framed = if (Picks.isPhoto(pick)) withContext(Dispatchers.IO) { framedArt(context, pick) } else null
         // a contact that's since got a sharp photo of their own doesn't need the framed one
         if (ownSharp && Picks.isPhoto(pick)) { pick = null; actions.setPicture(contact.id, null) }
     }
     val art = when {
-        ownSharp -> ready.photo
+        ownSharp -> effectivePhoto
         framed != null && Picks.isPhoto(pick) -> framed
-        ready.photo != null -> ready.photo
+        effectivePhoto != null -> effectivePhoto
         else -> Picks.art(pick, contact.name)
     } ?: CallArt.Letter(contact.name.firstOrNull { it.isLetter() }?.uppercase(), ArtColors.forName(contact.name))
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -391,6 +445,7 @@ fun ContactCard(
                 pick = if (ownSharp) NO_PICKING else pick,
                 onPick = { key -> pick = key; actions.setPicture(contact.id, key) },
                 trip = trip,
+                fetchingFullPhoto = fetchingFullPhoto && !ownSharp,
             )
             trip?.let { TripPicture(it, art, leaveOrigin = true) }
         }
@@ -414,6 +469,7 @@ private fun Card(
     pick: String?,
     onPick: (String?) -> Unit,
     trip: CardTrip? = null,
+    fetchingFullPhoto: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
@@ -832,6 +888,24 @@ private fun Card(
             ) {
                 Image(art.image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 if (Birthdays.isToday(contact.birthday, today) && (trip != null || bloom.value >= 0.98f)) PhotoCap(art.image)
+            }
+            AnimatedVisibility(
+                fetchingFullPhoto && collapse() < 0.25f,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
+                enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.9f),
+                exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.9f),
+            ) {
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(scheme.surfaceContainerHigh.copy(alpha = 0.9f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LoadingIndicator(Modifier.size(16.dp), color = scheme.primary)
+                    Spacer(Modifier.width(7.dp))
+                    Text("Loading full photo…", style = MaterialTheme.typography.labelMedium, color = scheme.onSurface)
+                }
             }
         }
     } else {
@@ -1626,6 +1700,46 @@ internal object CardSettle {
         val last = info.visibleItemsInfo.lastOrNull() ?: return 0f
         if (last.index < info.totalItemsCount - 1) return Float.MAX_VALUE
         return (last.offset + last.size + info.afterContentPadding - info.viewportEndOffset).toFloat().coerceAtLeast(0f)
+    }
+}
+
+/**
+ * Quiet M3 Expressive loading pill shown after a brief 100 ms grace delay while opening a contact card
+ * (decoding a full-res display photo or loading contacts/texts), so slower fetches never feel stuck.
+ */
+@Composable
+internal fun CardLoadingOverlay(onDismiss: () -> Unit) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(100)
+        visible = true
+    }
+    if (!visible) return
+    val scheme = MaterialTheme.colorScheme
+    val pillBg = if (androidx.compose.foundation.isSystemInDarkTheme()) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(pillBg)
+                    .border(1.dp, scheme.outlineVariant.copy(alpha = 0.55f), CircleShape)
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LoadingIndicator(Modifier.size(28.dp), color = scheme.primary)
+                Spacer(Modifier.width(12.dp))
+                Text("Loading photo…", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+            }
+        }
     }
 }
 

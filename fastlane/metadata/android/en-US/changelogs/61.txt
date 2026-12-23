@@ -1,0 +1,3 @@
+• Added M3 Expressive loading indicators while opening a contact card or fetching a contact's full-res photo from Google Contacts
+• Parallelized contact card IO reads (photo, WhatsApp, recent texts) so cards open noticeably faster
+• Loosened the low-resolution photo threshold from 480 px to 200 px so synced contact photos display full-bleed instead of as tiny medallions

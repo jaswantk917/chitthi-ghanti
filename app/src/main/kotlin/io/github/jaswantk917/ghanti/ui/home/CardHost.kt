@@ -48,7 +48,10 @@ fun CardFromState(contactId: Long, state: HomeState, actions: ContactCardActions
     val hiddenFaces by prefs.hiddenFaces.collectAsState()
     val pictures by prefs.pictures.collectAsState()
     val hasRecorder = remember { Recorder.installed(context) }
-    if (!state.loaded) return
+    if (!state.loaded) {
+        GhantiTheme(settings.palette, settings.amoled) { CardLoadingOverlay(onDismiss = onDismiss) }
+        return
+    }
     val contact = state.contacts.firstOrNull { it.id == contactId }
     if (contact == null) {
         LaunchedEffect(contactId) { actions.openInContacts(contactId) }

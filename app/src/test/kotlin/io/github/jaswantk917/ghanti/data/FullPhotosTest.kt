@@ -1,6 +1,9 @@
 package io.github.jaswantk917.ghanti.data
 
+import io.github.jaswantk917.ghanti.ui.incall.PhotoColors
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FullPhotosTest {
@@ -22,5 +25,16 @@ class FullPhotosTest {
     @Test
     fun onceEveryoneIsAskedThereIsNothingLeft() {
         assertEquals(emptyList<Long>(), FullPhotos.pick(listOf(1L, 2L), setOf("1", "2"), 10))
+    }
+
+    @Test
+    fun smallPhotoThresholdKeepsTinyThumbnailsSmallAndAcceptsSyncedPhotos() {
+        assertFalse(PhotoColors.isSharp(96, 96))
+        assertFalse(PhotoColors.isSharp(128, 128))
+        assertFalse(PhotoColors.isSharp(199, 400))
+        assertTrue(PhotoColors.isSharp(200, 200))
+        assertTrue(PhotoColors.isSharp(256, 256))
+        assertTrue(PhotoColors.isSharp(360, 360))
+        assertTrue(PhotoColors.isSharp(512, 512))
     }
 }

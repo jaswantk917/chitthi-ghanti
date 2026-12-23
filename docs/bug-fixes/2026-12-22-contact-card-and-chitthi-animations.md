@@ -160,3 +160,14 @@
 - **Symptom**: With a smartwatch (e.g. Samsung Galaxy Watch 8) connected over Bluetooth HFP in the background, turning Speaker off from the live call notification routed call audio to the watch instead of returning to the phone earpiece.
 - **Root cause**: `CallActionReceiver.SPEAKER` checked `supportedRouteMask and ROUTE_BLUETOOTH != 0`, which is true whenever any HFP device (including a watch on your wrist) is paired, regardless of whether Bluetooth was actually in use for the call.
 - **Fix & why** (`Calls.kt`, `CallActionReceiver.kt`, `InCallScreen.kt`): Track `previousNonSpeakerRoute` inside `Calls.setAudio()` (defaulting to `ROUTE_WIRED_OR_EARPIECE` and resetting when calls end). `Calls.returnFromSpeakerRoute(audio)` only returns to `ROUTE_BLUETOOTH` if the call was actively using Bluetooth right before switching to speaker; otherwise it always returns to `ROUTE_WIRED_OR_EARPIECE`.
+
+
+## 15. Tring `1.61` — Contact Photo Loading Indicators & Looser Low-Res Threshold
+
+- **Symptoms**:
+  1. Tapping a contact image in Ghanti or Chitthi showed nothing while `DISPLAY_PHOTO`, contacts/call-log (`CardHost`), WhatsApp lookup, and recent SMS (`CardTexts`) loaded — making the tap feel stuck. Contacts that only had a 96 px thumbnail also didn't show feedback while fetching their high-res photo from Play Services.
+  2. `PhotoColors.MIN_SIDE = 480` was overly strict, classifying many normal 200–450 px synced contact photos as low-res (`CallArt.Small` medallion) instead of full-bleed `CallArt.Photo`.
+- **Fix & why** (`CallPhoto.kt`, `FullPhotos.kt`, `ContactCard.kt`, `CardHost.kt`, `FullPhotosTest.kt`, `ContactCardTest.kt`):
+  - **Looser threshold**: Lowered `PhotoColors.MIN_SIDE` from `480` → `200` (with pure `PhotoColors.isSharp(w, h)` unit-tested for `96`/`128`/`199` vs `200`/`256`/`360`/`512`) so tiny Android thumbnails (96–128 px) stay in the medallion while normal synced photos show full-bleed.
+  - **Faster open + loading pill**: Parallelized `ContactCard`'s IO reads (`coroutineScope { async { ... } }`) and added `CardLoadingOverlay` (shown after a 100 ms grace delay in both `ContactCard` and Chitthi's `CardHost`, with crisp light/dark surface pill + M3 Expressive `LoadingIndicator`, dismissible on tap/Back).
+  - **Live high-res photo sync**: Added `FullPhotos.askForContact(context, contactId)` + `CallPhotos.reload(context, uri)` and a `ContentObserver` inside `ContactCard` when opening a `CallArt.Small` contact — shows a quiet `"Loading full photo…"` M3 Expressive pill in the hero and upgrades smoothly to full-bleed the moment Play Services writes `DISPLAY_PHOTO`.

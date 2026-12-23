@@ -534,6 +534,27 @@ class ContactCardTest {
         assertEquals(IgnoreRule.Schedule(IgnoreRules.WEEKDAYS, allDay = true, startMin = 9 * 60, endMin = 18 * 60), rules["9000000004"])
     }
 
+    @Test
+    fun loadingOverlayShowsWhileFetchingBiggerPhotoAndDismissesOnTap() {
+        var dismissed = false
+        rule.runOnUiThread { rule.activity.setShowWhenLocked(true); rule.activity.setTurnScreenOn(true) }
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            GhantiTheme(amoled = false) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+                    CardLoadingOverlay(onDismiss = { dismissed = true })
+                }
+            }
+        }
+        Thread.sleep(200)
+        rule.mainClock.advanceTimeBy(350)
+        rule.onNodeWithText("Loading photo…").assertIsDisplayed()
+        snap("contact-card-loading")
+        rule.onNodeWithText("Loading photo…").performClick()
+        rule.mainClock.advanceTimeBy(100)
+        assertTrue(dismissed)
+    }
+
     /** the whole screen as it is: the card is its own window over the test's */
     private fun snap(name: String) {
         val dir = File(rule.activity.getExternalFilesDir(null), "screens").apply { mkdirs() }
