@@ -1,44 +1,27 @@
 package io.github.jaswantk917.chitthi.ui.settings
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import android.os.Build
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Palette as PaletteIcon
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.BlurOn
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Inbox
-import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,21 +29,42 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import io.github.jaswantk917.chitthi.BuildConfig
 import io.github.jaswantk917.chitthi.ai.NanoStatus
 import io.github.jaswantk917.chitthi.data.Settings
 import io.github.jaswantk917.chitthi.ui.theme.Palette
+import io.github.jaswantk917.chitthi.ui.theme.colorScheme
 import io.github.jaswantk917.chitthi.ui.util.Haptic
 import io.github.jaswantk917.chitthi.ui.util.rememberHaptics
+import io.github.jaswantk917.sheet.CardPosition
+import io.github.jaswantk917.sheet.DarkMode
+import io.github.jaswantk917.sheet.PaletteOption
+import io.github.jaswantk917.sheet.PaletteSwatchStrip
+import io.github.jaswantk917.sheet.SettingsActionRow
+import io.github.jaswantk917.sheet.SettingsCard
+import io.github.jaswantk917.sheet.SettingsChoiceRow
+import io.github.jaswantk917.sheet.SettingsGroup
+import io.github.jaswantk917.sheet.SettingsSectionLabel
+import io.github.jaswantk917.sheet.SettingsSwitchRow
 import io.github.jaswantk917.sheet.SheetColumn
+import io.github.jaswantk917.sheet.SuiteFooter
+import io.github.jaswantk917.sheet.ThemeModeStrip
+import io.github.jaswantk917.sheet.cardPosition
+import io.github.jaswantk917.sheet.isDark
 import kotlinx.coroutines.launch
 
 private val deleteChoices = listOf(0 to "Never", 15 to "15 min", 60 to "1 hr", 1440 to "1 day")
+private const val REPO_URL = "https://github.com/jaswantk917/chitthi-ghanti"
 
+/**
+ * Chitthi Settings sheet following the suite-standard M3 Expressive grammar (Samay, Tring, Tring++):
+ * segmented `24 dp / 4 dp` card stacks, visual-first Look hero card, inline-expanding choice pills,
+ * zero explanatory prose on self-evident rows, and a quiet suite footer.
+ */
 @Composable
 fun SettingsSheet(
     settings: Settings,
@@ -76,134 +80,44 @@ fun SettingsSheet(
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        SheetColumn(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-        ) {
-            Text("Settings", style = MaterialTheme.typography.headlineMediumEmphasized)
-            Spacer(Modifier.height(16.dp))
+    var expandedKey by remember { mutableStateOf<String?>(null) }
+    fun toggle(key: String) {
+        expandedKey = if (expandedKey == key) null else key
+    }
 
-            Section(Icons.Rounded.PaletteIcon, "Colours", "Messages blue, or Material You from your wallpaper") {}
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-            ) {
-                Palette.entries.forEachIndexed { i, palette ->
-                    ToggleButton(
-                        checked = settings.palette == palette,
-                        onCheckedChange = { haptics.play(Haptic.Segment); onChange { it.copy(palette = palette) } },
-                        shapes = if (i == 0) ButtonGroupDefaults.connectedLeadingButtonShapes() else ButtonGroupDefaults.connectedTrailingButtonShapes(),
-                        modifier = Modifier.weight(1f),
-                    ) { Text(if (palette == Palette.Chitthi) "Chitthi" else "Wallpaper", maxLines = 1) }
-                }
-            }
-            Section(Icons.Rounded.DarkMode, "AMOLED black", "Pure black backgrounds in dark mode") {
-                Switch(settings.amoled, onCheckedChange = { on ->
-                    haptics.play(if (on) Haptic.ToggleOn else Haptic.ToggleOff)
-                    onChange { it.copy(amoled = on) }
-                })
-            }
-            Section(Icons.Rounded.Inbox, "Personal inside Important", "One tab for your chats and the texts that matter") {
-                Switch(settings.mergePersonal, onCheckedChange = { on ->
-                    haptics.play(if (on) Haptic.ToggleOn else Haptic.ToggleOff)
-                    onChange { it.copy(mergePersonal = on) }
-                })
-            }
-            // only while the two are apart: there's no order to pick with one tab
-            AnimatedVisibility(
-                !settings.mergePersonal,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut(),
-            ) {
-                Section(Icons.Rounded.SwapHoriz, "Personal tab first", "Chitthi opens on your chats") {
-                    Switch(settings.personalFirst, onCheckedChange = { on ->
-                        haptics.play(if (on) Haptic.ToggleOn else Haptic.ToggleOff)
-                        onChange { it.copy(personalFirst = on) }
-                    })
-                }
-            }
-            Section(Icons.Rounded.Sms, "SMS app", if (isDefault) "Chitthi is your SMS app" else "Reading only. Another app handles new messages.") {
-                if (isDefault) Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
-                else Button(onClick = onMakeDefault) { Text("Switch") }
-            }
-            Section(Icons.Rounded.ContentCopy, "Copy codes as they arrive", "The OTP is on your clipboard before you open anything") {
-                Switch(settings.otpAutoCopy, onCheckedChange = { on ->
-                    haptics.play(if (on) Haptic.ToggleOn else Haptic.ToggleOff)
-                    onChange { it.copy(otpAutoCopy = on) }
-                })
-            }
-            Section(
-                Icons.Rounded.DeleteSweep, "Delete old codes",
-                if (isDefault) "Codes from businesses go away once they're this old" else "Needs Chitthi as your SMS app",
-            ) {}
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-            ) {
-                deleteChoices.forEachIndexed { i, (minutes, label) ->
-                    ToggleButton(
-                        checked = settings.otpDeleteAfterMinutes == minutes,
-                        enabled = isDefault,
-                        onCheckedChange = {
-                            haptics.play(Haptic.Segment)
-                            if (minutes == 0) {
-                                onChange { it.copy(otpDeleteAfterMinutes = 0) }
-                            } else {
-                                scope.launch { confirm = minutes to countExpired(minutes) }
-                            }
-                        },
-                        shapes = when (i) {
-                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                            deleteChoices.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                        },
-                        contentPadding = PaddingValues(horizontal = 4.dp),
-                        modifier = Modifier.weight(1f),
-                    ) { Text(label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge) }
-                }
-            }
-            Section(Icons.Rounded.NotificationsOff, "Notify for promos", "Off: promos arrive silently and wait in their tab") {
-                Switch(settings.promoNotifications, onCheckedChange = { on ->
-                    haptics.play(if (on) Haptic.ToggleOn else Haptic.ToggleOff)
-                    onChange { it.copy(promoNotifications = on) }
-                })
-            }
-            Section(Icons.Rounded.Block, "Blocked", "Numbers, senders and words you never want to see") {
-                TextButton(onClick = { haptics.play(Haptic.Tap); onOpenBlocked() }) { Text("Open") }
-            }
-            Section(Icons.Rounded.BlurOn, "Blur under the bars", "Lists melt into the top and bottom edges. Heavy on some phones") {
-                Switch(settings.blur, onCheckedChange = { on ->
-                    haptics.play(if (on) Haptic.ToggleOn else Haptic.ToggleOff)
-                    onChange { it.copy(blur = on) }
-                })
-            }
-            // only phones that have it see it; a row that can't be switched on is just noise
-            AnimatedVisibility(
-                nanoStatus == NanoStatus.Ready || nanoStatus == NanoStatus.Downloading,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut(),
-            ) {
-                Section(
-                    Icons.Rounded.AutoAwesome, "Gemini Nano",
-                    if (nanoStatus == NanoStatus.Ready) "On this phone: re-sorts unsure messages, names unknown senders, suggests replies"
-                    else "Getting the model ready; sorting uses rules meanwhile",
-                ) {
-                    Switch(settings.useNano, onCheckedChange = { on ->
-                        haptics.play(if (on) Haptic.ToggleOn else Haptic.ToggleOff)
-                        onChange { it.copy(useNano = on) }
-                    })
-                }
-            }
-            Section(Icons.Rounded.Code, "Source code", "Tring is open source, on GitHub") {
-                val links = LocalUriHandler.current
-                TextButton(onClick = { haptics.play(Haptic.Tap); links.openUri("https://github.com/jaswantk917/chitthi-ghanti") }) { Text("Open") }
-            }
-            Spacer(Modifier.height(12.dp))
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        SheetColumn(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        ) {
             Text(
-                "Everything is sorted on this phone. Only brand logos are fetched, by website name.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "Settings",
+                style = MaterialTheme.typography.headlineMediumEmphasized,
+                modifier = Modifier.padding(horizontal = 12.dp),
             )
+
+            LookSection(settings, onChange)
+            MessagesSection(
+                settings = settings,
+                isDefault = isDefault,
+                expandedKey = expandedKey,
+                onToggleExpand = ::toggle,
+                onMakeDefault = onMakeDefault,
+                onChange = onChange,
+                onPickDeleteAfter = { minutes ->
+                    if (minutes == 0) {
+                        onChange { it.copy(otpDeleteAfterMinutes = 0) }
+                        expandedKey = null
+                    } else {
+                        scope.launch { confirm = minutes to countExpired(minutes) }
+                    }
+                },
+            )
+            InboxSection(settings, nanoStatus, onChange)
+            MoreSection(onOpenBlocked)
+            SuiteFooter("Tring ${BuildConfig.VERSION_NAME} · On-device · Open source")
         }
     }
 
@@ -224,6 +138,7 @@ fun SettingsSheet(
                     haptics.play(Haptic.Success)
                     onChange { it.copy(otpDeleteAfterMinutes = minutes) }
                     confirm = null
+                    expandedKey = null
                 }) { Text(if (count == 0) "Turn on" else "Delete $count") }
             },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
@@ -232,15 +147,177 @@ fun SettingsSheet(
 }
 
 @Composable
-private fun Section(icon: ImageVector, title: String, line: String, trailing: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun LookSection(
+    settings: Settings,
+    onChange: ((Settings) -> Settings) -> Unit,
+) {
+    val context = LocalContext.current
+    val showPureBlack = settings.darkMode != DarkMode.LIGHT
+    val effectiveDark = settings.darkMode.isDark()
+    val palettes = remember(context, effectiveDark) {
+        Palette.entries
+            .filter { it != Palette.Wallpaper || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }
+            .map { PaletteOption(it, it.displayName, it.colorScheme(context, effectiveDark)) }
+    }
+
+    SettingsSectionLabel("Look")
+    SettingsGroup {
+        SettingsCard(position = CardPosition.TOP) {
+            ThemeModeStrip(
+                selected = settings.darkMode,
+                onSelect = { mode -> onChange { it.copy(darkMode = mode) } },
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 6.dp),
+            )
+            PaletteSwatchStrip(
+                options = palettes,
+                selected = settings.palette,
+                onSelect = { p -> onChange { it.copy(palette = p) } },
+            )
         }
-        Spacer(Modifier.width(12.dp))
-        trailing()
+
+        if (showPureBlack) {
+            SettingsSwitchRow(
+                icon = Icons.Rounded.DarkMode,
+                title = "Pure black",
+                checked = settings.amoled,
+                position = CardPosition.MIDDLE,
+                onChange = { on -> onChange { it.copy(amoled = on) } },
+            )
+        }
+
+        SettingsSwitchRow(
+            icon = Icons.Rounded.BlurOn,
+            title = "Edge blur",
+            checked = settings.blur,
+            position = CardPosition.BOTTOM,
+            onChange = { on -> onChange { it.copy(blur = on) } },
+        )
+    }
+}
+
+@Composable
+private fun MessagesSection(
+    settings: Settings,
+    isDefault: Boolean,
+    expandedKey: String?,
+    onToggleExpand: (String) -> Unit,
+    onMakeDefault: () -> Unit,
+    onChange: ((Settings) -> Settings) -> Unit,
+    onPickDeleteAfter: (Int) -> Unit,
+) {
+    val total = (if (!isDefault) 1 else 0) + 3
+    var cursor = 0
+
+    SettingsSectionLabel("Messages")
+    SettingsGroup {
+        if (!isDefault) {
+            SettingsActionRow(
+                icon = Icons.Rounded.Sms,
+                title = "Default SMS app",
+                subtitle = "Reading only",
+                trailingText = "Switch",
+                position = cardPosition(cursor++, total),
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                badgeColor = MaterialTheme.colorScheme.tertiary,
+                badgeIconColor = MaterialTheme.colorScheme.onTertiary,
+                onClick = onMakeDefault,
+            )
+        }
+
+        SettingsSwitchRow(
+            icon = Icons.Rounded.ContentCopy,
+            title = "Auto-copy codes",
+            checked = settings.otpAutoCopy,
+            position = cardPosition(cursor++, total),
+            onChange = { on -> onChange { it.copy(otpAutoCopy = on) } },
+        )
+
+        SettingsChoiceRow(
+            icon = Icons.Rounded.DeleteSweep,
+            title = "Delete old codes",
+            subtitle = if (!isDefault) "Needs default SMS app" else null,
+            selected = settings.otpDeleteAfterMinutes,
+            options = deleteChoices.map { it.first },
+            valueLabel = { mins -> deleteChoices.firstOrNull { it.first == mins }?.second ?: "Never" },
+            expanded = expandedKey == "otpDelete",
+            enabled = isDefault,
+            position = cardPosition(cursor++, total),
+            onToggleExpand = { onToggleExpand("otpDelete") },
+            onSelect = onPickDeleteAfter,
+        )
+
+        SettingsSwitchRow(
+            icon = Icons.Rounded.NotificationsOff,
+            title = "Notify for promos",
+            checked = settings.promoNotifications,
+            position = cardPosition(cursor, total),
+            onChange = { on -> onChange { it.copy(promoNotifications = on) } },
+        )
+    }
+}
+
+@Composable
+private fun InboxSection(
+    settings: Settings,
+    nanoStatus: NanoStatus,
+    onChange: ((Settings) -> Settings) -> Unit,
+) {
+    val showPersonalFirst = !settings.mergePersonal
+    val showNano = nanoStatus == NanoStatus.Ready || nanoStatus == NanoStatus.Downloading
+    val total = 1 + (if (showPersonalFirst) 1 else 0) + (if (showNano) 1 else 0)
+    var cursor = 0
+
+    SettingsSectionLabel("Inbox")
+    SettingsGroup {
+        SettingsSwitchRow(
+            icon = Icons.Rounded.Inbox,
+            title = "Personal in Important",
+            checked = settings.mergePersonal,
+            position = cardPosition(cursor++, total),
+            onChange = { on -> onChange { it.copy(mergePersonal = on) } },
+        )
+
+        if (showPersonalFirst) {
+            SettingsSwitchRow(
+                icon = Icons.Rounded.SwapHoriz,
+                title = "Personal tab first",
+                checked = settings.personalFirst,
+                position = cardPosition(cursor++, total),
+                onChange = { on -> onChange { it.copy(personalFirst = on) } },
+            )
+        }
+
+        if (showNano) {
+            SettingsSwitchRow(
+                icon = Icons.Rounded.AutoAwesome,
+                title = "Gemini Nano",
+                subtitle = if (nanoStatus == NanoStatus.Downloading) "Downloading model…" else null,
+                checked = settings.useNano,
+                position = cardPosition(cursor, total),
+                onChange = { on -> onChange { it.copy(useNano = on) } },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MoreSection(onOpenBlocked: () -> Unit) {
+    val links = LocalUriHandler.current
+
+    SettingsSectionLabel("More")
+    SettingsGroup {
+        SettingsActionRow(
+            icon = Icons.Rounded.Block,
+            title = "Blocked",
+            position = CardPosition.TOP,
+            onClick = onOpenBlocked,
+        )
+        SettingsActionRow(
+            icon = Icons.Rounded.Code,
+            title = "Source code",
+            trailingText = "GitHub",
+            position = CardPosition.BOTTOM,
+            onClick = { links.openUri(REPO_URL) },
+        )
     }
 }

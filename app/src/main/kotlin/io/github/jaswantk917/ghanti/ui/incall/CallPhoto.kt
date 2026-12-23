@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.LruCache
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -14,6 +13,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -189,8 +189,9 @@ object CallPhotos {
 /** the photo page's colours over the app's own type, shapes and motion; with AMOLED on, the page is black at night */
 @Composable
 fun PhotoTheme(seed: PhotoColors.Seed, content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val amoled = GhantiApp.instance.prefs.settings.collectAsState().value.amoled
+    val settings by GhantiApp.instance.prefs.settings.collectAsState()
+    val dark = with(io.github.jaswantk917.sheet.LocalDarkTheme) { current }
+    val amoled = settings.amoled
     val scheme = remember(seed, dark, amoled) {
         PhotoColors.scheme(seed, dark).let { if (dark && amoled) it.copy(surface = Color.Black, background = Color.Black) else it }
     }

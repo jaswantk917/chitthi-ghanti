@@ -6,6 +6,7 @@ import io.github.jaswantk917.ghanti.signals.DeliveryRules
 import io.github.jaswantk917.ghanti.signals.ScreenSettings
 import io.github.jaswantk917.ghanti.ui.theme.Palette
 import io.github.jaswantk917.ghanti.ui.incall.Picks
+import io.github.jaswantk917.sheet.DarkMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -14,6 +15,7 @@ data class Settings(
     /** progressive blur under the bars; heavy for Mali GPUs, so on by default only on Pixels */
     val blur: Boolean = Build.MANUFACTURER.equals("Google", ignoreCase = true),
     val palette: Palette = Palette.Ghanti,
+    val darkMode: DarkMode = DarkMode.SYSTEM,
     val amoled: Boolean = false,
     /** a firm pulse when the other side picks up, a soft one when the call ends */
     val callBuzz: Boolean = true,
@@ -175,6 +177,7 @@ class Prefs(context: Context) {
         ),
         blur = prefs.getBoolean("blur", Settings().blur),
         palette = Palette.entries.firstOrNull { it.name == prefs.getString("palette", null) } ?: Palette.Ghanti,
+        darkMode = DarkMode.entries.firstOrNull { it.name == prefs.getString("dark_mode", null) } ?: DarkMode.SYSTEM,
         amoled = prefs.getBoolean("amoled", false),
         callBuzz = prefs.getBoolean("call_buzz", true),
         autoRecord = AutoRecord.entries.firstOrNull { it.name == prefs.getString("auto_record", null) } ?: AutoRecord.Off,
@@ -189,6 +192,7 @@ class Prefs(context: Context) {
             .putBoolean("repeat_callers", next.screen.repeatCallers)
             .putBoolean("blur", next.blur)
             .putString("palette", next.palette.name)
+            .putString("dark_mode", next.darkMode.name)
             .putBoolean("amoled", next.amoled)
             .putBoolean("call_buzz", next.callBuzz)
             .putString("auto_record", next.autoRecord.name)

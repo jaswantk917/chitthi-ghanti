@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performSemanticsAction
@@ -77,7 +78,7 @@ class AutoRecordScreensTest {
 
     private fun notCut(text: String) {
         val layout = mutableListOf<TextLayoutResult>()
-        rule.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
+        rule.onAllNodesWithText(text).onLast().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
         // the line's own right edge against the box: didOverflowWidth compares with the widest allowed, not the text
         val l = layout.first()
         assertFalse("$text is cut off", l.isLineEllipsized(0) || l.getLineRight(0) > l.size.width + 0.5f)
@@ -90,19 +91,19 @@ class AutoRecordScreensTest {
         content {
             SettingsSheet(settings, Setup(true, true, true, false), onChange = { settings = it(settings) }, onMakeDefault = {}, onAllowNotifications = {}, onOpenBlocked = {}, onDismiss = {}, hasRecorder = true)
         }
-        rule.onNodeWithText("Every call").performScrollTo().assertIsDisplayed()
-        listOf("Off", "People I pick", "Strangers", "Every call").forEach(::notCut)
-        rule.onNodeWithText("People I pick").performClick()
+        rule.onNodeWithText("Auto-record").performScrollTo().performClick()
+        rule.waitForIdle()
+        listOf("Off", "Picked", "Strangers", "All").forEach(::notCut)
+        rule.onNodeWithText("Picked").performClick()
         rule.waitForIdle()
         assertEquals(AutoRecord.Chosen, settings.autoRecord)
-        rule.onNodeWithText("Only people set to Always on their card").assertIsDisplayed()
         snap("auto-record-settings", dialog = true)
     }
 
     @Test
     fun withoutTheRecorderSettingsSayNothingOfIt() {
         content { SettingsSheet(Settings(), Setup(true, true, true, false), onChange = {}, onMakeDefault = {}, onAllowNotifications = {}, onOpenBlocked = {}, onDismiss = {}, hasRecorder = false) }
-        rule.onNodeWithText("Everything is decided", substring = true).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("On-device · Open source", substring = true).performScrollTo().assertIsDisplayed()
         assertEquals(0, rule.onAllNodesWithText("record", substring = true, ignoreCase = true).fetchSemanticsNodes().size)
         // Tring's own source link stays; nothing points at the companion app
         assertEquals(0, rule.onAllNodesWithText("Tring++", substring = true).fetchSemanticsNodes().size)
@@ -116,14 +117,14 @@ class AutoRecordScreensTest {
             rule.onNode(isDialog()).performTouchInput { swipeUp(startY = bottom * 0.8f, endY = bottom * 0.2f) }
             rule.waitForIdle()
         }
-        val footer = rule.onNodeWithText("Everything is decided", substring = true).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+        val footer = rule.onNodeWithText("On-device · Open source", substring = true).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
         val window = rule.activity.window.decorView
         val bar = window.rootWindowInsets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
         val room = (window.height - bar - footer.bottom) / window.resources.displayMetrics.density
         snap("settings-end", dialog = true)
         assertTrue("only $room dp between the last line and the navigation bar", room >= 32f)
         rule.onNodeWithText("Source code").assertIsDisplayed()
-        notCut("Tring is open source, on GitHub")
+        notCut("GitHub")
     }
 
     @Test

@@ -1744,7 +1744,7 @@ internal fun CardLoadingOverlay(onDismiss: () -> Unit) {
     }
     if (!visible) return
     val scheme = MaterialTheme.colorScheme
-    val pillBg = if (androidx.compose.foundation.isSystemInDarkTheme()) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest
+    val pillBg = if (io.github.jaswantk917.sheet.LocalDarkTheme.current) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),

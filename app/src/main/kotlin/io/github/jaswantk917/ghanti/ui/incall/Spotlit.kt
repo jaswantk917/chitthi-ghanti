@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun Modifier.spotlit(
     shape: Shape,
-    beam: Color = if (isSystemInDarkTheme()) Color.White else MaterialTheme.colorScheme.primary,
+    beam: Color = if (io.github.jaswantk917.sheet.LocalDarkTheme.current) Color.White else MaterialTheme.colorScheme.primary,
     restingRim: Color = Color.Transparent,
 ): Modifier {
     // across in a breath, then a pause, about a ring's rhythm

@@ -134,7 +134,7 @@ private fun IvrMenuCard(
 ) {
     val haptics = rememberHaptics()
     val scheme = MaterialTheme.colorScheme
-    val dark = isSystemInDarkTheme()
+    val dark = io.github.jaswantk917.sheet.LocalDarkTheme.current
     val shape = RoundedCornerShape(26.dp)
     val surface = if (dark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest
     val allCached = assist.options.isNotEmpty() && assist.options.all { it.cached }
@@ -287,7 +287,7 @@ private fun HoldForMeCard(
 ) {
     val haptics = rememberHaptics()
     val scheme = MaterialTheme.colorScheme
-    val dark = isSystemInDarkTheme()
+    val dark = io.github.jaswantk917.sheet.LocalDarkTheme.current
     val ready = assist.holdStage == CallAssistClient.HoldStage.HumanReady
     val shape = RoundedCornerShape(28.dp)
     val surface = if (dark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest

@@ -1,0 +1,2 @@
+• Redesigned Chitthi and Ghanti settings to match Samay's suite-standard Material 3 Expressive style with segmented cards, inline choice pills, and a cleaner layout
+• Added Auto / Light / Dark theme mode and morphing colour palette swatches to the Look card (with Pure black hidden in Light mode)

@@ -101,7 +101,7 @@ class HubActivity : ComponentActivity() {
         setContent {
             // Chitthi's palette, black and blur settings, so the hub looks like the sides it leads to
             val settings by (application as ChitthiApp).prefs.settings.collectAsState()
-            ChitthiTheme(settings.palette, settings.amoled) {
+            ChitthiTheme(settings.palette, settings.amoled, settings.darkMode) {
                 CompositionLocalProvider(LocalBlur provides settings.blur) {
                 Hub(
                     sides = sides,

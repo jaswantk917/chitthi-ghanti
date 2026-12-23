@@ -61,7 +61,7 @@ class InCallActivity : ComponentActivity() {
         )
         setContent {
             val settings by GhantiApp.instance.prefs.settings.collectAsState()
-            GhantiTheme(settings.palette, settings.amoled) {
+            GhantiTheme(settings.palette, settings.amoled, settings.darkMode) {
                 CompositionLocalProvider(LocalBlur provides settings.blur) { Route(settings.callStyle) }
             }
         }

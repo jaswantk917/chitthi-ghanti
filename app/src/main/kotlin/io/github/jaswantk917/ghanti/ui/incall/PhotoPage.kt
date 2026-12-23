@@ -209,7 +209,7 @@ internal fun PhotoPage(
     val incoming = other?.takeIf { it.phase == Phase.Ringing && !ended }
     val assistActive = other == null && !ended && assist.mode != CallAssistClient.Mode.Off
     val holdReady = assistActive && assist.mode == CallAssistClient.Mode.Hold && assist.holdStage == CallAssistClient.HoldStage.HumanReady
-    val dark = isSystemInDarkTheme()
+    val dark = io.github.jaswantk917.sheet.LocalDarkTheme.current
     // on hold, dialing, or while another call/assist takes focus, the photo softens; once connected it blooms to full colour
     val colour by animateFloatAsState(
         when {
@@ -447,7 +447,7 @@ private fun PhotoWaitingTakeover(
     }
     PhotoTheme(incomingArt.seed) {
         val scheme = MaterialTheme.colorScheme
-        val dark = isSystemInDarkTheme()
+        val dark = io.github.jaswantk917.sheet.LocalDarkTheme.current
         val haptics = rememberHaptics()
         val accent = if (dark) Color(0xFF7BE89A) else AnswerGreen
         val accentInk = if (dark) Color(0xFF9DF2B0) else Color(0xFF136F2E)
@@ -663,7 +663,7 @@ private fun PhotoWaitingTakeover(
 @Composable
 private fun ActiveCallPill(active: CallUi, canHoldCurrent: Boolean, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val dark = isSystemInDarkTheme()
+    val dark = io.github.jaswantk917.sheet.LocalDarkTheme.current
     val dot = if (dark) Color(0xFF7BE89A) else AnswerGreen
     val surface = if (dark) scheme.surfaceContainerHigh.copy(alpha = 0.92f) else scheme.surfaceContainerLowest.copy(alpha = 0.94f)
     Row(
@@ -789,7 +789,7 @@ private fun WaitingActionPill(
 @Composable
 private fun DialingAura(art: CallArt, dialing: Boolean, bloom: Float, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val dark = isSystemInDarkTheme()
+    val dark = io.github.jaswantk917.sheet.LocalDarkTheme.current
     val photo = (art as? CallArt.Photo)?.image
     val face by produceState<FaceSpot?>(null, photo) {
         value = photo?.let { img -> withContext(Dispatchers.Default) { CapSpots.findFace(img.asAndroidBitmap()) } }

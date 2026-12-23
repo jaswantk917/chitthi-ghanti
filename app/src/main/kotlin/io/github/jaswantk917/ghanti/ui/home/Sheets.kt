@@ -1,23 +1,14 @@
 package io.github.jaswantk917.ghanti.ui.home
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,45 +24,42 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeliveryDining
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.LocalTaxi
 import androidx.compose.material.icons.rounded.NotificationsOff
-import androidx.compose.material.icons.rounded.Palette as PaletteIcon
 import androidx.compose.material.icons.rounded.Portrait
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material.icons.rounded.Vibration
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import io.github.jaswantk917.chitthi.BuildConfig
 import io.github.jaswantk917.ghanti.data.AutoRecord
 import io.github.jaswantk917.ghanti.data.CallStyle
 import io.github.jaswantk917.ghanti.data.Prefs
@@ -82,16 +70,37 @@ import io.github.jaswantk917.ghanti.signals.Signal
 import io.github.jaswantk917.ghanti.signals.StrangersRing
 import io.github.jaswantk917.ghanti.signals.Strength
 import io.github.jaswantk917.ghanti.ui.components.SpringSegments
-import io.github.jaswantk917.ghanti.ui.components.springPick
 import io.github.jaswantk917.ghanti.ui.theme.Palette
+import io.github.jaswantk917.ghanti.ui.theme.colorScheme
 import io.github.jaswantk917.ghanti.ui.util.Haptic
 import io.github.jaswantk917.ghanti.ui.util.clockTime
 import io.github.jaswantk917.ghanti.ui.util.rememberHaptics
+import io.github.jaswantk917.sheet.CardPosition
+import io.github.jaswantk917.sheet.DarkMode
+import io.github.jaswantk917.sheet.PaletteOption
+import io.github.jaswantk917.sheet.PaletteSwatchStrip
+import io.github.jaswantk917.sheet.SettingsActionRow
+import io.github.jaswantk917.sheet.SettingsCard
+import io.github.jaswantk917.sheet.SettingsChoiceRow
+import io.github.jaswantk917.sheet.SettingsGroup
+import io.github.jaswantk917.sheet.SettingsSectionLabel
+import io.github.jaswantk917.sheet.SettingsSwitchRow
 import io.github.jaswantk917.sheet.SheetColumn
+import io.github.jaswantk917.sheet.SuiteFooter
+import io.github.jaswantk917.sheet.ThemeModeStrip
+import io.github.jaswantk917.sheet.cardPosition
+import io.github.jaswantk917.sheet.isDark
 import kotlin.math.abs
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 
+private const val REPO_URL = "https://github.com/jaswantk917/chitthi-ghanti"
+
+/**
+ * Ghanti Settings sheet following the suite-standard M3 Expressive grammar (Samay, Tring, Tring++):
+ * segmented `24 dp / 4 dp` card stacks, visual-first Look hero card, inline-expanding choice pills,
+ * zero explanatory prose on self-evident rows, and a quiet suite footer.
+ */
 @Composable
 fun SettingsSheet(
     settings: Settings,
@@ -103,160 +112,262 @@ fun SettingsSheet(
     onDismiss: () -> Unit,
     hasRecorder: Boolean = LocalContext.current.let { remember { Recorder.installed(it) } },
 ) {
-    val haptics = rememberHaptics()
-    fun toggle(on: Boolean) = haptics.play(if (on) Haptic.ToggleOn else Haptic.ToggleOff)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        SheetColumn(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
-            Text("Settings", style = MaterialTheme.typography.headlineMediumEmphasized)
-            Spacer(Modifier.height(16.dp))
-            Section(Icons.Rounded.Call, "Phone app", if (setup.isPhoneApp) "Ghanti answers your calls" else "Another app handles calls") {
-                if (setup.isPhoneApp) Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
-                else Button(onClick = onMakeDefault) { Text("Switch") }
-            }
-            if (setup.isPhoneApp && !setup.screensCalls) {
-                Section(Icons.Rounded.NotificationsOff, "Caller ID & spam app", "Ghanti needs this too, to decide which calls ring") {
-                    Button(onClick = onMakeDefault) { Text("Allow") }
-                }
-            }
-            Section(Icons.Rounded.NotificationsOff, "Silence strangers", "Numbers not in your contacts ring without a sound. They still show, so you can answer") {
-                Switch(settings.screen.silenceUnknown, onCheckedChange = { on -> toggle(on); onChange { it.copy(screen = it.screen.copy(silenceUnknown = on)) } })
-            }
-            // both only mean something while strangers are silenced: off, they fold up into it
-            AnimatedVisibility(
-                settings.screen.silenceUnknown,
-                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec(), expandFrom = Alignment.Top) +
-                    fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
-                    slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { -it / 3 },
-                exit = shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec(), shrinkTowards = Alignment.Top) +
-                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
-                    slideOutVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { -it / 3 },
-            ) {
-                Column {
-                    Section(
-                        Icons.Rounded.DeliveryDining, "Let delivery calls ring",
-                        if (setup.readsNotifications) "While an order or ride is on its way, strangers ring out loud"
-                        else "Needs notification access, to see what's on its way",
-                    ) {
-                        if (setup.readsNotifications) {
-                            Switch(settings.screen.letDeliveries, onCheckedChange = { on ->
-                                toggle(on); onChange { it.copy(screen = it.screen.copy(letDeliveries = on)) }
-                            })
-                        } else {
-                            Button(onClick = onAllowNotifications) { Text("Allow") }
-                        }
-                    }
-                    Section(Icons.Rounded.Replay, "Ring if they call again", "A second call within 3 minutes usually matters") {
-                        Switch(settings.screen.repeatCallers, onCheckedChange = { on ->
-                            toggle(on); onChange { it.copy(screen = it.screen.copy(repeatCallers = on)) }
-                        })
-                    }
-                }
-                }
-            Section(Icons.Rounded.Vibration, "Vibrate when calls connect and end", "A firm pulse when they pick up, a soft one when they hang up or the call drops. Felt with the phone at your ear") {
-                Switch(settings.callBuzz, onCheckedChange = { on -> toggle(on); onChange { it.copy(callBuzz = on) } })
-            }
-            if (hasRecorder) {
-                Section(
-                    Icons.Rounded.FiberManualRecord, "Record calls by themselves",
-                    when (settings.autoRecord) {
-                        AutoRecord.Off -> "Tap Record during a call when you want one"
-                        AutoRecord.Chosen -> "Only people set to Always on their card"
-                        AutoRecord.Strangers -> "Numbers not in your contacts record as soon as they connect"
-                        AutoRecord.Everyone -> "Every call records as soon as it connects. Tap Record to stop one"
-                    },
-                    lines = 2,
-                ) {}
-                FlowRow(Modifier.fillMaxWidth().padding(start = 40.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    AutoRecord.entries.forEach { mode ->
-                        ToggleButton(
-                            checked = settings.autoRecord == mode,
-                            onCheckedChange = { haptics.play(Haptic.Segment); onChange { it.copy(autoRecord = mode) } },
-                            modifier = Modifier.springPick(settings.autoRecord == mode),
-                        ) {
-                            Text(
-                                when (mode) {
-                                    AutoRecord.Off -> "Off"
-                                    AutoRecord.Chosen -> "People I pick"
-                                    AutoRecord.Strangers -> "Strangers"
-                                    AutoRecord.Everyone -> "Every call"
-                                },
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-            Section(Icons.Rounded.Block, "Blocked", "Numbers and rules, like every 140… telemarketer") {
-                TextButton(onClick = { haptics.play(Haptic.Tap); onOpenBlocked() }) { Text("Open") }
-            }
-            Section(
-                Icons.Rounded.Portrait, "Call screen",
-                when (settings.callStyle) {
-                    CallStyle.Classic -> "Their face in a shape, in the middle"
-                    CallStyle.Photo -> "Their own photo fills the top and colours the page"
-                },
-                lines = 2,
-            ) {}
-            SpringSegments(
-                labels = listOf("Classic", "Photo"),
-                selected = CallStyle.entries.indexOf(settings.callStyle),
-                onSelect = { i ->
-                    val style = CallStyle.entries[i]
-                    if (style != settings.callStyle) {
-                        haptics.play(Haptic.Segment)
-                        onChange { it.copy(callStyle = style) }
-                    }
-                },
-                modifier = Modifier.padding(bottom = 4.dp),
-            )
-            Section(Icons.Rounded.PaletteIcon, "Colours", "Messages blue, or Material You from your wallpaper") {}
-            SpringSegments(
-                labels = Palette.entries.map { if (it == Palette.Ghanti) "Ghanti" else "Wallpaper" },
-                selected = Palette.entries.indexOf(settings.palette),
-                onSelect = { i ->
-                    val palette = Palette.entries[i]
-                    if (palette != settings.palette) {
-                        haptics.play(Haptic.Segment)
-                        onChange { it.copy(palette = palette) }
-                    }
-                },
-                modifier = Modifier.padding(bottom = 4.dp),
-            )
-            Section(Icons.Rounded.DarkMode, "AMOLED black", "Pure black backgrounds in dark mode") {
-                Switch(settings.amoled, onCheckedChange = { on -> toggle(on); onChange { it.copy(amoled = on) } })
-            }
-            Section(Icons.Rounded.BlurOn, "Use blur", "Lists melt into the edges, and a caller's photo into the call screen. Heavy on some phones", lines = 2) {
-                Switch(settings.blur, onCheckedChange = { on -> toggle(on); onChange { it.copy(blur = on) } })
-            }
-            Section(Icons.Rounded.Code, "Source code", "Tring is open source, on GitHub") {
-                val links = LocalUriHandler.current
-                TextButton(onClick = { haptics.play(Haptic.Tap); links.openUri("https://github.com/jaswantk917/chitthi-ghanti") }) { Text("Open") }
-            }
-            Spacer(Modifier.height(12.dp))
+    var expandedKey by remember { mutableStateOf<String?>(null) }
+    fun toggle(key: String) {
+        expandedKey = if (expandedKey == key) null else key
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        SheetColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Text(
-                "Everything is decided on this phone. Notifications are only checked for words like \"on the way\"; nothing is uploaded.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "Settings",
+                style = MaterialTheme.typography.headlineMediumEmphasized,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+
+            LookSection(settings, onChange)
+            CallsSection(
+                settings = settings,
+                setup = setup,
+                hasRecorder = hasRecorder,
+                expandedKey = expandedKey,
+                onToggleExpand = ::toggle,
+                onMakeDefault = onMakeDefault,
+                onChange = onChange,
+            )
+            ScreeningSection(
+                settings = settings,
+                setup = setup,
+                onAllowNotifications = onAllowNotifications,
+                onChange = onChange,
+            )
+            MoreSection(onOpenBlocked)
+            SuiteFooter("Tring ${BuildConfig.VERSION_NAME} · On-device · Open source")
+        }
+    }
+}
+
+@Composable
+private fun LookSection(
+    settings: Settings,
+    onChange: ((Settings) -> Settings) -> Unit,
+) {
+    val context = LocalContext.current
+    val showPureBlack = settings.darkMode != DarkMode.LIGHT
+    val effectiveDark = settings.darkMode.isDark()
+    val palettes = remember(context, effectiveDark) {
+        Palette.entries
+            .filter { it != Palette.Wallpaper || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }
+            .map { PaletteOption(it, it.displayName, it.colorScheme(context, effectiveDark)) }
+    }
+
+    SettingsSectionLabel("Look")
+    SettingsGroup {
+        SettingsCard(position = CardPosition.TOP) {
+            ThemeModeStrip(
+                selected = settings.darkMode,
+                onSelect = { mode -> onChange { it.copy(darkMode = mode) } },
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 6.dp),
+            )
+            PaletteSwatchStrip(
+                options = palettes,
+                selected = settings.palette,
+                onSelect = { p -> onChange { it.copy(palette = p) } },
+            )
+        }
+
+        if (showPureBlack) {
+            SettingsSwitchRow(
+                icon = Icons.Rounded.DarkMode,
+                title = "Pure black",
+                checked = settings.amoled,
+                position = CardPosition.MIDDLE,
+                onChange = { on -> onChange { it.copy(amoled = on) } },
+            )
+        }
+
+        SettingsSwitchRow(
+            icon = Icons.Rounded.BlurOn,
+            title = "Edge blur",
+            checked = settings.blur,
+            position = CardPosition.BOTTOM,
+            onChange = { on -> onChange { it.copy(blur = on) } },
+        )
+    }
+}
+
+@Composable
+private fun CallsSection(
+    settings: Settings,
+    setup: Setup,
+    hasRecorder: Boolean,
+    expandedKey: String?,
+    onToggleExpand: (String) -> Unit,
+    onMakeDefault: () -> Unit,
+    onChange: ((Settings) -> Settings) -> Unit,
+) {
+    val needsPhone = !setup.isPhoneApp
+    val needsScreeningRole = setup.isPhoneApp && !setup.screensCalls
+    val total = (if (needsPhone) 1 else 0) + (if (needsScreeningRole) 1 else 0) + 2 + (if (hasRecorder) 1 else 0)
+    var cursor = 0
+
+    SettingsSectionLabel("Calls")
+    SettingsGroup {
+        if (needsPhone) {
+            SettingsActionRow(
+                icon = Icons.Rounded.Call,
+                title = "Default phone app",
+                subtitle = "Not handling calls",
+                trailingText = "Switch",
+                position = cardPosition(cursor++, total),
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                badgeColor = MaterialTheme.colorScheme.tertiary,
+                badgeIconColor = MaterialTheme.colorScheme.onTertiary,
+                onClick = onMakeDefault,
+            )
+        }
+
+        if (needsScreeningRole) {
+            SettingsActionRow(
+                icon = Icons.Rounded.NotificationsOff,
+                title = "Caller ID & spam",
+                subtitle = "Needed to filter calls",
+                trailingText = "Allow",
+                position = cardPosition(cursor++, total),
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                badgeColor = MaterialTheme.colorScheme.tertiary,
+                badgeIconColor = MaterialTheme.colorScheme.onTertiary,
+                onClick = onMakeDefault,
+            )
+        }
+
+        SettingsChoiceRow(
+            icon = Icons.Rounded.Portrait,
+            title = "Call screen",
+            selected = settings.callStyle,
+            options = CallStyle.entries,
+            valueLabel = { if (it == CallStyle.Photo) "Photo" else "Classic" },
+            expanded = expandedKey == "callStyle",
+            position = cardPosition(cursor++, total),
+            onToggleExpand = { onToggleExpand("callStyle") },
+            onSelect = { style ->
+                onChange { it.copy(callStyle = style) }
+                onToggleExpand("callStyle")
+            },
+        )
+
+        SettingsSwitchRow(
+            icon = Icons.Rounded.Vibration,
+            title = "Vibrate on connect",
+            checked = settings.callBuzz,
+            position = cardPosition(cursor++, total),
+            onChange = { on -> onChange { it.copy(callBuzz = on) } },
+        )
+
+        if (hasRecorder) {
+            SettingsChoiceRow(
+                icon = Icons.Rounded.FiberManualRecord,
+                title = "Auto-record",
+                selected = settings.autoRecord,
+                options = AutoRecord.entries,
+                valueLabel = ::autoRecordLabel,
+                expanded = expandedKey == "autoRecord",
+                proportionalWeights = true,
+                position = cardPosition(cursor, total),
+                onToggleExpand = { onToggleExpand("autoRecord") },
+                onSelect = { mode ->
+                    onChange { it.copy(autoRecord = mode) }
+                    onToggleExpand("autoRecord")
+                },
+            )
+        }
+    }
+}
+
+private fun autoRecordLabel(mode: AutoRecord): String = when (mode) {
+    AutoRecord.Off -> "Off"
+    AutoRecord.Chosen -> "Picked"
+    AutoRecord.Strangers -> "Strangers"
+    AutoRecord.Everyone -> "All"
+}
+
+@Composable
+private fun ScreeningSection(
+    settings: Settings,
+    setup: Setup,
+    onAllowNotifications: () -> Unit,
+    onChange: ((Settings) -> Settings) -> Unit,
+) {
+    val silencing = settings.screen.silenceUnknown
+    val total = if (silencing) 3 else 1
+    var cursor = 0
+
+    SettingsSectionLabel("Screening")
+    SettingsGroup {
+        SettingsSwitchRow(
+            icon = Icons.Rounded.NotificationsOff,
+            title = "Silence strangers",
+            checked = silencing,
+            position = cardPosition(cursor++, total),
+            onChange = { on -> onChange { it.copy(screen = it.screen.copy(silenceUnknown = on)) } },
+        )
+
+        if (silencing) {
+            if (setup.readsNotifications) {
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.DeliveryDining,
+                    title = "Delivery calls",
+                    checked = settings.screen.letDeliveries,
+                    position = cardPosition(cursor++, total),
+                    onChange = { on -> onChange { it.copy(screen = it.screen.copy(letDeliveries = on)) } },
+                )
+            } else {
+                SettingsActionRow(
+                    icon = Icons.Rounded.DeliveryDining,
+                    title = "Delivery calls",
+                    subtitle = "Needs notification access",
+                    trailingText = "Allow",
+                    position = cardPosition(cursor++, total),
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    badgeColor = MaterialTheme.colorScheme.tertiary,
+                    badgeIconColor = MaterialTheme.colorScheme.onTertiary,
+                    onClick = onAllowNotifications,
+                )
+            }
+
+            SettingsSwitchRow(
+                icon = Icons.Rounded.Replay,
+                title = "Repeat callers",
+                checked = settings.screen.repeatCallers,
+                position = cardPosition(cursor, total),
+                onChange = { on -> onChange { it.copy(screen = it.screen.copy(repeatCallers = on)) } },
             )
         }
     }
 }
 
 @Composable
-private fun Section(icon: ImageVector, title: String, line: String, lines: Int = 1, trailing: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            // a line that changes with a choice below keeps [lines] of room, so picking doesn't push the rows under it
-            val motion = MaterialTheme.motionScheme
-            AnimatedContent(line, transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) }, label = "line") { shown ->
-                Text(shown, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = lines)
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        trailing()
+private fun MoreSection(onOpenBlocked: () -> Unit) {
+    val links = LocalUriHandler.current
+
+    SettingsSectionLabel("More")
+    SettingsGroup {
+        SettingsActionRow(
+            icon = Icons.Rounded.Block,
+            title = "Blocked",
+            position = CardPosition.TOP,
+            onClick = onOpenBlocked,
+        )
+        SettingsActionRow(
+            icon = Icons.Rounded.Code,
+            title = "Source code",
+            trailingText = "GitHub",
+            position = CardPosition.BOTTOM,
+            onClick = { links.openUri(REPO_URL) },
+        )
     }
 }
 

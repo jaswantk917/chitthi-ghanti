@@ -98,7 +98,7 @@ class BlockedActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val settings by ChitthiApp.instance.prefs.settings.collectAsState()
-            ChitthiTheme(settings.palette, settings.amoled) { BlockedScreen(onBack = ::finish) }
+            ChitthiTheme(settings.palette, settings.amoled, settings.darkMode) { BlockedScreen(onBack = ::finish) }
         }
     }
 }

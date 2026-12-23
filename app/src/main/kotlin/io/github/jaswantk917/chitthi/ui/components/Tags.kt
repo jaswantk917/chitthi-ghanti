@@ -49,7 +49,7 @@ import kotlinx.coroutines.delay
 /** Money in and out reads at a glance in green and red, in both themes. */
 @Composable
 fun moneyColors(debit: Boolean): Pair<Color, Color> {
-    val dark = isSystemInDarkTheme()
+    val dark = io.github.jaswantk917.sheet.LocalDarkTheme.current
     return when {
         debit -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
         dark -> Color(0xFF1D4B2A) to Color(0xFFB4F1C1)

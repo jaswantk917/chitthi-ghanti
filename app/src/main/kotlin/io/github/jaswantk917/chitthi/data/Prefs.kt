@@ -3,6 +3,7 @@ package io.github.jaswantk917.chitthi.data
 import android.content.Context
 import android.os.Build
 import io.github.jaswantk917.chitthi.ui.theme.Palette
+import io.github.jaswantk917.sheet.DarkMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -15,6 +16,7 @@ data class Settings(
     /** progressive blur under the bars; heavy for Mali GPUs, so on by default only on Pixels */
     val blur: Boolean = Build.MANUFACTURER.equals("Google", ignoreCase = true),
     val palette: Palette = Palette.Chitthi,
+    val darkMode: DarkMode = DarkMode.SYSTEM,
     val amoled: Boolean = false,
     /** one Important tab for your chats and the texts that matter */
     val mergePersonal: Boolean = false,
@@ -34,6 +36,7 @@ class Prefs(context: Context) {
         useNano = prefs.getBoolean("use_nano", true),
         blur = prefs.getBoolean("blur", Settings().blur),
         palette = Palette.entries.firstOrNull { it.name == prefs.getString("palette", null) } ?: Palette.Chitthi,
+        darkMode = DarkMode.entries.firstOrNull { it.name == prefs.getString("dark_mode", null) } ?: DarkMode.SYSTEM,
         amoled = prefs.getBoolean("amoled", false),
         mergePersonal = prefs.getBoolean("merge_personal", false),
         personalFirst = prefs.getBoolean("personal_first", false),
@@ -48,6 +51,7 @@ class Prefs(context: Context) {
             .putBoolean("use_nano", next.useNano)
             .putBoolean("blur", next.blur)
             .putString("palette", next.palette.name)
+            .putString("dark_mode", next.darkMode.name)
             .putBoolean("amoled", next.amoled)
             .putBoolean("merge_personal", next.mergePersonal)
             .putBoolean("personal_first", next.personalFirst)

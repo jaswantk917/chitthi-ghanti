@@ -105,7 +105,7 @@ class MainActivity : ComponentActivity() {
         handle(intent)
         setContent {
             val settings by app.prefs.settings.collectAsState()
-            GhantiTheme(settings.palette, settings.amoled) {
+            GhantiTheme(settings.palette, settings.amoled, settings.darkMode) {
                 CompositionLocalProvider(LocalBlur provides settings.blur, LocalPictures provides rememberPictures()) { Root() }
             }
         }
