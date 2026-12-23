@@ -162,6 +162,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -263,6 +264,29 @@ fun ContactCard(
     /** per-person call ignore rules, keyed by last 10 digits */
     ignoreRules: Map<String, IgnoreRule> = emptyMap(),
 ) {
+    key(contact.id) {
+        ContactCardBody(
+            contact, usual, recents, callOnWhatsApp, record, hiddenFaces, actions, onDismiss,
+            picture, elsewhere, texts, ignoreRules,
+        )
+    }
+}
+
+@Composable
+private fun ContactCardBody(
+    contact: Contact,
+    usual: String?,
+    recents: List<RecentRow>,
+    callOnWhatsApp: Set<String>,
+    record: RecordChoice?,
+    hiddenFaces: Set<String>,
+    actions: ContactCardActions,
+    onDismiss: () -> Unit,
+    picture: String?,
+    elsewhere: List<CallEntry>,
+    texts: (Context, List<String>) -> List<CardText>,
+    ignoreRules: Map<String, IgnoreRule>,
+) {
     val context = LocalContext.current
     // the face you tapped to open this, if you did: its picture grows into the card's top
     val origin = remember(contact.id) { CardOrigin.take() }
@@ -345,8 +369,9 @@ fun ContactCard(
     val trip = remember(contact.id) { origin?.let { CardTrip(it.key, it.rect, it::liveRect) } }
     val motion = MaterialTheme.motionScheme
     val going = rememberCoroutineScope()
-    var sheetUp by remember { mutableStateOf(true) }
-    var flownOut by remember { mutableStateOf(false) }
+    var sheetUp by remember(contact.id) { mutableStateOf(true) }
+    var flownOut by remember(contact.id) { mutableStateOf(false) }
+    var dismissing by remember(contact.id) { mutableStateOf(false) }
     if (trip != null) {
         trip.offset = { runCatching { sheet.requireOffset() }.getOrDefault(Float.NaN) }
         trip.near = with(LocalDensity.current) { 14.dp.toPx() }
@@ -407,28 +432,29 @@ fun ContactCard(
     PhotoTheme(art.seed) {
         if (sheetUp) ModalBottomSheet(
             onDismissRequest = {
+                if (dismissing) return@ModalBottomSheet
+                dismissing = true
                 if (trip == null || trip.isFinished()) {
                     onDismiss()
                 } else going.launch {
-                    if (trip.leg != CardTrip.Leg.Home) {
-                        if (trip.card() == null) {
-                            onDismiss()
-                            return@launch
+                    try {
+                        if (trip.leg != CardTrip.Leg.Home) {
+                            if (trip.card() == null) return@launch
+                            flownOut = true
+                            repeat(2) { withFrameNanos { } }
+                            sheetUp = false
+                            withTimeoutOrNull(1_200) {
+                                trip.flyHome(motion.defaultSpatialSpec())
+                                trip.finishHome()
+                            }
+                        } else if (!trip.isHome()) {
+                            flownOut = true
+                            repeat(2) { withFrameNanos { } }
+                            sheetUp = false
+                            withTimeoutOrNull(1_200) { snapshotFlow { trip.isFinished() }.first { it } }
                         }
-                        flownOut = true
-                        repeat(2) { withFrameNanos { } }
-                        sheetUp = false
-                        trip.flyHome(motion.defaultSpatialSpec())
-                        trip.finishHome()
-                        onDismiss()
-                    } else if (trip.isHome()) {
-                        // already landed on the face and CardOrigin.back() has revealed the real face behind the sheet
-                        onDismiss()
-                    } else {
-                        flownOut = true
-                        repeat(2) { withFrameNanos { } }
-                        sheetUp = false
-                        withTimeoutOrNull(3_000) { snapshotFlow { trip.isFinished() }.first { it } }
+                    } finally {
+                        CardOrigin.back(trip.key)
                         onDismiss()
                     }
                 }
@@ -655,12 +681,12 @@ private fun Card(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Way(Icons.Rounded.Call, "Call", strong = true, tall = true, index = 0) { haptics.play(Haptic.Send); actions.phoneCall(number) }
-                        if (voice != null) Way(Icons.Rounded.WifiCalling3, "WhatsApp call", strong = false, tall = true, index = 1) { haptics.play(Haptic.Send); actions.whatsApp(voice) }
+                        if (voice != null) Way(Icons.Rounded.WifiCalling3, "WhatsApp", strong = false, tall = true, index = 1, description = "WhatsApp call") { haptics.play(Haptic.Send); actions.whatsApp(voice) }
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Way(Icons.Rounded.Sms, "Text", strong = false, tall = false, index = 2, subtle = true) { haptics.play(Haptic.Tap); actions.message(number) }
-                        if (chat != null) Way(Icons.Rounded.Chat, "WhatsApp chat", strong = false, tall = false, index = 3, subtle = true) { haptics.play(Haptic.Tap); actions.whatsApp(chat) }
+                        if (chat != null) Way(Icons.Rounded.Chat, "WhatsApp", strong = false, tall = false, index = 3, subtle = true, description = "WhatsApp chat") { haptics.play(Haptic.Tap); actions.whatsApp(chat) }
                     }
                 } else {
                     Row(
@@ -1263,6 +1289,7 @@ private fun RowScope.Way(
     index: Int,
     subtle: Boolean = false,
     weight: Float = 1f,
+    description: String? = null,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1290,6 +1317,7 @@ private fun RowScope.Way(
             .clip(RoundedCornerShape(if (tall) 20.dp else 16.dp))
             .background(bg)
             .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,

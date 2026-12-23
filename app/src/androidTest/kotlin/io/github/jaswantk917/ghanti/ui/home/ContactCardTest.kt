@@ -555,6 +555,51 @@ class ContactCardTest {
         assertTrue(dismissed)
     }
 
+    @Test
+    fun switchingContactDuringDismissMountsFreshSheetWithoutStuckPopup() {
+        val other = Contact(9_999_002L, "Babu Bhaiya", null, false, listOf(PhoneNumber("+91 90000 00005", "Shop")))
+        var active by mutableStateOf<Contact?>(asha)
+        var token by mutableStateOf(1L)
+        rule.runOnUiThread {
+            rule.activity.setShowWhenLocked(true)
+            rule.activity.setTurnScreenOn(true)
+            rule.activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        rule.setContent {
+            GhantiTheme(amoled = false) {
+                active?.let { c ->
+                    val openToken = token
+                    androidx.compose.runtime.key(c.id, openToken) {
+                        ContactCard(
+                            c, null, recents, emptySet(), record = null, hiddenFaces = emptySet(),
+                            actions = actions,
+                            onDismiss = { if (token == openToken) active = null },
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1_500)
+        rule.onNodeWithText("Asha Verma").assertIsDisplayed()
+        // Immediately switch to a different contact (simulating tapping another row during fly-home dismiss)
+        rule.runOnUiThread {
+            token++
+            active = other
+        }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1_500)
+        rule.onNodeWithText("Babu Bhaiya").assertIsDisplayed()
+        // Re-open the same contact with a fresh token (simulating tapping same row during fly-home dismiss)
+        rule.runOnUiThread {
+            token++
+            active = other
+        }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1_500)
+        rule.onNodeWithText("Babu Bhaiya").assertIsDisplayed()
+    }
+
     /** the whole screen as it is: the card is its own window over the test's */
     private fun snap(name: String) {
         val dir = File(rule.activity.getExternalFilesDir(null), "screens").apply { mkdirs() }

@@ -12,10 +12,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/screens/chitthi.jpg" width="200" alt="Chitthi: a bank code on top, bills, travel and payments tagged">&nbsp;
-  <img src="docs/screens/ghanti.jpg" width="200" alt="Ghanti: Recents with a delivery on its way">&nbsp;
-  <img src="docs/screens/call.jpg" width="200" alt="A call from a delivery rider">&nbsp;
-  <img src="docs/screens/recording.jpg" width="200" alt="A recorded call in Recents, with Tring++">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/01_chitthi_otp.png" width="160" alt="Chitthi: one-tap OTPs and smart inbox sorting">&nbsp;
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/02_ghanti_recents.png" width="160" alt="Ghanti: strangers silenced while expected deliveries ring">&nbsp;
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/03_delivery_call.png" width="160" alt="Incoming delivery call with live order context">&nbsp;
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/04_photo_call.png" width="160" alt="Full-bleed photo call screen tinted to each contact">&nbsp;
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/05_contact_ignore.png" width="160" alt="Contact card with scheduled call silencing">
 </p>
 
 Two apps in one install, each with its own icon. Use one, or both.

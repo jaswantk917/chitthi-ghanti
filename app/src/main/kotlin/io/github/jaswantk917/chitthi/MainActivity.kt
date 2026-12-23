@@ -45,6 +45,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -110,6 +112,7 @@ class MainActivity : ComponentActivity() {
     private var saving by mutableStateOf<String?>(null)
     /** a saved person's card, over the chat: the same card Ghanti shows */
     private var cardFor by mutableStateOf<Long?>(null)
+    private var cardToken by mutableLongStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -194,7 +197,7 @@ class MainActivity : ComponentActivity() {
                 )?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }
             }.getOrNull()
         } else null
-        if (saved != null) cardFor = saved else saving = number
+        if (saved != null) { cardToken++; cardFor = saved } else saving = number
     }
 
     /** the card's taps, from Chitthi: Text goes to their chat here, not out to another app */
@@ -284,7 +287,10 @@ class MainActivity : ComponentActivity() {
         }
         Screens(askForRole)
         SaveNumberChoice(saving, onTap = { haptics.play(Haptic.Tap) }, onClose = { saving = null })
-        cardFor?.let { id -> CardHost(id, cardActions, onDismiss = { cardFor = null }) }
+        cardFor?.let { id ->
+            val token = cardToken
+            key(id, token) { CardHost(id, cardActions, onDismiss = { if (cardToken == token) cardFor = null }) }
+        }
     }
 
     @Composable

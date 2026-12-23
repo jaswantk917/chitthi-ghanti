@@ -1,0 +1,2 @@
+• Fixed contact cards needing a second tap or leaving a frozen avatar overlay when tapping another contact while a previous card was closing
+• Fixed truncated WhatsApp call and chat button labels inside the contact card

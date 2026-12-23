@@ -171,3 +171,26 @@
   - **Looser threshold**: Lowered `PhotoColors.MIN_SIDE` from `480` → `200` (with pure `PhotoColors.isSharp(w, h)` unit-tested for `96`/`128`/`199` vs `200`/`256`/`360`/`512`) so tiny Android thumbnails (96–128 px) stay in the medallion while normal synced photos show full-bleed.
   - **Faster open + loading pill**: Parallelized `ContactCard`'s IO reads (`coroutineScope { async { ... } }`) and added `CardLoadingOverlay` (shown after a 100 ms grace delay in both `ContactCard` and Chitthi's `CardHost`, with crisp light/dark surface pill + M3 Expressive `LoadingIndicator`, dismissible on tap/Back).
   - **Live high-res photo sync**: Added `FullPhotos.askForContact(context, contactId)` + `CallPhotos.reload(context, uri)` and a `ContentObserver` inside `ContactCard` when opening a `CallArt.Small` contact — shows a quiet `"Loading full photo…"` M3 Expressive pill in the hero and upgrades smoothly to full-bleed the moment Play Services writes `DISPLAY_PHOTO`.
+
+
+---
+
+## 2026-12-23 — Contact Card Second-Tap Swallow, Stuck Duplicate Avatar Popup & WhatsApp Button Truncation (`v1.62`)
+
+### Symptoms (captured on Pixel 9 video + screenshot)
+1. **Opens only on second tap after dismissing:** Closing a contact card (Back swipe) and tapping the same contact within the ~600–900 ms spring tail of `TripPicture` flying home did nothing on tap 1; tap 2 opened it.
+2. **Frozen duplicate profile pic + clicks permanently dead:** Tapping a *different* contact while the previous card's fly-home popup was still finishing froze a duplicate circular avatar over the list (while the real row scrolled underneath) and prevented any contact card from opening again until app restart.
+3. **Truncated WhatsApp action buttons:** Inside `ContactCard`, `"WhatsApp call"` and `"WhatsApp chat"` truncated to `"WhatsAp..."` and `"WhatsApp ..."`.
+
+### Root Cause
+1. In `ghanti/MainActivity.kt`, `openContact(id)` simply assigned `card = id` without a monotonic open token and without `key(...)`. In `ContactCard.kt`, `sheetUp`, `flownOut`, and `ModalBottomSheetState` were remembered without keying by `contact.id`.
+2. While a card was in its post-dismiss fly-home phase (`sheetUp = false`, `flownOut = true`, `trip.flyHome()` still settling before calling `onDismiss()`):
+   - Tapping the **same** contact assigned `card = id` (same value → no recomposition), and moments later the finishing `onDismiss()` cleared `card = null`, swallowing tap 1.
+   - Tapping a **different** contact changed `card` from `id1` to `id2` while `ContactCard` reused the existing composition slot: `sheetUp` stayed `false` (so `ModalBottomSheet` never mounted for the new contact!) and `flownOut` stayed `true` (mounting a `TripPicture` popup with `leaveOrigin = false` whose `trip.flyIn()` hung forever waiting for `sheet` to rest — freezing a duplicate avatar over the scrollable list and locking out all subsequent card opens!).
+3. `"WhatsApp call"` / `"WhatsApp chat"` exceeded half-row pill width with icon + 12 dp padding.
+
+### Fix & Decisions
+- **Monotonic open-token (`cardToken`) + `key(id, token)`** in both `ghanti/MainActivity.kt` and `chitthi/MainActivity.kt`, with guarded `onDismiss = { if (cardToken == token) card = null }`. Every tap (same or different contact) immediately disposes any in-flight fly-home popup (`DisposableEffect` calls `CardOrigin.back(trip.key)` cleanly) and mounts a fresh `ContactCard`, while a stale dismiss callback can never clear a newly opened card.
+- **Defense-in-depth inside `ContactCard.kt`:** Wrapped `ContactCard` body in `key(contact.id)`, keyed `sheetUp`/`flownOut`/`dismissing` on `contact.id`, guarded `onDismissRequest` against duplicate triggers, bounded the fly-home wait to `withTimeoutOrNull(1_200)`, and unconditionally called `CardOrigin.back(trip.key)` + `onDismiss()` in `finally`.
+- **Clean WhatsApp labels:** Shortened the two `Way` labels to `"WhatsApp"` (paired with their distinct voice/chat icons and full accessibility `contentDescription = "WhatsApp call"` / `"WhatsApp chat"`) so they never ellipsize.
+- **Regression test:** Added `ContactCardTest#switchingContactDuringDismissMountsFreshSheetWithoutStuckPopup`.

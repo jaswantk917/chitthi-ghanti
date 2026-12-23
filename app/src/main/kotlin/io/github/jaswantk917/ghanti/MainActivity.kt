@@ -33,6 +33,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -87,8 +89,14 @@ class MainActivity : ComponentActivity() {
     private var imeis by mutableStateOf<List<String>?>(null)
     /** a number being saved: Tring asks whether it's a new contact or goes to someone you have */
     private var saving by mutableStateOf<String?>(null)
-    /** the contact whose card is open */
+    /** the contact whose card is open, paired with a monotonic token so re-tapping during a fly-home dismiss mounts fresh */
     private var card by mutableStateOf<Long?>(null)
+    private var cardToken by mutableLongStateOf(0L)
+
+    private fun openCard(id: Long) {
+        cardToken++
+        card = id
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -130,7 +138,7 @@ class MainActivity : ComponentActivity() {
             data?.scheme == "tel" -> keypad = data.schemeSpecificPart.orEmpty()
             // Tring++: a recording's contact, on their card
             intent?.action == Intent.ACTION_VIEW && data?.authority == android.provider.ContactsContract.AUTHORITY ->
-                data.lastPathSegment?.toLongOrNull()?.let { card = it }
+                data.lastPathSegment?.toLongOrNull()?.let(::openCard)
             // the call log's VIEW and the headset's CALL_BUTTON open the app as it is
             intent?.action == Intent.ACTION_DIAL && data == null -> keypad = ""
         }
@@ -223,7 +231,7 @@ class MainActivity : ComponentActivity() {
                 override fun addContact(number: String) {
                     saving = number
                 }
-                override fun openContact(id: Long) { card = id }
+                override fun openContact(id: Long) { openCard(id) }
                 override fun openInContacts(id: Long) {
                     card = null
                     startActivity(Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, id)))
@@ -323,21 +331,24 @@ class MainActivity : ComponentActivity() {
         val whatsAppNumbers by app.prefs.whatsAppNumbers.collectAsState()
         val ignoreRules by app.prefs.ignoreRules.collectAsState()
         card?.let { id ->
+            val token = cardToken
             val contact = state.contacts.firstOrNull { it.id == id }
             if (contact == null) {
                 // not loaded (or just deleted): Contacts' own page instead
-                LaunchedEffect(id) { actions.openInContacts(id) }
+                LaunchedEffect(id, token) { actions.openInContacts(id) }
             } else {
-                ContactCard(
-                    contact, usual[contact.id], state.recents, whatsAppNumbers,
-                    record = RecordChoice(recordRules, settings.autoRecord).takeIf { hasRecorder },
-                    hiddenFaces = hiddenFaces,
-                    actions = actions,
-                    onDismiss = { card = null },
-                    picture = app.prefs.pictures.value[contact.id],
-                    elsewhere = state.whatsAppCalls,
-                    ignoreRules = ignoreRules,
-                )
+                key(id, token) {
+                    ContactCard(
+                        contact, usual[contact.id], state.recents, whatsAppNumbers,
+                        record = RecordChoice(recordRules, settings.autoRecord).takeIf { hasRecorder },
+                        hiddenFaces = hiddenFaces,
+                        actions = actions,
+                        onDismiss = { if (cardToken == token) card = null },
+                        picture = app.prefs.pictures.value[contact.id],
+                        elsewhere = state.whatsAppCalls,
+                        ignoreRules = ignoreRules,
+                    )
+                }
             }
         }
         if (expectingOpen) {
