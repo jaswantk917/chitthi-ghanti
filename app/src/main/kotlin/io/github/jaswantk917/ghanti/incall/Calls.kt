@@ -45,8 +45,15 @@ data class CallUi(
     val waitingTones: String? = null,
     /** Tring Recorder answered it first and has handed it back */
     val screened: Boolean = false,
+    /** Public helpline name from the bundled/synced IVR catalog (only when not a saved contact) */
+    val helplineName: String? = null,
 ) {
-    val title: String get() = if (participants.isNotEmpty()) names(participants.map { it.title }) else person?.name ?: networkName ?: number.ifBlank { "Private number" }
+    val title: String
+        get() = if (participants.isNotEmpty()) {
+            names(participants.map { it.title })
+        } else {
+            person?.name ?: networkName ?: helplineName ?: number.ifBlank { "Private number" }
+        }
     val silenced get() = outcome?.rang == false && !screened
 }
 
@@ -257,6 +264,7 @@ object Calls {
             sims = sims,
             waitingTones = waitingTones[call],
             screened = ScreenHandoff.wasScreened(call),
+            helplineName = if (person == null) GhantiApp.instance.ivrCatalog.nameFor(number) else null,
         )
     }
 }

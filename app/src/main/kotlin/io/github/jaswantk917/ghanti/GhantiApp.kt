@@ -4,6 +4,7 @@ import android.content.Context
 import io.github.jaswantk917.ghanti.data.Memos
 import io.github.jaswantk917.ghanti.data.Prefs
 import io.github.jaswantk917.ghanti.incall.CallNotifications
+import io.github.jaswantk917.ghanti.incall.IvrCatalog
 import io.github.jaswantk917.ghanti.screen.ScreenLog
 import io.github.jaswantk917.ghanti.signals.Signals
 
@@ -13,6 +14,7 @@ class GhantiApp private constructor(context: Context) {
     val signals by lazy { Signals(context) }
     val screenLog by lazy { ScreenLog(context) }
     val memos by lazy { Memos(context) }
+    val ivrCatalog by lazy { IvrCatalog(context) }
 
     companion object {
         lateinit var instance: GhantiApp
@@ -21,6 +23,7 @@ class GhantiApp private constructor(context: Context) {
         fun start(context: Context) {
             instance = GhantiApp(context.applicationContext)
             CallNotifications.createChannels(context)
+            instance.ivrCatalog.syncIfStale()
         }
     }
 }

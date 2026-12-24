@@ -125,6 +125,7 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -163,6 +164,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.jaswantk917.ghanti.data.Contact
 import io.github.jaswantk917.ghanti.data.HomeState
 import io.github.jaswantk917.ghanti.data.Kind
+import io.github.jaswantk917.ghanti.incall.CallAssistClient
 import io.github.jaswantk917.ghanti.data.RecentRow
 import io.github.jaswantk917.ghanti.data.Suggested
 import io.github.jaswantk917.ghanti.data.Suggestions
@@ -555,6 +557,7 @@ private fun RecentsPage(
         val playingIn = recents.firstOrNull { row -> row.recordings.values.any { it.id == playback.id } }?.group?.key
         if (playback.id != null && playingIn != open) playback.stop()
     }
+    val ivrOffer by CallAssistClient.postCall.collectAsState()
     LazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
         if (!setup.isPhoneApp) {
             item(key = "setup-phone") {
@@ -586,6 +589,17 @@ private fun RecentsPage(
                     "Let delivery calls through",
                     "Ghanti looks at notifications for words like \"on the way\", so the rider's call rings. Nothing leaves this phone.",
                     "Allow", actions::allowNotifications, Modifier.animateItem(),
+                )
+            }
+        }
+        ivrOffer?.let { offer ->
+            item(key = "ivr-post-call") {
+                IvrPostCallCard(
+                    offer = offer,
+                    onDonate = { CallAssistClient.submitPostCallDonation() },
+                    onVote = { worked -> CallAssistClient.submitPostCallVote(worked) },
+                    onDismiss = { CallAssistClient.dismissPostCall() },
+                    modifier = Modifier.animateItem(),
                 )
             }
         }

@@ -33,10 +33,12 @@ data class RecentRow(
     val before: String? = null,
     /** by call log id: the calls Tring Recorder recorded */
     val recordings: Map<Long, CallRecording> = emptyMap(),
+    /** public helpline name from the IVR catalog when not a saved contact */
+    val helplineName: String? = null,
 ) {
     /** who you said it was, newest call first */
     val label get() = group.entries.firstNotNullOfOrNull { memos[it.id]?.label }
-    val title get() = name ?: label ?: group.number.ifBlank { "Private number" }
+    val title get() = name ?: label ?: helplineName ?: group.number.ifBlank { "Private number" }
 }
 
 data class HomeState(
@@ -88,6 +90,7 @@ class Home(private val context: Context, private val scope: CoroutineScope) {
         contacts.forEach { c -> c.numbers.forEach { byNumber[DeliveryRules.last10(it.number)] = c } }
         val log = GhantiApp.instance.screenLog
         val memos = GhantiApp.instance.memos.all.value
+        val catalog = GhantiApp.instance.ivrCatalog
         val calls = Recents.load(context)
         val recorded = if (Recorder.installed(context)) CallRecordings.match(calls, CallRecordings.load(context)) else emptyMap()
         val recents = Recents.group(calls).map { group ->
@@ -102,6 +105,7 @@ class Home(private val context: Context, private val scope: CoroutineScope) {
                 memos = group.entries.mapNotNull { e -> MemoList.match(memos, e.number, e.date)?.let { e.id to it } }.toMap(),
                 before = if (contact == null) MemoList.previousLabel(memos, group.number, oldest) else null,
                 recordings = group.entries.mapNotNull { e -> recorded[e.id]?.let { e.id to it } }.toMap(),
+                helplineName = if (contact == null) catalog.nameFor(group.number) else null,
             )
         }
         return HomeState(loaded = true, recents = recents, contacts = contacts, whatsAppCalls = WhatsAppCalls.all(context))
