@@ -248,17 +248,25 @@ fun <T> SettingsChoiceRow(
     subtitle: String? = null,
     proportionalWeights: Boolean = false,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    badgeActive: Boolean = expanded,
+    pillContainerColor: Color? = null,
+    pillContentColor: Color? = null,
+    extraContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val haptics = rememberSettingsHaptics()
     val press = remember { MutableInteractionSource() }
     val showExpanded = enabled && expanded
+    val targetPillFill = pillContainerColor
+        ?: if (showExpanded) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
+    val targetPillInk = pillContentColor
+        ?: if (showExpanded) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
     val pillFill by animateColorAsState(
-        if (showExpanded) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+        targetPillFill,
         MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "choicePillFill",
     )
     val pillInk by animateColorAsState(
-        if (showExpanded) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+        targetPillInk,
         MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "choicePillInk",
     )
@@ -292,7 +300,7 @@ fun <T> SettingsChoiceRow(
                     .alpha(if (enabled) 1f else 0.55f),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconBadge(icon = icon, active = showExpanded)
+                IconBadge(icon = icon, active = enabled && (showExpanded || badgeActive))
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -343,14 +351,17 @@ fun <T> SettingsChoiceRow(
                 enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeIn(),
                 exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
             ) {
-                ChoiceGroup(
-                    options = options,
-                    selected = selected,
-                    label = optionLabel,
-                    onSelect = onSelect,
-                    proportionalWeights = proportionalWeights,
-                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                )
+                Column(Modifier.fillMaxWidth()) {
+                    ChoiceGroup(
+                        options = options,
+                        selected = selected,
+                        label = optionLabel,
+                        onSelect = onSelect,
+                        proportionalWeights = proportionalWeights,
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = if (extraContent == null) 12.dp else 10.dp),
+                    )
+                    extraContent?.invoke(this)
+                }
             }
         }
     }

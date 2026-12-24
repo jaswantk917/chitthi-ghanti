@@ -29,6 +29,7 @@ import io.github.jaswantk917.chitthi.ui.util.onLongPress
 import io.github.jaswantk917.chitthi.ui.util.laterLabel
 import io.github.jaswantk917.chitthi.ui.components.pressMorph
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import io.github.jaswantk917.ghanti.ui.util.landing
 import androidx.compose.animation.core.Spring
@@ -81,6 +82,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.ScheduleSend
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
@@ -199,6 +201,8 @@ fun ThreadScreen(
     verdict: (Message) -> Verdict,
     initialText: String,
     actions: ThreadActions,
+    showSendLaterHint: Boolean = false,
+    onSendLaterUsed: () -> Unit = {},
 ) {
     val haptics = rememberHaptics()
     val snackbar = remember { SnackbarHostState() }
@@ -269,7 +273,16 @@ fun ThreadScreen(
         ) {
             SnackbarHost(snackbar)
             if (sender.canReply) {
-                Composer(sender, messages, draft, { draft = it }, onSendLater = { sendLater = true }, actions)
+                Composer(
+                    sender = sender,
+                    messages = messages,
+                    text = draft,
+                    onText = { draft = it },
+                    onSendLater = { sendLater = true },
+                    actions = actions,
+                    showSendLaterHint = showSendLaterHint,
+                    onSendLaterUsed = onSendLaterUsed,
+                )
             } else {
                 NoReplies(sender)
             }
@@ -568,6 +581,8 @@ private fun Composer(
     onText: (String) -> Unit,
     onSendLater: () -> Unit,
     actions: ThreadActions,
+    showSendLaterHint: Boolean = false,
+    onSendLaterUsed: () -> Unit = {},
 ) {
     val haptics = rememberHaptics()
     val flight = LocalFlight.current
@@ -631,6 +646,25 @@ private fun Composer(
             val turn by animateFloatAsState(if (canSend) 0f else -40f, spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMedium), label = "sendTurn")
             val grow by animateFloatAsState(if (canSend) 1f else 0.86f, spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMedium), label = "sendGrow")
             val press2 = remember { MutableInteractionSource() }
+            // One-time visual-only kinetic breath revealing long-press to send later (zero text, zero haptics).
+            var showingScheduleHint by remember { mutableStateOf(false) }
+            var hintedThisSession by remember { mutableStateOf(false) }
+            val hintScale = remember { Animatable(1f) }
+            LaunchedEffect(canSend, showSendLaterHint) {
+                if (!canSend || !showSendLaterHint) {
+                    showingScheduleHint = false
+                    if (hintScale.value != 1f) hintScale.snapTo(1f)
+                    return@LaunchedEffect
+                }
+                if (hintedThisSession) return@LaunchedEffect
+                hintedThisSession = true
+                motionDelay(650L)
+                showingScheduleHint = true
+                hintScale.animateTo(1.10f, spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow))
+                hintScale.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium))
+                motionDelay(850L)
+                showingScheduleHint = false
+            }
             FilledIconButton(
                 onClick = {
                     haptics.play(Haptic.Send)
@@ -643,10 +677,28 @@ private fun Composer(
                 interactionSource = press2,
                 modifier = Modifier
                     .size(56.dp)
-                    .graphicsLayer { scaleX = grow; scaleY = grow; rotationZ = turn }
+                    .graphicsLayer {
+                        val s = grow * hintScale.value
+                        scaleX = s
+                        scaleY = s
+                        rotationZ = turn
+                    }
                     // hold to send later, like Messages
-                    .onLongPress { if (canSend) { haptics.play(Haptic.Hold); onSendLater() } },
-            ) { Icon(Icons.AutoMirrored.Rounded.Send, "Send") }
+                    .onLongPress {
+                        if (canSend) {
+                            onSendLaterUsed()
+                            haptics.play(Haptic.Hold)
+                            onSendLater()
+                        }
+                    },
+            ) {
+                Crossfade(showingScheduleHint, label = "sendIcon") { schedule ->
+                    Icon(
+                        if (schedule) Icons.Rounded.ScheduleSend else Icons.AutoMirrored.Rounded.Send,
+                        "Send",
+                    )
+                }
+            }
         }
     }
 }

@@ -45,7 +45,9 @@ import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
@@ -510,15 +512,18 @@ class ContactCardTest {
         rule.waitForIdle()
         rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Ignore their calls"))
         rule.onNodeWithText("Their calls ring as usual").assertIsDisplayed()
+        rule.onNodeWithText("Ignore their calls").performClick()
+        rule.mainClock.advanceTimeBy(600)
+        rule.waitForIdle()
         // Always
-        rule.onNodeWithText("Always").performClick()
+        rule.onAllNodesWithText("Always").onLast().performClick()
         rule.mainClock.advanceTimeBy(600)
         rule.waitForIdle()
         rule.onNodeWithText("Always rings without a sound").assertIsDisplayed()
-        rule.onNodeWithText("Quiet now").assertIsDisplayed()
+        rule.onAllNodesWithText("Quiet now").onFirst().assertIsDisplayed()
         snap("contact-card-ignore-always")
         // Schedule -> Work hours preset -> All day
-        rule.onNodeWithText("Schedule").performClick()
+        rule.onAllNodesWithText("Schedule").onLast().performClick()
         rule.mainClock.advanceTimeBy(600)
         rule.waitForIdle()
         rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Suggest above Recents"))

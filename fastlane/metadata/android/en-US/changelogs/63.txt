@@ -1,2 +1,4 @@
-• Redesigned Chitthi and Ghanti settings to match Samay's suite-standard Material 3 Expressive style with segmented cards, inline choice pills, and a cleaner layout
-• Added Auto / Light / Dark theme mode and morphing colour palette swatches to the Look card (with Pure black hidden in Light mode)
+• Redesigned Chitthi, Ghanti, and Contact sheet settings in Material 3 Expressive style with segmented cards, icon badges, and inline choice pills
+• Added Auto / Light / Dark mode and morphing colour swatches in the Look card
+• Added zero-text, self-erasing kinetic gesture hints for Send later and swiping expected deliveries
+• Show onboarding once to everyone, including longtime users, without blocking direct call or SMS intents

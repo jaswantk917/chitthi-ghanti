@@ -223,7 +223,8 @@ class MainActivity : ComponentActivity() {
         var declined by remember { mutableStateOf(false) }
         var permTick by remember { mutableStateOf(0) }
         val onboardPrefs = remember { getSharedPreferences("chitthi_onboarding", MODE_PRIVATE) }
-        var onboardingDone by remember { mutableStateOf(onboardPrefs.getBoolean("done", false) || isReady()) }
+        // Show onboarding at least once to every user, including longtime upgraders
+        var onboardingDone by remember { mutableStateOf(onboardPrefs.getBoolean("done", false)) }
         fun started() {
             app.inbox.start()
             app.inbox.refresh(contactsToo = true)
@@ -268,7 +269,7 @@ class MainActivity : ComponentActivity() {
                 becomeSmsApp.launch(roles.createRequestRoleIntent(RoleManager.ROLE_SMS))
             }
         }
-        if (!ready || !onboardingDone) {
+        if (!ready || (!onboardingDone && stack.isEmpty())) {
             WelcomeScreen(
                 state = ChitthiOnboardingState(
                     isSmsApp = isSmsApp(),
@@ -523,7 +524,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        ThreadScreen(sender, messages, scheduled, inbox::verdict, route.text, actions)
+        val sendLaterHintSeen by app.prefs.hintSendLaterSeen.collectAsState()
+        ThreadScreen(
+            sender, messages, scheduled, inbox::verdict, route.text, actions,
+            showSendLaterHint = !sendLaterHintSeen,
+            onSendLaterUsed = app.prefs::markSendLaterHintSeen,
+        )
         if (sheet) {
             val latest = messages.lastOrNull()
             ConversationActionsSheet(

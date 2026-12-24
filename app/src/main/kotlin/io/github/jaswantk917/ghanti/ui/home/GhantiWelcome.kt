@@ -159,7 +159,10 @@ fun GhantiWelcome(
                 StepIndicator(total = 3, current = step)
                 Spacer(Modifier.weight(1f))
                 if (step < 2) {
-                    TextButton(onClick = { haptics.play(Haptic.Tap); goTo(2) }) {
+                    TextButton(onClick = {
+                        haptics.play(Haptic.Tap)
+                        if (state.isPhoneApp && state.hasPermissions) onFinish() else goTo(2)
+                    }) {
                         Text("Skip")
                     }
                 } else {
@@ -237,6 +240,12 @@ fun GhantiWelcome(
                         contentPadding = ButtonDefaults.contentPaddingFor(58.dp),
                         modifier = Modifier.fillMaxWidth().height(58.dp),
                     ) { Text(primaryLabel, style = MaterialTheme.typography.titleMediumEmphasized) }
+                    if (state.isPhoneApp && !state.hasPermissions) {
+                        TextButton(
+                            onClick = { haptics.play(Haptic.Tap); onFinish() },
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        ) { Text("Continue to Ghanti") }
+                    }
                 }
             }
             Spacer(Modifier.height(6.dp))

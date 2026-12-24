@@ -159,6 +159,15 @@ class Prefs(context: Context) {
     private val strangersState = MutableStateFlow(StrangersRing(prefs.getLong("strangers_ring_until", 0L), prefs.getInt("strangers_ring_hours", 0)))
     val strangersRing: StateFlow<StrangersRing> = strangersState
 
+    private val expectingSwipeHintState = MutableStateFlow(prefs.getBoolean("hint_expecting_swipe_seen", false))
+    val hintExpectingSwipeSeen: StateFlow<Boolean> = expectingSwipeHintState
+
+    fun markExpectingSwipeHintSeen() {
+        if (expectingSwipeHintState.value) return
+        prefs.edit().putBoolean("hint_expecting_swipe_seen", true).apply()
+        expectingSwipeHintState.value = true
+    }
+
     fun setStrangersRing(next: StrangersRing) {
         prefs.edit().putLong("strangers_ring_until", next.until).putInt("strangers_ring_hours", next.hours).apply()
         strangersState.value = next

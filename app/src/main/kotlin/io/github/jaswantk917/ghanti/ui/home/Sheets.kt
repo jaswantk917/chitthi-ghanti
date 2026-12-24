@@ -381,6 +381,8 @@ fun ExpectingSheet(
     onAllowNotifications: () -> Unit,
     onClear: (brand: String) -> Unit,
     onDismiss: () -> Unit,
+    showSwipeHint: Boolean = false,
+    onSwipeUsed: () -> Unit = {},
 ) {
     val haptics = rememberHaptics()
     val scheme = MaterialTheme.colorScheme
@@ -406,7 +408,17 @@ fun ExpectingSheet(
                     val big = 20.dp
                     val small = 4.dp
                     val shape = RoundedCornerShape(if (i == 0) big else small, if (i == 0) big else small, if (i == byBrand.lastIndex) big else small, if (i == byBrand.lastIndex) big else small)
-                    key(s.brand) { ExpectingRow(s, shape, onClear = { onClear(s.brand) }) }
+                    key(s.brand) {
+                        ExpectingRow(
+                            s = s,
+                            shape = shape,
+                            showSwipeHint = showSwipeHint && i == 0,
+                            onClear = {
+                                onSwipeUsed()
+                                onClear(s.brand)
+                            },
+                        )
+                    }
                 }
             }
             if (!setup.readsNotifications) {
@@ -446,10 +458,37 @@ private fun NewNumber(strangers: Prefs.StrangersRing, onRing: (hours: Int?) -> U
 }
 
 @Composable
-private fun ExpectingRow(s: Signal, shape: Shape, onClear: () -> Unit) {
+private fun ExpectingRow(s: Signal, shape: Shape, showSwipeHint: Boolean = false, onClear: () -> Unit) {
     val haptics = rememberHaptics()
     val scheme = MaterialTheme.colorScheme
+    val density = androidx.compose.ui.platform.LocalDensity.current
     val swipe = rememberSwipeToDismissBoxState()
+    // One-time visual-only horizontal peek showing the row can be swiped away once it arrives.
+    val peekX = remember { androidx.compose.animation.core.Animatable(0f) }
+    var hintedThisSession by remember { mutableStateOf(false) }
+    LaunchedEffect(showSwipeHint) {
+        if (showSwipeHint && !hintedThisSession) {
+            hintedThisSession = true
+            kotlinx.coroutines.delay(500L)
+            if (swipe.dismissDirection == SwipeToDismissBoxValue.Settled) {
+                val shiftPx = with(density) { 28.dp.toPx() }
+                peekX.animateTo(
+                    shiftPx,
+                    androidx.compose.animation.core.spring(
+                        dampingRatio = 0.72f,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                    ),
+                )
+                peekX.animateTo(
+                    0f,
+                    androidx.compose.animation.core.spring(
+                        dampingRatio = 0.65f,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMedium,
+                    ),
+                )
+            }
+        }
+    }
     // one tick as the swipe crosses the line where letting go clears it
     LaunchedEffect(swipe) {
         snapshotFlow { swipe.targetValue != SwipeToDismissBoxValue.Settled }.drop(1).filter { it }.collect { haptics.play(Haptic.Threshold) }
@@ -458,11 +497,14 @@ private fun ExpectingRow(s: Signal, shape: Shape, onClear: () -> Unit) {
         state = swipe,
         onDismiss = { onClear() },
         backgroundContent = {
-            val toEnd = swipe.dismissDirection == SwipeToDismissBoxValue.StartToEnd
+            val peeking = swipe.dismissDirection == SwipeToDismissBoxValue.Settled && peekX.value > 0.5f
+            val toEnd = swipe.dismissDirection == SwipeToDismissBoxValue.StartToEnd || peeking
             Row(
                 Modifier.fillMaxSize().padding(horizontal = 20.dp).graphicsLayer {
                     // fades in with the swipe; progress reads 1 while settled, so go by the offset
-                    alpha = (abs(runCatching { swipe.requireOffset() }.getOrDefault(0f)) / (size.width * 0.35f)).coerceIn(0f, 1f)
+                    val swipeAlpha = (abs(runCatching { swipe.requireOffset() }.getOrDefault(0f)) / (size.width * 0.35f)).coerceIn(0f, 1f)
+                    val peekAlpha = if (peeking) (peekX.value / 28.dp.toPx()).coerceIn(0f, 0.55f) else 0f
+                    alpha = maxOf(swipeAlpha, peekAlpha)
                 },
                 horizontalArrangement = if (toEnd) Arrangement.Start else Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
@@ -475,6 +517,9 @@ private fun ExpectingRow(s: Signal, shape: Shape, onClear: () -> Unit) {
     ) {
         Row(
             Modifier.fillMaxWidth()
+                .graphicsLayer {
+                    translationX = if (swipe.dismissDirection == SwipeToDismissBoxValue.Settled) peekX.value else 0f
+                }
                 .clip(shape)
                 .background(scheme.surfaceContainerHigh)
                 .padding(horizontal = 18.dp, vertical = 14.dp),

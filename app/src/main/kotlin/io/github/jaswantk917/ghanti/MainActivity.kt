@@ -176,9 +176,9 @@ class MainActivity : ComponentActivity() {
         var declined by remember { mutableStateOf(false) }
         var permTick by remember { mutableStateOf(0) }
         val onboardPrefs = remember { getSharedPreferences("ghanti_onboarding", MODE_PRIVATE) }
-        // Existing users who already made Ghanti their phone app skip straight to Home
+        // Show onboarding at least once to every user, including longtime upgraders
         var onboardingDone by remember {
-            mutableStateOf(onboardPrefs.getBoolean("done", false) || setup.isPhoneApp)
+            mutableStateOf(onboardPrefs.getBoolean("done", false))
         }
         val hasPermissions = remember(permTick, setup) {
             wanted.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
@@ -276,7 +276,8 @@ class MainActivity : ComponentActivity() {
         val hiddenFaces by app.prefs.hiddenFaces.collectAsState()
         val strangersRing by app.prefs.strangersRing.collectAsState()
         val hasRecorder = remember { Recorder.installed(this) }
-        if (!setup.isPhoneApp || !onboardingDone) {
+        val directLaunch = keypad != null || card != null
+        if (!setup.isPhoneApp || (!onboardingDone && !directLaunch)) {
             GhantiWelcome(
                 state = GhantiOnboardingState(
                     isPhoneApp = setup.isPhoneApp,
@@ -352,6 +353,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (expectingOpen) {
+            val swipeHintSeen by app.prefs.hintExpectingSwipeSeen.collectAsState()
             ExpectingSheet(
                 expecting, setup,
                 strangers = strangersRing,
@@ -360,6 +362,8 @@ class MainActivity : ComponentActivity() {
                 // as if the app had said it arrived: a later update of that brand brings it back
                 onClear = { brand -> app.signals.record(Signal(brand, Strength.Done, System.currentTimeMillis())) },
                 onDismiss = { expectingOpen = false },
+                showSwipeHint = !swipeHintSeen,
+                onSwipeUsed = app.prefs::markExpectingSwipeHintSeen,
             )
         }
     }

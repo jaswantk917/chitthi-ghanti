@@ -29,6 +29,15 @@ class Prefs(context: Context) {
     private val state = MutableStateFlow(read())
     val settings: StateFlow<Settings> = state
 
+    private val sendLaterHintState = MutableStateFlow(prefs.getBoolean("hint_send_later_seen", false))
+    val hintSendLaterSeen: StateFlow<Boolean> = sendLaterHintState
+
+    fun markSendLaterHintSeen() {
+        if (sendLaterHintState.value) return
+        prefs.edit().putBoolean("hint_send_later_seen", true).apply()
+        sendLaterHintState.value = true
+    }
+
     private fun read() = Settings(
         otpAutoCopy = prefs.getBoolean("otp_auto_copy", true),
         otpDeleteAfterMinutes = prefs.getInt("otp_delete_after", 0),

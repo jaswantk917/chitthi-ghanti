@@ -142,7 +142,7 @@ fun WelcomeScreen(
                 ChitthiStepDots(total = 2, current = step)
                 Spacer(Modifier.weight(1f))
                 if (step == 0) {
-                    TextButton(onClick = { haptics.play(Haptic.Tap); goTo(1) }) { Text("Skip") }
+                    TextButton(onClick = { haptics.play(Haptic.Tap); if (state.isSmsApp) onFinish() else goTo(1) }) { Text("Skip") }
                 } else {
                     Spacer(Modifier.size(48.dp))
                 }
@@ -202,6 +202,12 @@ fun WelcomeScreen(
                     contentPadding = ButtonDefaults.contentPaddingFor(58.dp),
                     modifier = Modifier.fillMaxWidth().height(58.dp),
                 ) { Text(primaryLabel, style = MaterialTheme.typography.titleMediumEmphasized) }
+                if (state.isSmsApp && !state.hasPermissions) {
+                    TextButton(
+                        onClick = { haptics.play(Haptic.Tap); onFinish() },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    ) { Text("Open Chitthi anyway") }
+                }
             }
             Spacer(Modifier.height(6.dp))
         }
