@@ -1,0 +1,2 @@
+• Live crowdsourced public phone menus: Tring now syncs updates and submits anonymous Worked / Changed votes and 1-tap public menu donations to the live IVR catalog backend (zero audio, zero personal numbers).
+• Standalone Indian helpline menus with submenus, 1-tap Back navigation, shortest path to a live agent, and helpline names on calls & Recents.

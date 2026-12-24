@@ -458,7 +458,7 @@ class IvrCatalog internal constructor(
         private val VALID_DIGITS = setOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '#')
 
         const val DEFAULT_SYNC_URL = "https://raw.githubusercontent.com/jaswantk917/tring-ivr-catalog/main/catalog.json"
-        const val DEFAULT_COLLECTOR_URL = ""
+        const val DEFAULT_COLLECTOR_URL = "https://tring-ivr-catalog.jaswantk917.workers.dev"
 
         /**
          * Canonical helpline-preserving normalizer (mirrors Tring++ and Cloudflare Worker):
