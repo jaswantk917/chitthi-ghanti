@@ -367,7 +367,7 @@ private fun GhantiIntroStep() {
 }
 
 @Composable
-private fun CallStyleStep(selected: CallStyle, onSelect: (CallStyle) -> Unit) {
+internal fun CallStyleStep(selected: CallStyle, onSelect: (CallStyle) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),

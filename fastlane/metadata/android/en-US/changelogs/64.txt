@@ -1,0 +1,2 @@
+• Tapping Open from Google Play now walks first-time and un-onboarded users through a unified 3-step Tring onboarding for both Ghanti and Chitthi — live theme & colour picker, call screen style, and roles/permissions in one go
+• Finishing unified onboarding remembers both sides so you aren't prompted twice when opening Ghanti or Chitthi

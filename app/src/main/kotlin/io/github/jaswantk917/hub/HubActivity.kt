@@ -1,21 +1,28 @@
 package io.github.jaswantk917.hub
 
 import io.github.jaswantk917.ghanti.ui.util.motionDelay
+import android.Manifest
 import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -77,47 +84,121 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
 import io.github.jaswantk917.chitthi.ChitthiApp
 import io.github.jaswantk917.chitthi.R
 import io.github.jaswantk917.chitthi.ui.theme.ChitthiTheme
+import io.github.jaswantk917.chitthi.ui.theme.Palette as ChitthiPalette
 import io.github.jaswantk917.chitthi.ui.util.Haptic
 import io.github.jaswantk917.chitthi.ui.util.LocalBlur
 import io.github.jaswantk917.chitthi.ui.util.edgeBlur
 import io.github.jaswantk917.chitthi.ui.util.rememberHaptics
+import io.github.jaswantk917.ghanti.GhantiApp
+import io.github.jaswantk917.ghanti.signals.DeliveryListener
+import io.github.jaswantk917.ghanti.ui.theme.Palette as GhantiPalette
+import io.github.jaswantk917.sheet.SettingsSectionLabel
 import kotlinx.coroutines.delay
 import io.github.jaswantk917.chitthi.MainActivity as ChitthiActivity
 import io.github.jaswantk917.ghanti.MainActivity as GhantiActivity
 
 /**
- * What Play's "Open" button lands on (category INFO, so no third home-screen icon), every time:
- * the two sides, and whether each one's icon shows.
+ * What Play's "Open" button lands on (category INFO, so no third home-screen icon):
+ * walks un-onboarded users through a unified Tring onboarding for both Ghanti and Chitthi,
+ * and afterwards acts as the calm hub for both sides and their home-screen icons.
  */
 class HubActivity : ComponentActivity() {
+    private val chitthiApp get() = application as ChitthiApp
+    private val ghantiApp get() = GhantiApp.instance
     private var sides by mutableStateOf(Sides())
+    private var hasPermissions by mutableStateOf(false)
+    private var readsNotifications by mutableStateOf(false)
+    private var showOnboarding by mutableStateOf(false)
+
+    private val roleLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        refreshState()
+    }
+    private val permissionsLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refreshState()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        refreshState()
+        val hubDone = getSharedPreferences("hub_onboarding", MODE_PRIVATE).getBoolean("done", false)
+        val chitthiDone = getSharedPreferences("chitthi_onboarding", MODE_PRIVATE).getBoolean("done", false)
+        val ghantiDone = getSharedPreferences("ghanti_onboarding", MODE_PRIVATE).getBoolean("done", false)
+        showOnboarding = !hubDone && !(chitthiDone && ghantiDone)
         setContent {
             // Chitthi's palette, black and blur settings, so the hub looks like the sides it leads to
-            val settings by (application as ChitthiApp).prefs.settings.collectAsState()
-            ChitthiTheme(settings.palette, settings.amoled, settings.darkMode) {
-                CompositionLocalProvider(LocalBlur provides settings.blur) {
-                Hub(
-                    sides = sides,
-                    onOpen = ::open,
-                    onShow = ::show,
-                    onDefaultApps = { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) },
-                    onUninstall = { startActivity(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", packageName, null))) },
-                )
+            val chitthiSettings by chitthiApp.prefs.settings.collectAsState()
+            val ghantiSettings by ghantiApp.prefs.settings.collectAsState()
+            ChitthiTheme(chitthiSettings.palette, chitthiSettings.amoled, chitthiSettings.darkMode) {
+                CompositionLocalProvider(LocalBlur provides chitthiSettings.blur) {
+                    val motion = MaterialTheme.motionScheme
+                    AnimatedContent(
+                        targetState = showOnboarding,
+                        transitionSpec = {
+                            fadeIn(motion.defaultEffectsSpec()) togetherWith
+                                fadeOut(motion.fastEffectsSpec())
+                        },
+                        label = "hub-root",
+                    ) { onboarding ->
+                        if (onboarding) {
+                            TringHubOnboarding(
+                                state = HubOnboardingState(
+                                    isPhoneApp = sides.phone,
+                                    isSmsApp = sides.sms,
+                                    hasPermissions = hasPermissions,
+                                    screensCalls = sides.screening,
+                                    readsNotifications = readsNotifications,
+                                    callStyle = ghantiSettings.callStyle,
+                                    darkMode = chitthiSettings.darkMode,
+                                    palette = chitthiSettings.palette,
+                                ),
+                                onSelectDarkMode = { mode ->
+                                    chitthiApp.prefs.update { it.copy(darkMode = mode) }
+                                    ghantiApp.prefs.update { it.copy(darkMode = mode) }
+                                },
+                                onSelectPalette = { p ->
+                                    chitthiApp.prefs.update { it.copy(palette = p) }
+                                    ghantiApp.prefs.update { it.copy(palette = p.toGhanti()) }
+                                },
+                                onSelectCallStyle = { style ->
+                                    ghantiApp.prefs.update { it.copy(callStyle = style) }
+                                },
+                                onAskPhoneApp = { requestRole(RoleManager.ROLE_DIALER) },
+                                onAskSmsApp = { requestRole(RoleManager.ROLE_SMS) },
+                                onAskPermissions = {
+                                    val missing = combinedPermissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+                                    if (missing.isNotEmpty()) permissionsLauncher.launch(missing.toTypedArray()) else refreshState()
+                                },
+                                onAskScreening = { requestRole(RoleManager.ROLE_CALL_SCREENING) },
+                                onAllowNotifications = ::openListenerSettings,
+                                onFinish = ::finishOnboarding,
+                            )
+                        } else {
+                            Hub(
+                                sides = sides,
+                                onOpen = ::open,
+                                onShow = ::show,
+                                onDefaultApps = { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) },
+                                onUninstall = { startActivity(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", packageName, null))) },
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 
-    // roles change in Default apps and come back here
+    // roles and permissions change in system dialogs/Settings and come back here
     override fun onResume() {
         super.onResume()
+        refreshState()
+    }
+
+    private fun refreshState() {
         val roles = getSystemService(RoleManager::class.java)
         sides = Sides(
             sms = roles.isRoleHeld(RoleManager.ROLE_SMS),
@@ -126,6 +207,36 @@ class HubActivity : ComponentActivity() {
             chitthiShown = shown(ChitthiActivity::class.java),
             ghantiShown = shown(GhantiActivity::class.java),
         )
+        hasPermissions = combinedPermissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        readsNotifications = packageName in NotificationManagerCompat.getEnabledListenerPackages(this)
+    }
+
+    private fun requestRole(role: String) {
+        val roles = getSystemService(RoleManager::class.java)
+        if (roles.isRoleAvailable(role) && !roles.isRoleHeld(role)) {
+            roleLauncher.launch(roles.createRequestRoleIntent(role))
+        } else {
+            refreshState()
+        }
+    }
+
+    private fun openListenerSettings() {
+        val component = ComponentName(this, DeliveryListener::class.java)
+        val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+            .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component.flattenToString())
+        runCatching { startActivity(detail) }.onFailure { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+    }
+
+    private fun finishOnboarding() {
+        refreshState()
+        getSharedPreferences("hub_onboarding", MODE_PRIVATE).edit().putBoolean("done", true).apply()
+        getSharedPreferences("chitthi_onboarding", MODE_PRIVATE).edit().putBoolean("done", true).apply()
+        getSharedPreferences("ghanti_onboarding", MODE_PRIVATE).edit().putBoolean("done", true).apply()
+        when {
+            sides.phone && !sides.sms && sides.ghantiShown -> open(Side.Ghanti)
+            sides.sms && !sides.phone && sides.chitthiShown -> open(Side.Chitthi)
+            else -> showOnboarding = false
+        }
     }
 
     private fun shown(activity: Class<*>) =
@@ -147,7 +258,21 @@ class HubActivity : ComponentActivity() {
         )
         sides = if (side == Side.Chitthi) sides.copy(chitthiShown = on) else sides.copy(ghantiShown = on)
     }
+
+    private companion object {
+        val combinedPermissions = buildList {
+            add(Manifest.permission.CALL_PHONE)
+            add(Manifest.permission.READ_CALL_LOG)
+            add(Manifest.permission.WRITE_CALL_LOG)
+            add(Manifest.permission.READ_CONTACTS)
+            add(Manifest.permission.READ_PHONE_STATE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 }
+
+private fun ChitthiPalette.toGhanti(): GhantiPalette =
+    if (this == ChitthiPalette.Chitthi) GhantiPalette.Ghanti else GhantiPalette.valueOf(name)
 
 private enum class Side { Chitthi, Ghanti }
 
@@ -236,10 +361,10 @@ private fun Hub(sides: Sides, onOpen: (Side) -> Unit, onShow: (Side, Boolean) ->
                         onClick = { onOpen(Side.Ghanti) },
                     )
                 }
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(10.dp))
                 Arrive(4) {
                     Column {
-                        Text("App icons", style = MaterialTheme.typography.titleSmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+                        SettingsSectionLabel("App icons")
                         Column(Modifier.clip(RoundedCornerShape(24.dp)).background(scheme.surfaceContainer)) {
                             Side.entries.forEach { side ->
                                 ShowRow(

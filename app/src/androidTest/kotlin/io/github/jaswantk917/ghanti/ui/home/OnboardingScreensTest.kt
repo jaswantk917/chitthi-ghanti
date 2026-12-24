@@ -129,4 +129,51 @@ class OnboardingScreensTest {
         assertClearOfNavBar("Set as default SMS app")
         snap("chitthi-onboard-2-dark")
     }
+
+    @Test
+    fun hubUnifiedThreeStepOnboardingWalkthrough() {
+        var style by mutableStateOf(CallStyle.Photo)
+        rule.runOnUiThread {
+            rule.activity.setShowWhenLocked(true)
+            rule.activity.setTurnScreenOn(true)
+            rule.activity.enableEdgeToEdge()
+        }
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            ChitthiTheme(amoled = false) {
+                io.github.jaswantk917.hub.TringHubOnboarding(
+                    state = io.github.jaswantk917.hub.HubOnboardingState(callStyle = style),
+                    onSelectDarkMode = {},
+                    onSelectPalette = {},
+                    onSelectCallStyle = { style = it },
+                    onAskPhoneApp = {},
+                    onAskSmsApp = {},
+                    onAskPermissions = {},
+                    onAskScreening = {},
+                    onAllowNotifications = {},
+                    onFinish = {},
+                )
+            }
+        }
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithText("Two apps, one calm phone").assertIsDisplayed()
+        assertClearOfNavBar("Continue")
+        snap("hub-onboard-1-look")
+
+        rule.onNodeWithText("Continue").performClick()
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithText("Choose your call screen").assertIsDisplayed()
+        assertClearOfNavBar("Continue")
+        snap("hub-onboard-2-style")
+
+        rule.onNodeWithText("Continue").performClick()
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        rule.onNodeWithText("Quick setup").assertIsDisplayed()
+        rule.onNodeWithText("Ghanti · Default phone app").assertIsDisplayed()
+        rule.onNodeWithText("Chitthi · Default SMS app").assertIsDisplayed()
+        assertClearOfNavBar("Skip for now")
+        rule.mainClock.autoAdvance = false
+        snap("hub-onboard-3-setup")
+    }
 }
