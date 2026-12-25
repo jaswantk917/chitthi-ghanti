@@ -165,10 +165,13 @@ class MainActivity : ComponentActivity() {
         val signalTick by app.signals.changes.collectAsState()
         var settingsOpen by remember { mutableStateOf(false) }
         var expectingOpen by remember { mutableStateOf(false) }
-        // what's on its way, rechecked every minute since hints expire with time
+        // what's on its way, rechecked every minute since hints and 2-hour delivery grace expire with time
+        var clockNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
         val expecting by produceState(emptyList(), signalTick) {
             while (true) {
-                value = withContext(Dispatchers.IO) { DeliveryRules.active(app.signals.current(), System.currentTimeMillis()) }
+                val now = System.currentTimeMillis()
+                clockNow = now
+                value = withContext(Dispatchers.IO) { DeliveryRules.active(app.signals.current(), now) }
                 delay(60_000)
             }
         }
@@ -303,7 +306,14 @@ class MainActivity : ComponentActivity() {
             )
             return
         }
-        HomeScreen(state, setup, expecting, usual, actions, record = RecordChoice(recordRules, settings.autoRecord).takeIf { hasRecorder }, hiddenFaces = hiddenFaces, strangersRingUntil = strangersRing.until)
+        HomeScreen(
+            state, setup, expecting, usual, actions,
+            record = RecordChoice(recordRules, settings.autoRecord).takeIf { hasRecorder },
+            hiddenFaces = hiddenFaces,
+            strangersRingUntil = strangersRing.until,
+            hideOldDeliveries = settings.hideOldDeliveries,
+            now = clockNow,
+        )
 
         keypad?.let { initial ->
             KeypadSheet(

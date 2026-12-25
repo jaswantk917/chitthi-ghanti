@@ -211,7 +211,7 @@ private fun CallsSection(
 ) {
     val needsPhone = !setup.isPhoneApp
     val needsScreeningRole = setup.isPhoneApp && !setup.screensCalls
-    val total = (if (needsPhone) 1 else 0) + (if (needsScreeningRole) 1 else 0) + 2 + (if (hasRecorder) 1 else 0)
+    val total = (if (needsPhone) 1 else 0) + (if (needsScreeningRole) 1 else 0) + 3 + (if (hasRecorder) 1 else 0)
     var cursor = 0
 
     SettingsSectionLabel("Calls")
@@ -265,6 +265,15 @@ private fun CallsSection(
             checked = settings.callBuzz,
             position = cardPosition(cursor++, total),
             onChange = { on -> onChange { it.copy(callBuzz = on) } },
+        )
+
+        SettingsSwitchRow(
+            icon = Icons.Rounded.DeliveryDining,
+            title = "Hide old deliveries",
+            subtitle = "After 2 hours",
+            checked = settings.hideOldDeliveries,
+            position = cardPosition(cursor++, total),
+            onChange = { on -> onChange { it.copy(hideOldDeliveries = on) } },
         )
 
         if (hasRecorder) {

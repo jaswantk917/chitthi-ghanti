@@ -9,11 +9,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
+import android.telecom.CallAudioState
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -99,12 +102,19 @@ class InCallActivity : ComponentActivity() {
         val calls by Calls.calls.collectAsState()
         val audio by Calls.audio.collectAsState()
         val ended by Calls.ended.collectAsState()
+        val assist by CallAssistClient.state.collectAsState()
         var last by remember { mutableStateOf<CallUi?>(null) }
         // a note being written keeps the screen up after the call ends
         var noting by remember { mutableStateOf(false) }
         val primary = Calls.mainOf(calls.map { it.phase })?.let(calls::get)
         if (primary != null) last = primary
         val shown = primary ?: last
+        val keepScreenOn = shouldKeepScreenOn(primary?.phase, audio?.route, assist.mode)
+        DisposableEffect(keepScreenOn) {
+            if (keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        }
         LaunchedEffect(primary == null, noting) {
             if (primary == null && !noting) {
                 // a declined ring just goes; a finished call holds "Call ended" for a beat
@@ -139,4 +149,15 @@ class InCallActivity : ComponentActivity() {
     companion object {
         const val ACTION_ANSWER = "io.github.jaswantk917.ghanti.ANSWER"
     }
+}
+
+/** Keep the call screen awake on speakerphone or while active-call assist (IVR / Hold for Me) is running. */
+internal fun shouldKeepScreenOn(
+    phase: Phase?,
+    audioRoute: Int?,
+    assistMode: CallAssistClient.Mode,
+): Boolean {
+    val live = phase == Phase.Active || phase == Phase.Dialing || phase == Phase.Holding
+    if (!live) return false
+    return audioRoute == CallAudioState.ROUTE_SPEAKER || assistMode != CallAssistClient.Mode.Off
 }

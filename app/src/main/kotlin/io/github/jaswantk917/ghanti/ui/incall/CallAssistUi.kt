@@ -70,7 +70,9 @@ import io.github.jaswantk917.ghanti.ui.util.rememberHaptics
 @Composable
 internal fun AssistEntryChips(onIvr: () -> Unit, onHold: () -> Unit) {
     val haptics = rememberHaptics()
-    AssistTriggerChip(Icons.Rounded.GraphicEq, "IVR menu") { haptics.play(Haptic.Tap); onIvr() }
+    if (CallAssistClient.IVR_ENABLED) {
+        AssistTriggerChip(Icons.Rounded.GraphicEq, "IVR menu") { haptics.play(Haptic.Tap); onIvr() }
+    }
     AssistTriggerChip(Icons.Rounded.HourglassTop, "Hold for me") { haptics.play(Haptic.Tap); onHold() }
 }
 

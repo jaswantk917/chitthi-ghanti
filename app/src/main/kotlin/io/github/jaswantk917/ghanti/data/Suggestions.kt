@@ -58,7 +58,8 @@ object Suggestions {
             val theirs = calls[last].orEmpty()
             val dialled = theirs.any { it.kind == Kind.Outgoing }
             val flagged = row.name?.contains("spam", ignoreCase = true) == true
-            if (last.length < 10 || last in saved || !dialled || flagged) null
+            val delivery = RecentsFiltering.isDirectDelivery(row)
+            if (last.length < 10 || last in saved || !dialled || flagged || delivery) null
             else Person(last, row.label ?: row.name, row.group.number, null, setOf(last), theirs, false)
         }
         val offered = people.filter { p -> p.numbers.none { it in shown || it in hidden } }

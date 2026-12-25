@@ -189,9 +189,9 @@ object CallPhotos {
 /** the photo page's colours over the app's own type, shapes and motion; with AMOLED on, the page is black at night */
 @Composable
 fun PhotoTheme(seed: PhotoColors.Seed, content: @Composable () -> Unit) {
-    val settings by GhantiApp.instance.prefs.settings.collectAsState()
+    val inspecting = androidx.compose.ui.platform.LocalInspectionMode.current
     val dark = with(io.github.jaswantk917.sheet.LocalDarkTheme) { current }
-    val amoled = settings.amoled
+    val amoled = if (inspecting) false else GhantiApp.instance.prefs.settings.collectAsState().value.amoled
     val scheme = remember(seed, dark, amoled) {
         PhotoColors.scheme(seed, dark).let { if (dark && amoled) it.copy(surface = Color.Black, background = Color.Black) else it }
     }

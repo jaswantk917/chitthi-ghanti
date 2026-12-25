@@ -217,9 +217,10 @@ private fun CallScreen(
     val scheme = MaterialTheme.colorScheme
     val haptics = rememberHaptics()
     val context = LocalContext.current
+    val inspecting = androidx.compose.ui.platform.LocalInspectionMode.current
     val liveAssist by CallAssistClient.state.collectAsState()
     val assist = assistOverride ?: liveAssist
-    val memos by GhantiApp.instance.memos.all.collectAsState()
+    val memos = if (inspecting) emptyList() else GhantiApp.instance.memos.all.collectAsState().value
     val memo = remember(memos, call.number, call.createdAt) { MemoList.match(memos, call.number, call.createdAt) }
     val before = remember(memos, call.number, call.createdAt) { MemoList.previousLabel(memos, call.number, call.createdAt) }
     val stranger = call.person == null && call.number.isNotBlank()

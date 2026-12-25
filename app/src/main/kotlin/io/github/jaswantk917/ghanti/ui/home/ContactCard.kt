@@ -488,6 +488,48 @@ private fun ContactCardBody(
     }
 }
 
+/** Synchronous ContactCard surface for Compose Previews and Play Store screenshots (no ModalBottomSheet or IO loading beat). */
+@Composable
+internal fun ContactCardPreview(
+    contact: Contact,
+    usual: String?,
+    recents: List<RecentRow>,
+    actions: ContactCardActions,
+    picture: String? = null,
+    ignoreRules: Map<String, IgnoreRule> = emptyMap(),
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    initialOpenChoice: String? = null,
+    topPadding: androidx.compose.ui.unit.Dp = 0.dp,
+) {
+    val art = remember(picture, contact.name) {
+        Picks.art(picture, contact.name)
+            ?: CallArt.Letter(contact.name.firstOrNull { it.isLetter() }?.uppercase(), ArtColors.forName(contact.name))
+    }
+    PhotoTheme(art.seed) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(top = topPadding)) {
+            Card(
+                contact = contact,
+                usual = usual,
+                look = CardLook(photo = null, whatsApp = null),
+                art = art,
+                recents = recents,
+                elsewhere = emptyList(),
+                callOnWhatsApp = emptySet(),
+                record = null,
+                hiddenFaces = emptySet(),
+                ignoreRules = ignoreRules,
+                actions = actions,
+                pick = picture,
+                onPick = {},
+                initialScrollIndex = initialScrollIndex,
+                initialScrollOffset = initialScrollOffset,
+                initialOpenChoice = initialOpenChoice,
+            )
+        }
+    }
+}
+
 @Composable
 private fun Card(
     contact: Contact,
@@ -505,19 +547,24 @@ private fun Card(
     onPick: (String?) -> Unit,
     trip: CardTrip? = null,
     fetchingFullPhoto: Boolean = false,
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    initialOpenChoice: String? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val haptics = rememberHaptics()
+    val inspecting = androidx.compose.ui.platform.LocalInspectionMode.current
     val keys = remember(contact) { contact.numbers.map { DeliveryRules.last10(it.number) } }
     val numbers = contact.numbers.map { it.number }
     val number = contact.usualNumber(usual)?.number ?: contact.numbers.firstOrNull()?.number
     // the picture blooms first; the words and buttons follow it in
     // flown in from the face you tapped, it's open from the start: unseen while that picture's out on its own, and
     // there the moment it steps aside, landed or not (scroll the card before it's come to rest, and it's this one)
-    val bloom = remember { Animatable(if (trip != null) 1f else 0f) }
-    val words = remember { Animatable(0f) }
+    val bloom = remember { Animatable(if (trip != null || inspecting) 1f else 0f) }
+    val words = remember { Animatable(if (inspecting) 1f else 0f) }
     LaunchedEffect(Unit) {
+        if (inspecting) return@LaunchedEffect
         if (trip == null) launch { bloom.animateTo(1f, motion.slowSpatialSpec()) }
         launch {
             // flown in from a face, the words wait for the picture to all but get there: under it on its way up, the
@@ -543,7 +590,7 @@ private fun Card(
     }
     val playback = rememberRecentsPlayback()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
-    val list = rememberLazyListState()
+    val list = rememberLazyListState(initialScrollIndex, initialScrollOffset)
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     // how far the big picture and name have gone up into the bar: 0 open, 1 in the bar. Follows the finger both ways,
@@ -773,7 +820,7 @@ private fun Card(
             }
 
             // what Tring does for this person — suite-standard segmented cards with collapsible choice pills
-            var openChoice by remember(contact.id) { mutableStateOf<String?>(null) }
+            var openChoice by remember(contact.id) { mutableStateOf<String?>(initialOpenChoice) }
             SettingsSectionLabel("Tring for ${contact.name.substringBefore(' ')}")
             val settingRows = buildList<@Composable (CardPosition) -> Unit> {
                 if (numbers.isNotEmpty()) {

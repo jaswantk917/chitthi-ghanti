@@ -98,7 +98,7 @@ class Home(private val context: Context, private val scope: CoroutineScope) {
                 name = contact?.name ?: group.latest.cachedName,
                 photo = contact?.photo,
                 contactId = contact?.id,
-                outcome = if (contact == null) log.forCall(group.number, group.latest.date) else null,
+                outcome = if (contact == null) group.entries.firstNotNullOfOrNull { log.forCall(group.number, it.date) } else null,
                 memos = group.entries.mapNotNull { e -> MemoList.match(memos, e.number, e.date)?.let { e.id to it } }.toMap(),
                 before = if (contact == null) MemoList.previousLabel(memos, group.number, oldest) else null,
                 recordings = group.entries.mapNotNull { e -> recorded[e.id]?.let { e.id to it } }.toMap(),

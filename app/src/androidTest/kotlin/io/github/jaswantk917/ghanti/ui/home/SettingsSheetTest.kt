@@ -118,4 +118,12 @@ class SettingsSheetTest {
         assertTrue(settings.palette.name != "Ghanti")
         snap("settings-look-wallpaper")
     }
+
+    @Test
+    fun hideOldDeliveriesTogglesCleanly() {
+        show()
+        rule.onNodeWithText("Hide old deliveries").performScrollTo().assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        assertTrue(settings.hideOldDeliveries)
+    }
 }

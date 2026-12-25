@@ -1,0 +1,3 @@
+• Filter Recents by Missed, Silenced, Unknown, Deliveries, or Notes via the new filter toggle next to Recents and Contacts
+• New option in Settings → Calls to hide older delivery & ride calls from Recents after 2 hours (still accessible under the Deliveries filter)
+• Screen now stays awake automatically while on speakerphone

@@ -264,7 +264,7 @@ class StoreShowcaseTest {
         val personalList = listOf(
             chat(person("+919000000101", "Simran"), Category.Personal, sms("+919000000101", "Train 9:15 ki hai, platform 4. Late mat hona", 12 * minute, read = false), unread = 2, pinned = true),
             chat(person("+919000000102", "Raj"), Category.Personal, sms("+919000000102", "Main station ke bahar hoon, gate 2 pe", 25 * minute, incoming = false)),
-            chat(person("+919000000103", "Babu Bhaiya"), Category.Personal, sms("+919000000103", "Kal dukaan 7 baje khulegi, time pe aana", 2 * hour)),
+            chat(person("+919000000103", "Rancho"), Category.Personal, sms("+919000000103", "All izz well! Kal subah 7 baje milte hain", 2 * hour)),
             chat(person("+919000000104", "Anjali"), Category.Personal, sms("+919000000104", "Basketball match Sunday ko hai, aa rahe ho?", 5 * hour)),
             chat(person("+919000000105", "Poo"), Category.Personal, sms("+919000000105", "Photos bhejo na, abhi ke abhi", day)),
         )
@@ -282,12 +282,12 @@ class StoreShowcaseTest {
 
     private val simran = Contact(101, "Simran", null, true, listOf(PhoneNumber("+919000000101", "Mobile")))
     private val raj = Contact(102, "Raj", null, false, listOf(PhoneNumber("+919000000102", "Mobile")))
-    private val babu = Contact(103, "Babu Bhaiya", null, true, listOf(PhoneNumber("+919000000103", "Mobile")))
+    private val rancho = Contact(103, "Rancho", null, true, listOf(PhoneNumber("+919000000103", "Mobile")))
     private val anjali = Contact(104, "Anjali", null, true, listOf(PhoneNumber("+919000000104", "Mobile")))
     private val poo = Contact(105, "Poo", null, false, listOf(PhoneNumber("+919000000105", "Mobile")))
     private val munna = Contact(106, "Munna", null, false, listOf(PhoneNumber("+919000000106", "Mobile")))
     private val geet = Contact(107, "Geet", null, true, listOf(PhoneNumber("+919000000107", "Mobile")))
-    private val contacts = listOf(simran, raj, babu, anjali, poo, munna, geet)
+    private val contacts = listOf(simran, raj, rancho, anjali, poo, munna, geet)
 
     private val bistroNumber = "+91 90000 77123"
     private val unknownNumber = "+91 90000 41234"
@@ -300,7 +300,7 @@ class StoreShowcaseTest {
             callEntry(bistroNumber, null, Kind.Incoming, 23 * minute, 34),
             callEntry("+919000000102", "Raj", Kind.Outgoing, 77 * minute, 240),
             callEntry(unknownNumber, null, Kind.Missed, 2 * hour + 6 * minute),
-            callEntry("+919000000103", "Babu Bhaiya", Kind.Incoming, 3 * hour + 38 * minute, 412),
+            callEntry("+919000000103", "Rancho", Kind.Incoming, 3 * hour + 38 * minute, 412),
             callEntry("+919000000101", "Simran", Kind.Outgoing, 5 * hour + 12 * minute, 610),
             callEntry("+919000000105", "Poo", Kind.Missed, day + 2 * hour + 44 * minute),
             callEntry("+919000000106", "Munna", Kind.Outgoing, day + 5 * hour + 19 * minute, 95),
@@ -480,18 +480,18 @@ class StoreShowcaseTest {
 
     @Test
     fun slide05_contactIgnore() {
-        val babuContact = Contact(
+        val chaturContact = Contact(
             id = 9_999_001L,
-            name = "Babu Bhaiya",
+            name = "Chatur",
             photo = null,
             starred = false,
-            numbers = listOf(PhoneNumber("+91 90000 00103", "Shop")),
+            numbers = listOf(PhoneNumber("+91 90000 00108", "Office")),
         )
-        val babuCalls = listOf(
-            CallEntry(801, "+919000000103", "Babu Bhaiya", Kind.Incoming, now - day, 8 * 60, false),
-            CallEntry(802, "+919000000103", "Babu Bhaiya", Kind.Outgoing, now - 3 * day, 14 * 60, false),
+        val chaturCalls = listOf(
+            CallEntry(801, "+919000000108", "Chatur", Kind.Incoming, now - day, 8 * 60, false),
+            CallEntry(802, "+919000000108", "Chatur", Kind.Outgoing, now - 3 * day, 14 * 60, false),
         )
-        val babuRecents = Recents.group(babuCalls).map { RecentRow(it, "Babu Bhaiya", null, babuContact.id, null) }
+        val chaturRecents = Recents.group(chaturCalls).map { RecentRow(it, "Chatur", null, chaturContact.id, null) }
         val schedule = IgnoreRule.Schedule(
             days = setOf(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY),
             startMin = 21 * 60,
@@ -523,16 +523,16 @@ class StoreShowcaseTest {
             GhantiTheme(amoled = false) {
                 Box(Modifier.fillMaxSize().background(Color(0xFFF7F9FC)))
                 ContactCard(
-                    contact = babuContact,
-                    usual = "+91 90000 00103",
-                    recents = babuRecents,
+                    contact = chaturContact,
+                    usual = "+91 90000 00108",
+                    recents = chaturRecents,
                     callOnWhatsApp = emptySet(),
                     record = null,
                     hiddenFaces = emptySet(),
                     actions = NoCardActions,
                     onDismiss = {},
                     picture = "portrait:4",
-                    ignoreRules = mapOf("9000000103" to schedule),
+                    ignoreRules = mapOf("9000000108" to schedule),
                 )
             }
         }

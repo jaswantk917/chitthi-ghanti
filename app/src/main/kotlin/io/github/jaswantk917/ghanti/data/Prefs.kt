@@ -23,6 +23,8 @@ data class Settings(
     val autoRecord: AutoRecord = AutoRecord.Off,
     /** the whole call screen's look; Photo only shows for a contact whose own photo is sharp enough */
     val callStyle: CallStyle = CallStyle.Photo,
+    /** hide delivery and ride calls from default Recents once they're older than two hours */
+    val hideOldDeliveries: Boolean = false,
 )
 
 enum class CallStyle { Classic, Photo }
@@ -191,6 +193,7 @@ class Prefs(context: Context) {
         callBuzz = prefs.getBoolean("call_buzz", true),
         autoRecord = AutoRecord.entries.firstOrNull { it.name == prefs.getString("auto_record", null) } ?: AutoRecord.Off,
         callStyle = CallStyle.entries.firstOrNull { it.name == prefs.getString("call_style", null) } ?: CallStyle.Photo,
+        hideOldDeliveries = prefs.getBoolean("hide_old_deliveries", false),
     )
 
     fun update(change: (Settings) -> Settings) {
@@ -206,6 +209,7 @@ class Prefs(context: Context) {
             .putBoolean("call_buzz", next.callBuzz)
             .putString("auto_record", next.autoRecord.name)
             .putString("call_style", next.callStyle.name)
+            .putBoolean("hide_old_deliveries", next.hideOldDeliveries)
             .apply()
         state.value = next
     }

@@ -26,6 +26,9 @@ import kotlin.concurrent.thread
  * & Hold for Me). Only surfaces UI when the companion app is installed and reports assist ready.
  */
 object CallAssistClient {
+    /** IVR menu organizer is temporarily disabled; Hold for Me remains active. */
+    const val IVR_ENABLED = false
+
     enum class Mode { Off, Ivr, Hold }
     enum class HoldStage { Listening, Music, Prompt, HumanReady }
     data class Option(val digit: Char, val label: String, val cached: Boolean = false)
@@ -64,7 +67,7 @@ object CallAssistClient {
     /** called by InCallActivity so Gemini Nano only runs while Tring is foreground (avoids AICore Error 30) */
     fun setForeground(foreground: Boolean) {
         inForeground = foreground
-        if (foreground && pendingTranscript.length >= 16 && _state.value.mode == Mode.Ivr) {
+        if (IVR_ENABLED && foreground && pendingTranscript.length >= 16 && _state.value.mode == Mode.Ivr) {
             ensureNanoWorker()
         }
     }
@@ -72,7 +75,7 @@ object CallAssistClient {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val mode = when (intent.getStringExtra("mode")) {
-                "ivr" -> Mode.Ivr
+                "ivr" -> if (IVR_ENABLED) Mode.Ivr else Mode.Off
                 "hold" -> Mode.Hold
                 else -> Mode.Off
             }
@@ -108,7 +111,7 @@ object CallAssistClient {
                 path = path,
                 reason = reason,
             )
-            if (mode == Mode.Ivr && transcript.length >= 16 && transcript != lastNanoTranscript) {
+            if (IVR_ENABLED && mode == Mode.Ivr && transcript.length >= 16 && transcript != lastNanoTranscript) {
                 pendingApp = context.applicationContext
                 pendingNumber = activeNumber
                 pendingPath = path
@@ -212,6 +215,7 @@ object CallAssistClient {
     }
 
     fun startIvr(context: Context, number: String) {
+        if (!IVR_ENABLED) return
         val app = context.applicationContext
         activeNumber = number
         nanoOptions = emptyList()
@@ -260,7 +264,7 @@ object CallAssistClient {
     }
 
     fun onTone(context: Context, digit: Char) {
-        if (_state.value.mode != Mode.Ivr) return
+        if (!IVR_ENABLED || _state.value.mode != Mode.Ivr) return
         val app = context.applicationContext
         thread(name = "assist-tone") {
             runCatching { app.contentResolver.call(providerUri(), "assist_tone", digit.toString(), null) }

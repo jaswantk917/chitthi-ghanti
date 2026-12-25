@@ -177,4 +177,24 @@ class SuggestionsTest {
         val names = Suggestions.pick(listOf(maa, didi, ravi, asha), old, emptyMap(), now, zone = zone, elsewhere = whatsApp).map { it.name }
         assertTrue("Ravi" in names)
     }
+
+    @Test
+    fun `a delivery rider you called back is never offered in the faces`() {
+        val riderCall = call("9111111111", Kind.Outgoing, t(23, 10))
+        val riderRow = RecentRow(
+            group = RecentGroup(listOf(riderCall)),
+            name = null,
+            photo = null,
+            contactId = null,
+            outcome = io.github.jaswantk917.ghanti.screen.Outcome(
+                "9111111111",
+                t(23, 10),
+                rang = true,
+                guess = io.github.jaswantk917.ghanti.signals.Guess("Probably Blinkit delivery", brands = listOf("Blinkit")),
+            ),
+        )
+        val recents = listOf(riderRow) + rows(call("9000000003", Kind.Outgoing, t(22, 10)))
+        val picked = pick(listOf(didi, ravi, asha), recents)
+        assertTrue(picked.none { it.number == "9111111111" })
+    }
 }

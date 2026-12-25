@@ -55,6 +55,7 @@ val LocalPictures = compositionLocalOf { Pictures.None }
 /** the pictures picked so far, kept up to date as more are picked */
 @Composable
 fun rememberPictures(): Pictures {
+    if (androidx.compose.ui.platform.LocalInspectionMode.current) return Pictures.None
     val context = LocalContext.current
     val picks by GhantiApp.instance.prefs.pictures.collectAsState()
     return produceState(Pictures(picks, emptyMap()), picks) {

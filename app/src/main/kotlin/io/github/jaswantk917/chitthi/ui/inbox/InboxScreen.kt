@@ -157,9 +157,14 @@ fun InboxScreen(
     merge: Boolean = false,
     /** with the tabs apart, Personal comes first */
     personalFirst: Boolean = false,
+    /** optional starting tab (used by previews) */
+    initialCategory: Category? = null,
 ) {
     val categories = remember(merge, personalFirst) { InboxTabs.tabs(merge, personalFirst) }
-    val pager = rememberPagerState { categories.size }
+    val startPage = remember(categories, initialCategory) {
+        initialCategory?.let { categories.indexOf(it).takeIf { i -> i >= 0 } } ?: 0
+    }
+    val pager = rememberPagerState(initialPage = startPage) { categories.size }
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
     // each kind of chat keeps its own scroll, whichever tabs are showing
@@ -169,7 +174,7 @@ fun InboxScreen(
     val lists by rememberUpdatedState(listStates)
     // the tabs changed in settings: stay with the same chats, or on Important when Personal folds into it. Kept
     // through the screen being remade (dark mode, the system freeing memory), as the pager's page is
-    var showing by rememberSaveable { mutableStateOf(categories.first()) }
+    var showing by rememberSaveable { mutableStateOf(categories[startPage]) }
     LaunchedEffect(categories) {
         val at = categories.indexOf(showing).takeIf { it >= 0 } ?: categories.indexOf(Category.Important)
         if (at != pager.currentPage) pager.scrollToPage(at)

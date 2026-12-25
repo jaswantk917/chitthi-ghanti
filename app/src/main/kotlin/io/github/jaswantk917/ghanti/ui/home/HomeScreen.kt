@@ -43,6 +43,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,6 +75,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -92,6 +94,7 @@ import androidx.compose.material.icons.rounded.DeliveryDining
 import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -105,9 +108,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -164,6 +170,8 @@ import io.github.jaswantk917.ghanti.data.Contact
 import io.github.jaswantk917.ghanti.data.HomeState
 import io.github.jaswantk917.ghanti.data.Kind
 import io.github.jaswantk917.ghanti.data.RecentRow
+import io.github.jaswantk917.ghanti.data.RecentsFilter
+import io.github.jaswantk917.ghanti.data.RecentsFiltering
 import io.github.jaswantk917.ghanti.data.Suggested
 import io.github.jaswantk917.ghanti.data.Suggestions
 import io.github.jaswantk917.ghanti.signals.DeliveryRules
@@ -230,16 +238,40 @@ private val tabs = listOf("Recents", "Contacts")
 
 @Composable
 /** [record]: everyone's record rules and the setting, or null without Tring++ */
-fun HomeScreen(state: HomeState, setup: Setup, expecting: List<Signal>, usual: Map<Long, String>, actions: HomeActions, record: RecordChoice? = null, hiddenFaces: Set<String> = emptySet(), strangersRingUntil: Long = 0L) {
+fun HomeScreen(
+    state: HomeState,
+    setup: Setup,
+    expecting: List<Signal>,
+    usual: Map<Long, String>,
+    actions: HomeActions,
+    record: RecordChoice? = null,
+    hiddenFaces: Set<String> = emptySet(),
+    strangersRingUntil: Long = 0L,
+    hideOldDeliveries: Boolean = false,
+    now: Long = System.currentTimeMillis(),
+    initialFiltersOpen: Boolean = false,
+) {
     val today = LocalDate.now()
     val birthdays = remember(state.contacts, today) { state.contacts.filter { Birthdays.isToday(it.birthday, today) }.map { it.id }.toSet() }
     CompositionLocalProvider(LocalBirthdays provides birthdays) {
-        HomeBody(state, setup, expecting, usual, actions, record, hiddenFaces, strangersRingUntil)
+        HomeBody(state, setup, expecting, usual, actions, record, hiddenFaces, strangersRingUntil, hideOldDeliveries, now, initialFiltersOpen)
     }
 }
 
 @Composable
-private fun HomeBody(state: HomeState, setup: Setup, expecting: List<Signal>, usual: Map<Long, String>, actions: HomeActions, record: RecordChoice?, hiddenFaces: Set<String>, strangersRingUntil: Long) {
+private fun HomeBody(
+    state: HomeState,
+    setup: Setup,
+    expecting: List<Signal>,
+    usual: Map<Long, String>,
+    actions: HomeActions,
+    record: RecordChoice?,
+    hiddenFaces: Set<String>,
+    strangersRingUntil: Long,
+    hideOldDeliveries: Boolean,
+    now: Long,
+    initialFiltersOpen: Boolean,
+) {
     val pager = rememberPagerState { tabs.size }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -258,6 +290,13 @@ private fun HomeBody(state: HomeState, setup: Setup, expecting: List<Signal>, us
     var query by rememberSaveable { mutableStateOf("") }
     var searchHeight by remember { mutableFloatStateOf(0f) }
     var searchHide by remember { mutableFloatStateOf(0f) }
+    // recents filter chip bar stays tucked away until opened or a filter is active
+    var filter by rememberSaveable { mutableStateOf(RecentsFilter.All) }
+    var filtersOpen by rememberSaveable { mutableStateOf(initialFiltersOpen) }
+    val availableFilters = remember(record != null) { RecentsFilter.available(hasRecorder = record != null) }
+    LaunchedEffect(availableFilters) {
+        if (filter !in availableFilters) filter = RecentsFilter.All
+    }
     // the FAB follows the way you've kept scrolling, not every twitch: catching a fling starts a
     // drag with no slop, so a finger's wobble scrolls back a pixel or two
     var fabOpen by remember { mutableStateOf(true) }
@@ -315,7 +354,11 @@ private fun HomeBody(state: HomeState, setup: Setup, expecting: List<Signal>, us
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { focus.clearFocus() }
     LaunchedEffect(pager.currentPage, state.recents.size) { if (pager.currentPage == 0) actions.recentsSeen() }
-    // back from Contacts clears a search, then returns to Recents; only Recents leaves the app
+    // back on Recents clears an active filter/bar first; back from Contacts clears search then returns to Recents
+    BackHandler(enabled = pager.currentPage == 0 && (filter != RecentsFilter.All || filtersOpen)) {
+        filter = RecentsFilter.All
+        filtersOpen = false
+    }
     BackHandler(enabled = pager.currentPage == 1) {
         if (query.isNotEmpty()) query = "" else scope.launch { pager.animateScrollToPage(0) }
     }
@@ -338,7 +381,25 @@ private fun HomeBody(state: HomeState, setup: Setup, expecting: List<Signal>, us
             ) { page ->
                 val padding = PaddingValues(top = headerHeight + 4.dp, bottom = navBottom + 112.dp)
                 if (page == 0) {
-                    RecentsPage(state.recents, state.contacts, usual, hiddenFaces, setup, recentsList, padding, actions, state.whatsAppCalls) { person ->
+                    RecentsPage(
+                        recents = state.recents,
+                        contacts = state.contacts,
+                        usual = usual,
+                        hiddenFaces = hiddenFaces,
+                        setup = setup,
+                        list = recentsList,
+                        padding = padding,
+                        actions = actions,
+                        elsewhere = state.whatsAppCalls,
+                        filter = filter,
+                        hideOldDeliveries = hideOldDeliveries,
+                        now = now,
+                        onSelectFilter = { next ->
+                            filter = next
+                            if (next != RecentsFilter.All) filtersOpen = true
+                            scope.launch { recentsList.scrollToItem(0) }
+                        },
+                    ) { person ->
                         actions.hideFace(person.number, true)
                         scope.launch {
                             snackbar.currentSnackbarData?.dismiss()
@@ -373,6 +434,21 @@ private fun HomeBody(state: HomeState, setup: Setup, expecting: List<Signal>, us
             setup = setup,
             expecting = expecting,
             strangersRingUntil = strangersRingUntil,
+            filter = filter,
+            filtersOpen = filtersOpen,
+            availableFilters = availableFilters,
+            onToggleFilters = {
+                if (filter != RecentsFilter.All) {
+                    filter = RecentsFilter.All
+                    filtersOpen = false
+                } else {
+                    filtersOpen = !filtersOpen
+                }
+            },
+            onFilterChange = { next ->
+                filter = next
+                scope.launch { recentsList.scrollToItem(0) }
+            },
             onSelect = { scope.launch { pager.animateScrollToPage(it) } },
             actions = actions,
             collapse = { collapse },
@@ -406,6 +482,11 @@ private fun Header(
     setup: Setup,
     expecting: List<Signal>,
     strangersRingUntil: Long,
+    filter: RecentsFilter,
+    filtersOpen: Boolean,
+    availableFilters: List<RecentsFilter>,
+    onToggleFilters: () -> Unit,
+    onFilterChange: (RecentsFilter) -> Unit,
     onSelect: (Int) -> Unit,
     actions: HomeActions,
     collapse: () -> Float,
@@ -416,6 +497,7 @@ private fun Header(
 ) {
     val haptics = rememberHaptics()
     val surface = MaterialTheme.colorScheme.surface
+    val motion = MaterialTheme.motionScheme
     Column(
         modifier
             .fillMaxWidth()
@@ -455,10 +537,76 @@ private fun Header(
                 modifier = Modifier.size(48.dp),
             ) { Icon(Icons.Rounded.Settings, "Settings") }
         }
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             tabs.forEachIndexed { i, label ->
                 ToggleButton(checked = i == selected, onCheckedChange = { onSelect(i) }, modifier = Modifier.springPick(i == selected)) {
                     Text(label, style = MaterialTheme.typography.labelLargeEmphasized)
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            AnimatedVisibility(
+                visible = selected == 0,
+                enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.85f),
+                exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
+            ) {
+                val filterActive = filtersOpen || filter != RecentsFilter.All
+                val press = remember { MutableInteractionSource() }
+                FilledTonalIconButton(
+                    onClick = {
+                        haptics.play(if (filter != RecentsFilter.All) Haptic.ToggleOff else Haptic.Tap)
+                        onToggleFilters()
+                    },
+                    shape = pressMorph(MaterialShapes.Circle, MaterialShapes.Cookie6Sided, press),
+                    interactionSource = press,
+                    colors = if (filterActive) {
+                        IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    } else {
+                        IconButtonDefaults.filledTonalIconButtonColors()
+                    },
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        if (filter != RecentsFilter.All) Icons.Rounded.Close else Icons.Rounded.FilterList,
+                        contentDescription = when {
+                            filter != RecentsFilter.All -> "Clear filter"
+                            filtersOpen -> "Close filters"
+                            else -> "Filter calls"
+                        },
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = selected == 0 && (filtersOpen || filter != RecentsFilter.All),
+            enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+            exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                availableFilters.forEach { item ->
+                    FilterChip(
+                        selected = filter == item,
+                        onClick = {
+                            val next = if (filter == item && item != RecentsFilter.All) RecentsFilter.All else item
+                            haptics.play(Haptic.Segment)
+                            onFilterChange(next)
+                        },
+                        label = { Text(item.label, maxLines = 1, softWrap = false) },
+                        shape = CircleShape,
+                    )
                 }
             }
         }
@@ -504,6 +652,10 @@ private fun RecentsPage(
     padding: PaddingValues,
     actions: HomeActions,
     elsewhere: List<CallEntry>,
+    filter: RecentsFilter,
+    hideOldDeliveries: Boolean,
+    now: Long,
+    onSelectFilter: (RecentsFilter) -> Unit,
     onHideFace: (Suggested) -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
@@ -511,6 +663,10 @@ private fun RecentsPage(
     val playback = rememberRecentsPlayback()
     val haptics = rememberHaptics()
     val density = LocalDensity.current
+    val visible = remember(recents, filter, hideOldDeliveries, now) {
+        RecentsFiltering.apply(recents, filter, hideOldDeliveries, now)
+    }
+    val showFaces = filter == RecentsFilter.All && visible.isNotEmpty()
     // the faces' height is fixed, so their place is held from the first frame and the list never jumps
     val facesHeight = FACES_FIXED + with(density) { MaterialTheme.typography.labelLarge.lineHeight.toDp() }
     val facesPx = with(density) { facesHeight.roundToPx() }
@@ -521,8 +677,8 @@ private fun RecentsPage(
     // a reload with the same rows in the same order (each return to the app) keeps the faces it had,
     // rather than fading them out and back in
     val held = remember { arrayOfNulls<Pair<List<Pair<String, String>>, Map<String, String>>>(1) }
-    val numberOf = remember(recents) {
-        val rows = recents.map { it.group.key to DeliveryRules.last10(it.group.number) }
+    val numberOf = remember(visible) {
+        val rows = visible.map { it.group.key to DeliveryRules.last10(it.group.number) }
         held[0]?.takeIf { it.first == rows }?.second ?: rows.toMap().also { held[0] = rows to it }
     }
     // kept with the list it was measured on: one measured on the list before (or on "No calls yet" while the calls
@@ -532,7 +688,8 @@ private fun RecentsPage(
     // read once per list, so opening a row (pushing others down) or scrolling doesn't change the faces
     // under your finger. Taken as soon as the faces' row is in sight, at the top or not: waiting for the
     // list to rest exactly at its top left an empty space a thumb's pixel or two off it (user, 12-04)
-    LaunchedEffect(list, numberOf, facesPx, unseenPx) {
+    LaunchedEffect(list, numberOf, facesPx, unseenPx, showFaces) {
+        if (!showFaces) return@LaunchedEffect
         measured = numberOf to snapshotFlow {
             val info = list.layoutInfo
             if (list.firstVisibleItemIndex != 0 || info.visibleItemsInfo.isEmpty()) return@snapshotFlow null
@@ -550,9 +707,9 @@ private fun RecentsPage(
     // the faces leaving still show who they were while they fade
     var lastSuggested by remember { mutableStateOf(suggested) }
     if (suggested.isNotEmpty()) lastSuggested = suggested
-    // folding the row away stops its recording, rather than leaving sound with no button to stop it
-    LaunchedEffect(open) {
-        val playingIn = recents.firstOrNull { row -> row.recordings.values.any { it.id == playback.id } }?.group?.key
+    // folding the row away (or filtering it out of sight) stops its recording, rather than leaving sound with no button to stop it
+    LaunchedEffect(open, visible) {
+        val playingIn = visible.firstOrNull { row -> row.recordings.values.any { it.id == playback.id } }?.group?.key
         if (playback.id != null && playingIn != open) playback.stop()
     }
     LazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
@@ -591,7 +748,15 @@ private fun RecentsPage(
         }
         if (recents.isEmpty()) {
             item(key = "empty") { Empty("No calls yet", Modifier.animateItem()) }
-        } else {
+        } else if (visible.isEmpty()) {
+            item(key = "empty-filtered") {
+                if (filter != RecentsFilter.All) {
+                    EmptyAction(RecentsFiltering.emptyLabel(filter), "Show all", onClick = { onSelectFilter(RecentsFilter.All) }, Modifier.animateItem())
+                } else {
+                    EmptyAction("Only older deliveries", "Show deliveries", onClick = { onSelectFilter(RecentsFilter.Deliveries) }, Modifier.animateItem())
+                }
+            }
+        } else if (showFaces) {
             // always in the list, even empty: a row arriving above the first one would scroll it out of sight
             item(key = FACES_KEY) {
                 // room is kept while it isn't yet known who's on screen; it only folds away when nobody's left to offer
@@ -629,8 +794,8 @@ private fun RecentsPage(
                 }
             }
         }
-        recents.forEachIndexed { i, row ->
-            if (i == 0 || !sameDay(recents[i - 1].group.latest.date, row.group.latest.date)) {
+        visible.forEachIndexed { i, row ->
+            if (i == 0 || !sameDay(visible[i - 1].group.latest.date, row.group.latest.date)) {
                 item(key = "day-${row.group.key}") { DayHeader(dayLabel(row.group.latest.date), Modifier.animateItem()) }
             }
             item(key = row.group.key) {
@@ -1023,6 +1188,24 @@ private fun Empty(line: String, modifier: Modifier = Modifier) {
         modifier = modifier.fillMaxWidth().padding(top = 96.dp),
         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
     )
+}
+
+@Composable
+private fun EmptyAction(line: String, button: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val haptics = rememberHaptics()
+    Column(
+        modifier.fillMaxWidth().padding(top = 84.dp, start = 24.dp, end = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            line,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Spacer(Modifier.height(14.dp))
+        FilledTonalButton(onClick = { haptics.play(Haptic.Tap); onClick() }) { Text(button) }
+    }
 }
 
 @Composable
