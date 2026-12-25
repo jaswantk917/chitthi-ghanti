@@ -236,7 +236,9 @@ private fun CallScreen(
     // notes are for a call that's happening or just happened, and the keypad needs the room
     val notable = ended || call.phase == Phase.Active || call.phase == Phase.Holding || call.phase == Phase.Dialing
     val canNote = !keypad && notable && !call.isConference
-    val canAssist = !ended && !keypad && call.phase == Phase.Active && !call.isConference && assist.available
+    val hasCatalogMenu = remember(call.number) { CallAssistClient.hasCatalogMenu(call.number) }
+    val canIvr = !ended && !keypad && call.phase == Phase.Active && !call.isConference && (assist.available || hasCatalogMenu)
+    val canHold = !ended && !keypad && call.phase == Phase.Active && !call.isConference && assist.available
     // back closes the keypad before it leaves the call screen
     BackHandler(enabled = keypad) { keypad = false }
     call.waitingTones?.let { waiting ->
@@ -274,10 +276,12 @@ private fun CallScreen(
             AnimatedVisibility(canNote, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
                 NoteEntry(memo?.note.orEmpty(), short = hinted, onClick = { haptics.play(Haptic.Tap); onNoting(true) })
             }
-            if (canAssist && assist.mode == CallAssistClient.Mode.Off) {
+            if ((canIvr || canHold) && assist.mode == CallAssistClient.Mode.Off) {
                 AssistEntryChips(
                     onIvr = { CallAssistClient.startIvr(context, call.number) },
                     onHold = { CallAssistClient.startHold(context, call.number) },
+                    showIvr = canIvr,
+                    showHold = canHold,
                 )
             }
         }
@@ -293,6 +297,8 @@ private fun CallScreen(
                 hints = { hintsRow(Alignment.Start) },
                 assist = if (!ended && call.phase == Phase.Active) assist else CallAssistClient.Ui(),
                 onSelectIvr = { d -> tones += d; Calls.tone(call.call, d); CallAssistClient.onTone(context, d) },
+                onBackIvr = { CallAssistClient.goBack(context) { d -> tones += d; Calls.tone(call.call, d) } },
+                onVoteIvr = { worked -> CallAssistClient.voteInCall(worked) },
                 onStartHold = { CallAssistClient.startHold(context, call.number) },
                 onReturnFromHold = { CallAssistClient.returnFromHold(context) },
                 onStopAssist = { CallAssistClient.stop(context) },
@@ -339,6 +345,8 @@ private fun CallScreen(
                         onSwitchToHold = { CallAssistClient.startHold(context, call.number) },
                         onReturnFromHold = { CallAssistClient.returnFromHold(context) },
                         onClose = { CallAssistClient.stop(context) },
+                        onBack = { CallAssistClient.goBack(context) { d -> tones += d; Calls.tone(call.call, d) } },
+                        onVote = { worked -> CallAssistClient.voteInCall(worked) },
                         modifier = Modifier.padding(top = 12.dp),
                     )
                 }

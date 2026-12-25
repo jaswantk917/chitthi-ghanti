@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeliveryDining
+import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.LocalTaxi
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -211,7 +212,7 @@ private fun CallsSection(
 ) {
     val needsPhone = !setup.isPhoneApp
     val needsScreeningRole = setup.isPhoneApp && !setup.screensCalls
-    val total = (if (needsPhone) 1 else 0) + (if (needsScreeningRole) 1 else 0) + 2 + (if (hasRecorder) 1 else 0)
+    val total = (if (needsPhone) 1 else 0) + (if (needsScreeningRole) 1 else 0) + 3 + (if (hasRecorder) 1 else 0)
     var cursor = 0
 
     SettingsSectionLabel("Calls")
@@ -265,6 +266,14 @@ private fun CallsSection(
             checked = settings.callBuzz,
             position = cardPosition(cursor++, total),
             onChange = { on -> onChange { it.copy(callBuzz = on) } },
+        )
+
+        SettingsSwitchRow(
+            icon = Icons.Rounded.Dialpad,
+            title = "Share public menus",
+            checked = settings.sharePublicMenus,
+            position = cardPosition(cursor++, total),
+            onChange = { on -> onChange { it.copy(sharePublicMenus = on) } },
         )
 
         if (hasRecorder) {

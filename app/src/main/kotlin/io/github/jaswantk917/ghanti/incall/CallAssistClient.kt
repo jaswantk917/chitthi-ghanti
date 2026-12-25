@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import io.github.jaswantk917.ghanti.GhantiApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,13 +23,22 @@ import org.json.JSONObject
 import kotlin.concurrent.thread
 
 /**
- * Bridge between Tring's call screen and the companion app's active-call assist (IVR menu organizer
- * & Hold for Me). Only surfaces UI when the companion app is installed and reports assist ready.
+ * Active-call assistant state for Tring:
+ * - **Standalone IVR Catalog** (works on every Play Store install, no Tring++ needed): offline
+ *   Indian public helpline menus, submenu & Back navigation, and highlighted path to a live agent.
+ * - **Live Assist** (when Tring++ is installed & ready): seamlessly layers real-time downlink STT +
+ *   on-device Gemini Nano menu discovery + Hold for Me on top of the catalog.
  */
 object CallAssistClient {
     enum class Mode { Off, Ivr, Hold }
     enum class HoldStage { Listening, Music, Prompt, HumanReady }
-    data class Option(val digit: Char, val label: String, val cached: Boolean = false)
+
+    data class Option(
+        val digit: Char,
+        val label: String,
+        val cached: Boolean = false,
+        val action: IvrAction = IvrAction.Sub,
+    )
 
     data class Ui(
         val available: Boolean = false,
@@ -38,13 +48,32 @@ object CallAssistClient {
         val options: List<Option> = emptyList(),
         val path: String = "",
         val reason: String = "",
+        val liveConnected: Boolean = false,
+        val helplineName: String = "",
+        val confidence: Float = 0f,
+        val agentPath: String? = null,
+        val awaitingInput: Boolean = false,
+        val voted: Boolean? = null,
+    )
+
+    /** Offered quietly in Recents after a public helpline call ends (1-tap share or Worked/Changed vote). */
+    data class PostCallOffer(
+        val number: String,
+        val brand: String,
+        val paths: Map<String, List<IvrMenuOption>>,
+        val fromLiveDiscovery: Boolean,
+        val usedCatalog: Boolean,
     )
 
     private const val ACTION_STATE = "io.github.jaswantk917.tring.ASSIST_STATE"
     private const val TAG = "CallAssistClient"
+    private const val MAX_PATH_DEPTH = 8
 
     private val _state = MutableStateFlow(Ui())
     val state: StateFlow<Ui> = _state
+
+    private val _postCall = MutableStateFlow<PostCallOffer?>(null)
+    val postCall: StateFlow<PostCallOffer?> = _postCall
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var nanoWorker: Job? = null
@@ -55,11 +84,19 @@ object CallAssistClient {
     private var lastNanoRunMs: Long = 0L
     private var inForeground: Boolean = true
     private var activeNumber: String = ""
+    private var activeCatalogEntry: HelplineEntry? = null
+    private var discoveredBrand: String = ""
+    private val discoveredPaths = LinkedHashMap<String, List<IvrMenuOption>>()
+    private var usedCatalogOptions: Boolean = false
     private var lastNanoTranscript: String = ""
     private var nanoOptions: List<Option> = emptyList()
     private var nanoPath: String = ""
     private var savedCallVolume: Int? = null
     private var receiverRegistered = false
+
+    private fun catalogOrNull(): IvrCatalog? = runCatching { GhantiApp.instance.ivrCatalog }.getOrNull()
+
+    fun hasCatalogMenu(number: String): Boolean = catalogOrNull()?.hasMenu(number) == true
 
     /** called by InCallActivity so Gemini Nano only runs while Tring is foreground (avoids AICore Error 30) */
     fun setForeground(foreground: Boolean) {
@@ -86,7 +123,12 @@ object CallAssistClient {
             val transcript = intent.getStringExtra("transcript").orEmpty()
             val path = intent.getStringExtra("path").orEmpty()
             val reason = intent.getStringExtra("reason").orEmpty()
+            val brand = intent.getStringExtra("brand").orEmpty()
+            val awaitingInput = intent.getBooleanExtra("awaiting_input", false)
             val incomingOptions = parseOptions(intent.getStringExtra("options"))
+
+            if (brand.isNotBlank() && discoveredBrand.isBlank()) discoveredBrand = brand
+
             if (path != nanoPath || mode != Mode.Ivr) {
                 nanoOptions = emptyList()
                 nanoPath = path
@@ -98,15 +140,38 @@ object CallAssistClient {
             if (mode == Mode.Hold && stage == HoldStage.HumanReady) {
                 restoreVolume(context)
             }
-            val merged = mergeOptions(incomingOptions, nanoOptions)
+
+            // If Tring++ stopped while standalone catalog mode is active, don't wipe the catalog UI
+            if (mode == Mode.Off && !_state.value.liveConnected && _state.value.mode == Mode.Ivr && activeCatalogEntry != null) {
+                return
+            }
+
+            val mergedLive = mergeOptions(incomingOptions, nanoOptions)
+            val liveDiscovered = mergedLive.filter { !it.cached }
+            if (mode == Mode.Ivr && liveDiscovered.isNotEmpty()) {
+                discoveredPaths[path] = liveDiscovered.map { IvrMenuOption(it.digit, it.label, it.action) }
+            }
+
+            val entry = activeCatalogEntry
+            val displayedOptions = if (mode == Mode.Ivr && mergedLive.isEmpty() && entry != null) {
+                catalogOptionsAt(entry, path)
+            } else {
+                mergedLive
+            }
+
             _state.value = _state.value.copy(
                 available = true,
                 mode = mode,
                 holdStage = stage,
                 caption = caption,
-                options = merged,
+                options = displayedOptions,
                 path = path,
                 reason = reason,
+                liveConnected = mode != Mode.Off,
+                helplineName = entry?.name?.ifBlank { discoveredBrand } ?: discoveredBrand,
+                confidence = entry?.confidence ?: 0f,
+                agentPath = if (mode == Mode.Ivr) entry?.shortestPathToAgent(path) else null,
+                awaitingInput = awaitingInput,
             )
             if (mode == Mode.Ivr && transcript.length >= 16 && transcript != lastNanoTranscript) {
                 pendingApp = context.applicationContext
@@ -138,7 +203,6 @@ object CallAssistClient {
                 delay(waitMs)
 
                 if (!inForeground || _state.value.mode != Mode.Ivr || _state.value.path != path) break
-                // Pick up the latest words that arrived during our brief settle delay
                 val snapshot = pendingTranscript
                 if (snapshot.length < 16 || snapshot == lastNanoTranscript) break
                 lastNanoTranscript = snapshot
@@ -148,8 +212,12 @@ object CallAssistClient {
                 if (extracted != null && extracted.isNotEmpty() && _state.value.mode == Mode.Ivr && _state.value.path == path) {
                     nanoOptions = mergeOptions(nanoOptions, extracted)
                     val merged = mergeOptions(_state.value.options, nanoOptions)
+                    val liveOnly = merged.filter { !it.cached }
+                    if (liveOnly.isNotEmpty()) {
+                        discoveredPaths[path] = liveOnly.map { IvrMenuOption(it.digit, it.label, it.action) }
+                    }
                     _state.value = _state.value.copy(options = merged)
-                    savePolished(app, number, path, merged.filter { !it.cached })
+                    savePolished(app, number, path, liveOnly)
                 }
             }
         }
@@ -167,7 +235,14 @@ object CallAssistClient {
     private fun savePolished(app: Context, number: String, path: String, options: List<Option>) {
         if (number.isBlank() || options.isEmpty()) return
         val json = JSONArray().apply {
-            options.forEach { put(JSONObject().put("d", it.digit.toString()).put("l", it.label)) }
+            options.forEach {
+                put(
+                    JSONObject()
+                        .put("d", it.digit.toString())
+                        .put("l", it.label)
+                        .put("a", it.action.wire),
+                )
+            }
         }.toString()
         thread(name = "assist-save") {
             runCatching {
@@ -200,7 +275,7 @@ object CallAssistClient {
     fun refreshAvailability(context: Context) {
         val app = context.applicationContext
         if (!Recorder.installed(app)) {
-            _state.value = Ui(available = false)
+            _state.value = _state.value.copy(available = false)
             return
         }
         thread(name = "assist-check") {
@@ -214,6 +289,10 @@ object CallAssistClient {
     fun startIvr(context: Context, number: String) {
         val app = context.applicationContext
         activeNumber = number
+        activeCatalogEntry = catalogOrNull()?.lookup(number)
+        discoveredBrand = activeCatalogEntry?.name.orEmpty()
+        discoveredPaths.clear()
+        usedCatalogOptions = false
         nanoOptions = emptyList()
         nanoPath = ""
         lastNanoTranscript = ""
@@ -222,22 +301,61 @@ object CallAssistClient {
         nanoWorker?.cancel()
         nanoWorker = null
         restoreVolume(app)
-        _state.value = _state.value.copy(mode = Mode.Ivr, caption = "", options = emptyList(), path = "", reason = "")
+
+        val entry = activeCatalogEntry
+        val initialOptions = catalogOptionsAt(entry, "")
+        val hasCatalog = entry != null && entry.paths.isNotEmpty()
+        val hasCompanion = Recorder.installed(app)
+
+        if (!hasCatalog && !hasCompanion) {
+            _state.value = _state.value.copy(mode = Mode.Off)
+            return
+        }
+
+        _state.value = _state.value.copy(
+            mode = Mode.Ivr,
+            caption = "",
+            options = initialOptions,
+            path = "",
+            reason = "",
+            liveConnected = false,
+            helplineName = entry?.name.orEmpty(),
+            confidence = entry?.confidence ?: 0f,
+            agentPath = entry?.shortestPathToAgent(""),
+            awaitingInput = false,
+            voted = null,
+        )
+
+        if (!hasCompanion) return
+
         thread(name = "assist-start-ivr") {
             val started = runCatching {
                 app.contentResolver.call(
                     providerUri(), "assist_start", number, Bundle().apply { putString("mode", "ivr") },
                 )?.getBoolean("started") == true
-            }.onFailure { Log.w(TAG, "couldn't start IVR assist", it) }.getOrDefault(false)
-            if (!started) _state.value = _state.value.copy(mode = Mode.Off)
+            }.onFailure { Log.w(TAG, "couldn't start live IVR assist", it) }.getOrDefault(false)
+            if (started) {
+                _state.value = _state.value.copy(liveConnected = true)
+            } else if (!hasCatalog) {
+                _state.value = _state.value.copy(mode = Mode.Off)
+            }
         }
     }
 
     fun startHold(context: Context, number: String) {
         val app = context.applicationContext
+        if (!Recorder.installed(app)) return
         Calls.mute(true)
         quietCallVolume(app)
-        _state.value = _state.value.copy(mode = Mode.Hold, holdStage = HoldStage.Listening, caption = "", options = emptyList(), reason = "")
+        _state.value = _state.value.copy(
+            mode = Mode.Hold,
+            holdStage = HoldStage.Listening,
+            caption = "",
+            options = emptyList(),
+            reason = "",
+            agentPath = null,
+            awaitingInput = false,
+        )
         thread(name = "assist-start-hold") {
             val started = runCatching {
                 app.contentResolver.call(
@@ -260,29 +378,199 @@ object CallAssistClient {
     }
 
     fun onTone(context: Context, digit: Char) {
-        if (_state.value.mode != Mode.Ivr) return
+        val cur = _state.value
+        if (cur.mode != Mode.Ivr) return
+        val chosen = cur.options.firstOrNull { it.digit == digit }
+        if (chosen?.cached == true) usedCatalogOptions = true
+
+        val resolvedAction = chosen?.action ?: if (cur.awaitingInput) null else IvrAction.Sub
+        val nextPath = computeNextPath(cur.path, digit, resolvedAction, cur.awaitingInput)
+
+        if (!cur.liveConnected) {
+            val entry = activeCatalogEntry
+            val nextOptions = if (resolvedAction == IvrAction.Repeat || resolvedAction == IvrAction.Agent || resolvedAction == null) {
+                cur.options
+            } else {
+                catalogOptionsAt(entry, nextPath)
+            }
+            _state.value = cur.copy(
+                path = nextPath,
+                options = nextOptions,
+                agentPath = entry?.shortestPathToAgent(nextPath),
+            )
+            return
+        }
+
         val app = context.applicationContext
+        val extras = resolvedAction?.let { Bundle().apply { putString("action", it.wire) } }
         thread(name = "assist-tone") {
-            runCatching { app.contentResolver.call(providerUri(), "assist_tone", digit.toString(), null) }
+            runCatching { app.contentResolver.call(providerUri(), "assist_tone", digit.toString(), extras) }
+        }
+    }
+
+    /**
+     * 1-tap Back pill in the IVR header:
+     * - If the current level defines an explicit Back DTMF key (e.g. `*` for Previous menu), sends
+     *   that DTMF tone and navigates back in lockstep.
+     * - Otherwise pops the local menu breadcrumb so the user is never stuck in a dead-end submenu.
+     */
+    fun goBack(context: Context, sendDtmf: (Char) -> Unit) {
+        val cur = _state.value
+        if (cur.mode != Mode.Ivr || cur.path.isEmpty()) return
+        val explicitBack = cur.options.firstOrNull { it.action == IvrAction.Back }
+            ?: activeCatalogEntry?.backOptionAt(cur.path)?.let { Option(it.digit, it.label, cached = true, action = it.action) }
+        if (explicitBack != null) {
+            sendDtmf(explicitBack.digit)
+            onTone(context, explicitBack.digit)
+            return
+        }
+        val parent = cur.path.dropLast(1)
+        val entry = activeCatalogEntry
+        _state.value = cur.copy(
+            path = parent,
+            options = catalogOptionsAt(entry, parent),
+            agentPath = entry?.shortestPathToAgent(parent),
+            awaitingInput = false,
+        )
+    }
+
+    /** Records an in-call Worked / Changed vote for the active catalog helpline. */
+    fun voteInCall(worked: Boolean) {
+        val number = activeNumber
+        if (number.isBlank()) return
+        _state.value = _state.value.copy(voted = worked)
+        val catalog = catalogOrNull() ?: return
+        thread(name = "ivr-vote-incall", isDaemon = true) {
+            catalog.recordVote(number, worked)
+        }
+    }
+
+    fun dismissPostCall() {
+        _postCall.value = null
+    }
+
+    fun submitPostCallVote(worked: Boolean) {
+        val offer = _postCall.value ?: return
+        _postCall.value = null
+        val catalog = catalogOrNull() ?: return
+        thread(name = "ivr-postcall-vote", isDaemon = true) {
+            catalog.recordVote(offer.number, worked)
+        }
+    }
+
+    fun submitPostCallDonation(brandOverride: String? = null, onDone: (DonationOutcome) -> Unit = {}) {
+        val offer = _postCall.value ?: return
+        _postCall.value = null
+        val catalog = catalogOrNull() ?: return
+        val brand = brandOverride?.trim()?.takeIf { it.length >= 2 } ?: offer.brand
+        thread(name = "ivr-postcall-donate", isDaemon = true) {
+            val outcome = catalog.donateMenu(offer.number, brand, offer.paths)
+            scope.launch { onDone(outcome) }
         }
     }
 
     fun stop(context: Context) {
         val app = context.applicationContext
+        val prevState = _state.value
+        val wasIvr = prevState.mode == Mode.Ivr
+        val wasLive = prevState.liveConnected
+        val finishedNumber = activeNumber
+        val finishedBrand = discoveredBrand.ifBlank { activeCatalogEntry?.name.orEmpty() }
+        val finishedPaths = LinkedHashMap(discoveredPaths)
+        val finishedUsedCatalog = usedCatalogOptions
+        val finishedVoted = prevState.voted
+
         nanoWorker?.cancel()
         nanoWorker = null
         nanoOptions = emptyList()
         lastNanoTranscript = ""
         pendingTranscript = ""
         lastNanoRunMs = 0L
+        activeNumber = ""
+        activeCatalogEntry = null
+        discoveredBrand = ""
+        discoveredPaths.clear()
+        usedCatalogOptions = false
         restoreVolume(app)
-        val wasOn = _state.value.mode != Mode.Off
-        _state.value = _state.value.copy(mode = Mode.Off, holdStage = HoldStage.Listening, caption = "", options = emptyList(), path = "", reason = "")
-        if (!wasOn) return
+
+        val wasOn = prevState.mode != Mode.Off
+        _state.value = prevState.copy(
+            mode = Mode.Off,
+            holdStage = HoldStage.Listening,
+            caption = "",
+            options = emptyList(),
+            path = "",
+            reason = "",
+            liveConnected = false,
+            helplineName = "",
+            confidence = 0f,
+            agentPath = null,
+            awaitingInput = false,
+            voted = null,
+        )
+
+        if (wasIvr && finishedNumber.isNotBlank()) {
+            maybeOfferPostCall(finishedNumber, finishedBrand, finishedPaths, finishedUsedCatalog, finishedVoted)
+        }
+
+        if (!wasOn || !wasLive) return
         thread(name = "assist-stop") {
             runCatching { app.contentResolver.call(providerUri(), "assist_stop", null, null) }
         }
     }
+
+    private fun maybeOfferPostCall(
+        number: String,
+        brand: String,
+        paths: Map<String, List<IvrMenuOption>>,
+        usedCatalog: Boolean,
+        alreadyVoted: Boolean?,
+    ) {
+        val catalog = catalogOrNull() ?: return
+        if (!catalog.isPublicHelpline(number)) return
+        val displayBrand = brand.ifBlank { catalog.nameFor(number) ?: IvrCatalog.normalizeNumber(number).orEmpty() }
+
+        if (paths.isNotEmpty()) {
+            val autoShare = runCatching { GhantiApp.instance.prefs.settings.value.sharePublicMenus }.getOrDefault(false)
+            if (autoShare) {
+                thread(name = "ivr-auto-share", isDaemon = true) {
+                    catalog.donateMenu(number, displayBrand, paths)
+                }
+            } else {
+                _postCall.value = PostCallOffer(
+                    number = number,
+                    brand = displayBrand,
+                    paths = paths,
+                    fromLiveDiscovery = true,
+                    usedCatalog = usedCatalog,
+                )
+            }
+        } else if (usedCatalog && alreadyVoted == null) {
+            _postCall.value = PostCallOffer(
+                number = number,
+                brand = displayBrand,
+                paths = emptyMap(),
+                fromLiveDiscovery = false,
+                usedCatalog = true,
+            )
+        }
+    }
+
+    internal fun computeNextPath(
+        currentPath: String,
+        digit: Char,
+        action: IvrAction?,
+        awaitingInput: Boolean,
+    ): String = when {
+        action == IvrAction.Back -> currentPath.dropLast(1)
+        action == IvrAction.Main -> ""
+        action == IvrAction.Repeat || action == IvrAction.Agent -> currentPath
+        action == null && awaitingInput -> currentPath
+        else -> if (currentPath.length < MAX_PATH_DEPTH) currentPath + digit else currentPath
+    }
+
+    private fun catalogOptionsAt(entry: HelplineEntry?, path: String): List<Option> =
+        entry?.optionsAt(path).orEmpty().map { Option(it.digit, it.label, cached = true, action = it.action) }
 
     private fun quietCallVolume(context: Context) {
         runCatching {
@@ -312,7 +600,12 @@ object CallAssistClient {
                     val obj = arr.optJSONObject(i) ?: continue
                     val d = obj.optString("d").firstOrNull() ?: continue
                     val l = obj.optString("l").takeIf { it.isNotBlank() } ?: continue
-                    add(Option(d, l, cached = obj.optBoolean("c", false)))
+                    val action = if (obj.has("a")) {
+                        IvrAction.fromWire(obj.optString("a"))
+                    } else {
+                        IvrAction.classify(l)
+                    }
+                    add(Option(d, l, cached = obj.optBoolean("c", false), action = action))
                 }
             }
         }.getOrDefault(emptyList())

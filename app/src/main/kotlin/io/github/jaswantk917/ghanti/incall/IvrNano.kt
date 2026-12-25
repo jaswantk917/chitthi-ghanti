@@ -116,7 +116,7 @@ internal object IvrNano {
                     continue
                 }
             }
-            seen[digit] = CallAssistClient.Option(digit, label, cached = false)
+            seen[digit] = CallAssistClient.Option(digit, label, cached = false, action = IvrAction.classify(label))
         }
         // Circuit-breaker: if Nano fell into a degenerate repetition loop (same label >= 3 times)
         // or hallucinated >= 3 ungrounded digits (and > half its output), discard the entire batch

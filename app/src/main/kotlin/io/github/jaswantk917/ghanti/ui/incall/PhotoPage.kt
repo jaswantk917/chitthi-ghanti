@@ -154,6 +154,8 @@ internal fun PhotoPage(
     hints: @Composable () -> Unit,
     assist: CallAssistClient.Ui = CallAssistClient.Ui(),
     onSelectIvr: (Char) -> Unit = {},
+    onBackIvr: () -> Unit = {},
+    onVoteIvr: (Boolean) -> Unit = {},
     onStartHold: () -> Unit = {},
     onReturnFromHold: () -> Unit = {},
     onStopAssist: () -> Unit = {},
@@ -420,6 +422,8 @@ internal fun PhotoPage(
                         onReturnFromHold = onReturnFromHold,
                         onClose = onStopAssist,
                         maxHeight = assistHeadroom,
+                        onBack = onBackIvr,
+                        onVote = onVoteIvr,
                     )
                 }
             }

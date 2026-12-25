@@ -34,13 +34,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,18 +63,30 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.jaswantk917.ghanti.incall.CallAssistClient
+import io.github.jaswantk917.ghanti.incall.IvrAction
 import io.github.jaswantk917.ghanti.ui.util.Haptic
 import io.github.jaswantk917.ghanti.ui.util.pressScale
 import io.github.jaswantk917.ghanti.ui.util.rememberHaptics
 
 /**
- * Quiet entry chips shown beside "Add a note" on an active call when companion assist is ready.
+ * Quiet entry chips shown beside "Add a note" on an active call:
+ * - "Phone menu" appears for known public helplines (standalone) OR whenever live assist is ready.
+ * - "Hold for me" appears only when live assist is ready.
  */
 @Composable
-internal fun AssistEntryChips(onIvr: () -> Unit, onHold: () -> Unit) {
+internal fun AssistEntryChips(
+    onIvr: () -> Unit,
+    onHold: () -> Unit,
+    showIvr: Boolean = true,
+    showHold: Boolean = true,
+) {
     val haptics = rememberHaptics()
-    AssistTriggerChip(Icons.Rounded.GraphicEq, "IVR menu") { haptics.play(Haptic.Tap); onIvr() }
-    AssistTriggerChip(Icons.Rounded.HourglassTop, "Hold for me") { haptics.play(Haptic.Tap); onHold() }
+    if (showIvr) {
+        AssistTriggerChip(Icons.Rounded.Dialpad, "Phone menu") { haptics.play(Haptic.Tap); onIvr() }
+    }
+    if (showHold) {
+        AssistTriggerChip(Icons.Rounded.HourglassTop, "Hold for me") { haptics.play(Haptic.Tap); onHold() }
+    }
 }
 
 @Composable
@@ -105,6 +120,8 @@ internal fun CallAssistCard(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     maxHeight: Dp = Dp.Unspecified,
+    onBack: () -> Unit = {},
+    onVote: (Boolean) -> Unit = {},
 ) {
     val motion = MaterialTheme.motionScheme
     AnimatedContent(
@@ -117,7 +134,7 @@ internal fun CallAssistCard(
         label = "assist-mode",
     ) { mode ->
         when (mode) {
-            CallAssistClient.Mode.Ivr -> IvrMenuCard(assist, onSelectOption, onSwitchToHold, onClose, maxHeight)
+            CallAssistClient.Mode.Ivr -> IvrMenuCard(assist, onSelectOption, onBack, onVote, onSwitchToHold, onClose, maxHeight)
             CallAssistClient.Mode.Hold -> HoldForMeCard(assist, onReturnFromHold)
             CallAssistClient.Mode.Off -> Spacer(Modifier.height(0.dp))
         }
@@ -128,6 +145,8 @@ internal fun CallAssistCard(
 private fun IvrMenuCard(
     assist: CallAssistClient.Ui,
     onSelectOption: (Char) -> Unit,
+    onBack: () -> Unit,
+    onVote: (Boolean) -> Unit,
     onSwitchToHold: () -> Unit,
     onClose: () -> Unit,
     maxHeight: Dp,
@@ -139,6 +158,8 @@ private fun IvrMenuCard(
     val surface = if (dark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest
     val allCached = assist.options.isNotEmpty() && assist.options.all { it.cached }
     val sizeMod = if (maxHeight != Dp.Unspecified) Modifier.heightIn(max = maxHeight) else Modifier
+    val title = assist.helplineName.ifBlank { "Phone menu" }
+    val explicitBackDigit = assist.options.firstOrNull { it.action == IvrAction.Back }?.digit
 
     Column(
         Modifier
@@ -152,48 +173,135 @@ private fun IvrMenuCard(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Dialpad, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Phone menu", style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
             if (assist.path.isNotEmpty()) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    assist.path.toList().joinToString(" › "),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier
+                Spacer(Modifier.width(6.dp))
+                Row(
+                    Modifier
                         .clip(CircleShape)
                         .background(scheme.surfaceContainerHighest)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                )
+                        .clickable(role = Role.Button) { haptics.play(Haptic.Tap); onBack() }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (explicitBackDigit != null) {
+                            "${assist.path.toList().joinToString(" › ")} · $explicitBackDigit"
+                        } else {
+                            assist.path.toList().joinToString(" › ")
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
             }
             Spacer(Modifier.weight(1f))
-            Row(
-                Modifier
-                    .clip(CircleShape)
-                    .background(scheme.secondaryContainer)
-                    .clickable(role = Role.Button) { haptics.play(Haptic.Tap); onSwitchToHold() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.HourglassTop, null, tint = scheme.onSecondaryContainer, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Hold for me", style = MaterialTheme.typography.labelMedium, color = scheme.onSecondaryContainer)
+            if (assist.available) {
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(scheme.secondaryContainer)
+                        .clickable(role = Role.Button) { haptics.play(Haptic.Tap); onSwitchToHold() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.HourglassTop, null, tint = scheme.onSecondaryContainer, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Hold for me", style = MaterialTheme.typography.labelMedium, color = scheme.onSecondaryContainer)
+                }
             }
             IconButton(onClick = { haptics.play(Haptic.Tap); onClose() }, modifier = Modifier.size(34.dp)) {
                 Icon(Icons.Rounded.Close, "Close menu", tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
             }
         }
 
-        if (assist.options.isNotEmpty()) {
-            if (allCached) {
+        // Highlighted shortcut to reach a live person
+        val agentPath = assist.agentPath
+        if (!agentPath.isNullOrBlank()) {
+            Spacer(Modifier.height(6.dp))
+            val directDigit = agentPath.singleOrNull()
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(scheme.tertiaryContainer)
+                    .then(
+                        if (directDigit != null) {
+                            Modifier.clickable(role = Role.Button) { haptics.play(Haptic.Tap); onSelectOption(directDigit) }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.SupportAgent, null, tint = scheme.onTertiaryContainer, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(5.dp))
                 Text(
-                    "From your last call — listening for updates",
+                    "Agent: ${agentPath.toList().joinToString(" › ")}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onTertiaryContainer,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        val statusLine = when {
+            assist.awaitingInput -> "Paused while you enter digits"
+            allCached && assist.liveConnected -> "Saved menu — listening for updates"
+            allCached && !assist.liveConnected -> "Saved menu · ${confidenceLabel(assist.confidence)}"
+            else -> null
+        }
+
+        if (statusLine != null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 6.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    statusLine,
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-            } else {
-                Spacer(Modifier.height(8.dp))
+                if (allCached && !assist.liveConnected) {
+                    Spacer(Modifier.width(8.dp))
+                    if (assist.voted != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Check, null, tint = scheme.primary, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("Thanks", style = MaterialTheme.typography.labelSmall, color = scheme.primary)
+                        }
+                    } else {
+                        MiniFeedbackPill("Worked") { haptics.play(Haptic.ToggleOn); onVote(true) }
+                        Spacer(Modifier.width(6.dp))
+                        MiniFeedbackPill("Changed") { haptics.play(Haptic.Tap); onVote(false) }
+                    }
+                }
             }
+        } else {
+            Spacer(Modifier.height(8.dp))
+        }
+
+        if (assist.options.isNotEmpty()) {
             val scroll = rememberScrollState()
             Box(Modifier.fillMaxWidth().weight(1f, fill = false)) {
                 FlowRow(
@@ -222,9 +330,12 @@ private fun IvrMenuCard(
                 }
             }
         } else {
-            Spacer(Modifier.height(8.dp))
             Text(
-                "Listening for menu options…",
+                if (assist.liveConnected) {
+                    "Listening for menu options…"
+                } else {
+                    "No saved submenu at this step — tap Back or use Keypad"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,
             )
@@ -244,14 +355,57 @@ private fun IvrMenuCard(
     }
 }
 
+private fun confidenceLabel(confidence: Float): String = when {
+    confidence >= 0.80f -> "High confidence"
+    confidence >= 0.55f -> "Community menu"
+    else -> "May have changed"
+}
+
+@Composable
+private fun MiniFeedbackPill(label: String, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Text(
+        label,
+        style = MaterialTheme.typography.labelSmall,
+        color = scheme.onSurfaceVariant,
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(scheme.surfaceContainerHighest)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+}
+
 @Composable
 private fun IvrOptionChip(option: CallAssistClient.Option, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
-    val bg = if (option.cached) scheme.surfaceContainerHigh else scheme.primaryContainer
-    val ink = if (option.cached) scheme.onSurface else scheme.onPrimaryContainer
-    val badgeBg = if (option.cached) scheme.surfaceContainerHighest else scheme.primary
-    val badgeInk = if (option.cached) scheme.onSurface else scheme.onPrimary
+    val isAgent = option.action == IvrAction.Agent
+    val isNav = option.action == IvrAction.Back || option.action == IvrAction.Main || option.action == IvrAction.Repeat
+    val bg = when {
+        isAgent -> scheme.tertiaryContainer
+        isNav -> scheme.surfaceContainerHighest
+        option.cached -> scheme.surfaceContainerHigh
+        else -> scheme.primaryContainer
+    }
+    val ink = when {
+        isAgent -> scheme.onTertiaryContainer
+        isNav -> scheme.onSurfaceVariant
+        option.cached -> scheme.onSurface
+        else -> scheme.onPrimaryContainer
+    }
+    val badgeBg = when {
+        isAgent -> scheme.tertiary
+        isNav -> scheme.outline.copy(alpha = 0.22f)
+        option.cached -> scheme.surfaceContainerHighest
+        else -> scheme.primary
+    }
+    val badgeInk = when {
+        isAgent -> scheme.onTertiary
+        isNav -> scheme.onSurfaceVariant
+        option.cached -> scheme.onSurface
+        else -> scheme.onPrimary
+    }
 
     Row(
         Modifier

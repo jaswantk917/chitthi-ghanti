@@ -23,6 +23,8 @@ data class Settings(
     val autoRecord: AutoRecord = AutoRecord.Off,
     /** the whole call screen's look; Photo only shows for a contact whose own photo is sharp enough */
     val callStyle: CallStyle = CallStyle.Photo,
+    /** opt-in: automatically share sanitized public helpline IVR menus (never audio or private numbers) */
+    val sharePublicMenus: Boolean = false,
 )
 
 enum class CallStyle { Classic, Photo }
@@ -191,6 +193,7 @@ class Prefs(context: Context) {
         callBuzz = prefs.getBoolean("call_buzz", true),
         autoRecord = AutoRecord.entries.firstOrNull { it.name == prefs.getString("auto_record", null) } ?: AutoRecord.Off,
         callStyle = CallStyle.entries.firstOrNull { it.name == prefs.getString("call_style", null) } ?: CallStyle.Photo,
+        sharePublicMenus = prefs.getBoolean("share_public_menus", false),
     )
 
     fun update(change: (Settings) -> Settings) {
@@ -206,6 +209,7 @@ class Prefs(context: Context) {
             .putBoolean("call_buzz", next.callBuzz)
             .putString("auto_record", next.autoRecord.name)
             .putString("call_style", next.callStyle.name)
+            .putBoolean("share_public_menus", next.sharePublicMenus)
             .apply()
         state.value = next
     }

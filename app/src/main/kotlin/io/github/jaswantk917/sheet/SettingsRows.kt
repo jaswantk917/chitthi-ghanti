@@ -666,7 +666,7 @@ private fun Modifier.rowPressScale(interaction: InteractionSource): Modifier {
 
 private class SwatchMorphShape(private val morph: Morph, private val progress: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val path = morph.toPath(progress, Path())
+        val path = morph.toPath(progress.coerceIn(0f, 1f), Path())
         path.transform(Matrix().apply { scale(size.width, size.height) })
         return Outline.Generic(path)
     }
@@ -716,13 +716,17 @@ private class SettingsHaptics(private val view: View) {
         }
         if (!vibrator.areAllPrimitivesSupported(primitive)) return false
         val effect = VibrationEffect.startComposition().addPrimitive(primitive, scale).compose()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator.vibrate(effect)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(effect)
+            }
+            true
+        } catch (_: SecurityException) {
+            false
         }
-        return true
     }
 
     private fun touchFeedbackEnabled(): Boolean =
