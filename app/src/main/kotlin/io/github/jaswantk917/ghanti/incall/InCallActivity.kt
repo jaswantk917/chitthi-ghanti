@@ -9,11 +9,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
+import android.telecom.CallAudioState
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -105,6 +108,17 @@ class InCallActivity : ComponentActivity() {
         val primary = Calls.mainOf(calls.map { it.phase })?.let(calls::get)
         if (primary != null) last = primary
         val shown = primary ?: last
+        val keepAwake = shouldKeepScreenOn(primary?.phase, audio?.route)
+        DisposableEffect(keepAwake) {
+            if (keepAwake) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            onDispose {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
         LaunchedEffect(primary == null, noting) {
             if (primary == null && !noting) {
                 // a declined ring just goes; a finished call holds "Call ended" for a beat
@@ -138,5 +152,10 @@ class InCallActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_ANSWER = "io.github.jaswantk917.ghanti.ANSWER"
+
+        /** Keep the display from auto-sleeping while talking, dialing, or holding on speakerphone. */
+        internal fun shouldKeepScreenOn(phase: Phase?, audioRoute: Int?): Boolean =
+            audioRoute == CallAudioState.ROUTE_SPEAKER &&
+                (phase == Phase.Active || phase == Phase.Dialing || phase == Phase.Holding)
     }
 }
