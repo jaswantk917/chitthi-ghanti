@@ -297,6 +297,7 @@ private fun HomeBody(
     LaunchedEffect(availableFilters) {
         if (filter !in availableFilters) filter = RecentsFilter.All
     }
+    var lastFilter by remember { mutableStateOf(filter) }
     // the FAB follows the way you've kept scrolling, not every twitch: catching a fling starts a
     // drag with no slop, so a finger's wobble scrolls back a pixel or two
     var fabOpen by remember { mutableStateOf(true) }
@@ -332,6 +333,12 @@ private fun HomeBody(
         }
     }
     val reveal = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    LaunchedEffect(filter) {
+        if (filter == lastFilter) return@LaunchedEffect
+        lastFilter = filter
+        recentsList.scrollToItem(0)
+        if (collapse > 0f) animate(collapse, 0f, animationSpec = reveal) { v, _ -> collapse = v }
+    }
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.collect { page ->
             fabOpen = true
@@ -397,7 +404,6 @@ private fun HomeBody(
                         onSelectFilter = { next ->
                             filter = next
                             if (next != RecentsFilter.All) filtersOpen = true
-                            scope.launch { recentsList.scrollToItem(0) }
                         },
                     ) { person ->
                         actions.hideFace(person.number, true)
@@ -447,7 +453,6 @@ private fun HomeBody(
             },
             onFilterChange = { next ->
                 filter = next
-                scope.launch { recentsList.scrollToItem(0) }
             },
             onSelect = { scope.launch { pager.animateScrollToPage(it) } },
             actions = actions,
@@ -663,8 +668,12 @@ private fun RecentsPage(
     val playback = rememberRecentsPlayback()
     val haptics = rememberHaptics()
     val density = LocalDensity.current
-    val visible = remember(recents, filter, hideOldDeliveries, now) {
-        RecentsFiltering.apply(recents, filter, hideOldDeliveries, now)
+    val unfilteredVisible = remember(recents, hideOldDeliveries, now) {
+        RecentsFiltering.apply(recents, RecentsFilter.All, hideOldDeliveries, now)
+    }
+    val visible = remember(recents, unfilteredVisible, filter, hideOldDeliveries, now) {
+        if (filter == RecentsFilter.All) unfilteredVisible
+        else RecentsFiltering.apply(recents, filter, hideOldDeliveries, now)
     }
     val showFaces = filter == RecentsFilter.All && visible.isNotEmpty()
     // the faces' height is fixed, so their place is held from the first frame and the list never jumps
@@ -675,30 +684,37 @@ private fun RecentsPage(
     // the rows Recents shows at its top, measured with the faces above them in place: nobody you
     // can already see is offered again
     // a reload with the same rows in the same order (each return to the app) keeps the faces it had,
-    // rather than fading them out and back in
+    // rather than fading them out and back in; keyed on the unfiltered list so selecting and clearing
+    // a filter keeps the measured faces ready the moment the filter clears
     val held = remember { arrayOfNulls<Pair<List<Pair<String, String>>, Map<String, String>>>(1) }
-    val numberOf = remember(visible) {
-        val rows = visible.map { it.group.key to DeliveryRules.last10(it.group.number) }
+    val numberOf = remember(unfilteredVisible) {
+        val rows = unfilteredVisible.map { it.group.key to DeliveryRules.last10(it.group.number) }
         held[0]?.takeIf { it.first == rows }?.second ?: rows.toMap().also { held[0] = rows to it }
     }
     // kept with the list it was measured on: one measured on the list before (or on "No calls yet" while the calls
     // load) would pick faces for a frame, then swap them out once this list is measured
     var measured by remember { mutableStateOf<Pair<Map<String, String>, Set<String>>?>(null) }
+    var measuredDims by remember { mutableStateOf(0 to 0) }
     val shown = measured?.takeIf { it.first === numberOf }?.second
+    val firstUnfilteredKey = unfilteredVisible.firstOrNull()?.group?.key
     // read once per list, so opening a row (pushing others down) or scrolling doesn't change the faces
     // under your finger. Taken as soon as the faces' row is in sight, at the top or not: waiting for the
     // list to rest exactly at its top left an empty space a thumb's pixel or two off it (user, 12-04)
     LaunchedEffect(list, numberOf, facesPx, unseenPx, showFaces) {
         if (!showFaces) return@LaunchedEffect
-        measured = numberOf to snapshotFlow {
+        if (measured?.first === numberOf && measuredDims == (facesPx to unseenPx)) return@LaunchedEffect
+        val seen = snapshotFlow {
             val info = list.layoutInfo
             if (list.firstVisibleItemIndex != 0 || info.visibleItemsInfo.isEmpty()) return@snapshotFlow null
+            if (firstUnfilteredKey != null && info.visibleItemsInfo.none { it.key == firstUnfilteredKey || it.key == "day-$firstUnfilteredKey" }) return@snapshotFlow null
             // where each row sits with the list at its top: the rows only move up by what's scrolled
             val scrolled = list.firstVisibleItemScrollOffset
             val faces = info.visibleItemsInfo.firstOrNull { it.key == FACES_KEY }?.size ?: 0
             val end = info.viewportEndOffset - unseenPx - (facesPx - faces).coerceAtLeast(0)
             info.visibleItemsInfo.filter { it.offset + scrolled + it.size / 2 < end }.mapNotNullTo(HashSet()) { item -> numberOf[item.key]?.takeIf { it.isNotEmpty() } }
         }.filterNotNull().first()
+        measured = numberOf to seen
+        measuredDims = facesPx to unseenPx
     }
     val anyone = remember(contacts, recents, usual, hiddenFaces, elsewhere) { Suggestions.pick(contacts, recents, usual, System.currentTimeMillis(), hidden = hiddenFaces, elsewhere = elsewhere).isNotEmpty() }
     val suggested = remember(contacts, recents, usual, shown, hiddenFaces, elsewhere) {
@@ -748,21 +764,18 @@ private fun RecentsPage(
         }
         if (recents.isEmpty()) {
             item(key = "empty") { Empty("No calls yet", Modifier.animateItem()) }
-        } else if (visible.isEmpty()) {
-            item(key = "empty-filtered") {
-                if (filter != RecentsFilter.All) {
-                    EmptyAction(RecentsFiltering.emptyLabel(filter), "Show all", onClick = { onSelectFilter(RecentsFilter.All) }, Modifier.animateItem())
-                } else {
-                    EmptyAction("Only older deliveries", "Show deliveries", onClick = { onSelectFilter(RecentsFilter.Deliveries) }, Modifier.animateItem())
-                }
-            }
-        } else if (showFaces) {
-            // always in the list, even empty: a row arriving above the first one would scroll it out of sight
+        } else {
+            // always in the list, even when collapsed by a filter: removing it lets LazyColumn anchor on
+            // a filtered row and scroll the faces out of sight when the filter clears
             item(key = FACES_KEY) {
-                // room is kept while it isn't yet known who's on screen; it only folds away when nobody's left to offer
-                AnimatedVisibility(if (shown == null) anyone else suggested.isNotEmpty(), enter = expandVertically(), exit = shrinkVertically() + fadeOut()) {
+                val motion = MaterialTheme.motionScheme
+                // room is kept while it isn't yet known who's on screen; it only folds away when filtered out or nobody's left to offer
+                AnimatedVisibility(
+                    visible = showFaces && (if (shown == null) anyone else suggested.isNotEmpty()),
+                    enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                    exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                ) {
                     Box(Modifier.fillMaxWidth().height(facesHeight)) {
-                        val motion = MaterialTheme.motionScheme
                         AnimatedVisibility(
                             suggested.isNotEmpty(),
                             enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f),
@@ -790,6 +803,15 @@ private fun RecentsPage(
                                 )
                             }
                         }
+                    }
+                }
+            }
+            if (visible.isEmpty()) {
+                item(key = "empty-filtered") {
+                    if (filter != RecentsFilter.All) {
+                        EmptyAction(RecentsFiltering.emptyLabel(filter), "Show all", onClick = { onSelectFilter(RecentsFilter.All) }, Modifier.animateItem())
+                    } else {
+                        EmptyAction("Only older deliveries", "Show deliveries", onClick = { onSelectFilter(RecentsFilter.Deliveries) }, Modifier.animateItem())
                     }
                 }
             }
@@ -1222,6 +1244,12 @@ private fun ContactsPage(
     var open by rememberSaveable { mutableStateOf<Long?>(null) }
     var picking by remember { mutableStateOf<Contact?>(null) }
     var holding by remember { mutableStateOf<Contact?>(null) }
+    var lastQuery by remember { mutableStateOf(query) }
+    LaunchedEffect(query) {
+        if (query == lastQuery) return@LaunchedEffect
+        lastQuery = query
+        list.scrollToItem(0)
+    }
     val shown = remember(contacts, query) {
         if (query.isBlank()) contacts
         else {

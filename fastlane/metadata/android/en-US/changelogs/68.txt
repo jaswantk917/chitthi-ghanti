@@ -1,0 +1,2 @@
+• Fixed a crash when dismissing a pop-up menu with a predictive back gesture (including during an active call)
+• Fixed Recents faces/favourites disappearing after selecting and clearing a call filter

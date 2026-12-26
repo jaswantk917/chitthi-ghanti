@@ -40,6 +40,7 @@ import io.github.jaswantk917.ghanti.data.RecentRow
 import io.github.jaswantk917.ghanti.data.Recents
 import io.github.jaswantk917.ghanti.ui.theme.GhantiTheme
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
@@ -299,6 +300,45 @@ class RecentsFacesTest {
             }
             assertTrue("the cap's top is drawn, not cut off: $drawn of $all", drawn > all * 0.08f)
         }
+    }
+
+    @Test
+    fun selectingAndClearingFilterKeepsFaces() {
+        val missed = CallEntry(nextId++, others[2].numbers[0].number, others[2].name, Kind.Missed, now - 45 * 60_000L, 0, false)
+        val rows = Recents.group((calls + missed).sortedByDescending { it.date }, zone).map { RecentRow(it, it.latest.cachedName, null, null, null) }
+        show(1.0f, rows = rows)
+        settle()
+        val first = faces()
+        assertEquals("three faces before filtering: $first", 3, first.size)
+
+        // toggle a filter on, then deselect the same chip
+        rule.onNodeWithContentDescription("Filter calls").performClick()
+        settle()
+        rule.onNodeWithText("Missed").performClick()
+        settle()
+        assertTrue("faces fold away while filtered: ${faces()}", faces().isEmpty())
+        rule.onNodeWithText("Missed").performClick()
+        settle()
+        assertEquals("faces return after deselecting chip", first, faces())
+        rule.onAllNodes(isFace).onFirst().assertIsDisplayed()
+
+        // toggle a filter on, then clear with the header X button
+        rule.onNodeWithText("Missed").performClick()
+        settle()
+        rule.onNodeWithContentDescription("Clear filter").performClick()
+        settle()
+        assertEquals("faces return after clearing filter", first, faces())
+        rule.onAllNodes(isFace).onFirst().assertIsDisplayed()
+
+        // select an empty filter, then return via Show all
+        rule.onNodeWithContentDescription("Filter calls").performClick()
+        settle()
+        rule.onNodeWithText("Notes").performClick()
+        settle()
+        rule.onNodeWithText("Show all").performClick()
+        settle()
+        assertEquals("faces return after clearing empty filter", first, faces())
+        rule.onAllNodes(isFace).onFirst().assertIsDisplayed()
     }
 
     @Test
