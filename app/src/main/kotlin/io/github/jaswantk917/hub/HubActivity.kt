@@ -294,8 +294,8 @@ private data class Sides(
     fun shown(side: Side) = if (side == Side.Chitthi) chitthiShown else ghantiShown
 }
 
-private val chitthiColors = listOf(Color(0xFF4A90F5), Color(0xFF1558C9))
-private val ghantiColors = listOf(Color(0xFF3DDC84), Color(0xFF0F9D58))
+private val chitthiColors = listOf(Color(0xFF3DB8FF), Color(0xFF1982F5))
+private val ghantiColors = listOf(Color(0xFF3AE380), Color(0xFF14BA5C))
 
 @Composable
 private fun Hub(sides: Sides, onOpen: (Side) -> Unit, onShow: (Side, Boolean) -> Unit, onDefaultApps: () -> Unit, onUninstall: () -> Unit) {
@@ -518,7 +518,11 @@ private fun SideCard(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)).background(Brush.linearGradient(colors))) {
-            Image(painterResource(icon), null, Modifier.fillMaxSize())
+            Image(
+                painterResource(icon),
+                null,
+                Modifier.fillMaxSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f },
+            )
         }
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {

@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -102,8 +103,8 @@ private val hubShapes = listOf(
     MaterialShapes.Cookie6Sided,
 )
 
-private val hubChitthiColors = listOf(Color(0xFF4A90F5), Color(0xFF1558C9))
-private val hubGhantiColors = listOf(Color(0xFF3DDC84), Color(0xFF0F9D58))
+private val hubChitthiColors = listOf(Color(0xFF3DB8FF), Color(0xFF1982F5))
+private val hubGhantiColors = listOf(Color(0xFF3AE380), Color(0xFF14BA5C))
 
 data class HubOnboardingState(
     val isPhoneApp: Boolean = false,
@@ -355,7 +356,11 @@ private fun HubLookIntroStep(
                             .clip(RoundedCornerShape(16.dp))
                             .background(Brush.linearGradient(hubGhantiColors)),
                     ) {
-                        Image(painterResource(R.drawable.ghanti_launcher_foreground), "Ghanti", Modifier.fillMaxSize())
+                        Image(
+                            painterResource(R.drawable.ghanti_launcher_foreground),
+                            "Ghanti",
+                            Modifier.fillMaxSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f },
+                        )
                     }
                     Box(
                         Modifier
@@ -363,7 +368,11 @@ private fun HubLookIntroStep(
                             .clip(RoundedCornerShape(16.dp))
                             .background(Brush.linearGradient(hubChitthiColors)),
                     ) {
-                        Image(painterResource(R.drawable.ic_launcher_foreground), "Chitthi", Modifier.fillMaxSize())
+                        Image(
+                            painterResource(R.drawable.ic_launcher_foreground),
+                            "Chitthi",
+                            Modifier.fillMaxSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f },
+                        )
                     }
                 }
             }

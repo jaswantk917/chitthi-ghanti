@@ -1,13 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- a ringing handset: the phone everyone already recognises, with the ghanti's ring -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group android:translateX="27.6" android:translateY="27.6" android:scaleX="2.2" android:scaleY="2.2">
-        <path android:fillColor="#FFFFFFFF" android:pathData="M20,15.5c-1.25,0 -2.45,-0.2 -3.57,-0.57 -0.35,-0.11 -0.74,-0.03 -1.02,0.24l-2.2,2.2c-2.83,-1.44 -5.15,-3.75 -6.59,-6.59l2.2,-2.21c0.28,-0.26 0.36,-0.65 0.25,-1C8.7,6.45 8.5,5.25 8.5,4c0,-0.55 -0.45,-1 -1,-1H4c-0.55,0 -1,0.45 -1,1 0,9.39 7.61,17 17,17 0.55,0 1,-0.45 1,-1v-3.5c0,-0.55 -0.45,-1 -1,-1z" />
-        <path android:pathData="M13,7.6A4.4,4.4 0,0 1,16.4,11" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9" android:strokeLineCap="round" />
-        <path android:pathData="M13,3.6A8.4,8.4 0,0 1,20.4,11" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9" android:strokeLineCap="round" />
-    </group>
+    <path android:fillColor="#FF000000" android:pathData="M 42.35,35.43 C 44.48,35.43 46.30,36.64 47.06,38.77 L 49.34,44.85 C 50.10,46.97 49.49,49.25 47.67,50.77 L 45.08,52.89 C 47.21,57.30 50.55,60.64 54.96,62.77 L 57.08,60.18 C 58.60,58.36 60.88,57.75 63.01,58.51 L 69.08,60.79 C 71.21,61.55 72.42,63.37 72.42,65.50 L 72.42,68.84 C 72.42,71.88 69.84,74.01 66.80,73.70 C 47.82,71.73 36.12,60.03 34.15,41.05 C 33.85,38.01 35.97,35.43 39.01,35.43 Z" />
+    <path
+        android:pathData="M 56.93,42.11 A 8.51,8.51 0 0,1 65.44,50.62"
+        android:strokeWidth="3.65"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M 56.93,33.91 A 16.71,16.71 0 0,1 73.64,50.62"
+        android:strokeWidth="3.65"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round" />
 </vector>
