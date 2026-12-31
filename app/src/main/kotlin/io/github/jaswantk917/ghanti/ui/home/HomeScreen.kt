@@ -156,6 +156,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -250,11 +251,31 @@ fun HomeScreen(
     hideOldDeliveries: Boolean = false,
     now: Long = System.currentTimeMillis(),
     initialFiltersOpen: Boolean = false,
+    modifier: Modifier = Modifier,
+    hideSettings: Boolean = false,
+    pagerScrollEnabled: Boolean = true,
+    onSettingsBoundsChanged: (Rect) -> Unit = {},
 ) {
     val today = LocalDate.now()
     val birthdays = remember(state.contacts, today) { state.contacts.filter { Birthdays.isToday(it.birthday, today) }.map { it.id }.toSet() }
     CompositionLocalProvider(LocalBirthdays provides birthdays) {
-        HomeBody(state, setup, expecting, usual, actions, record, hiddenFaces, strangersRingUntil, hideOldDeliveries, now, initialFiltersOpen)
+        HomeBody(
+            state = state,
+            setup = setup,
+            expecting = expecting,
+            usual = usual,
+            actions = actions,
+            record = record,
+            hiddenFaces = hiddenFaces,
+            strangersRingUntil = strangersRingUntil,
+            hideOldDeliveries = hideOldDeliveries,
+            now = now,
+            initialFiltersOpen = initialFiltersOpen,
+            modifier = modifier,
+            hideSettings = hideSettings,
+            pagerScrollEnabled = pagerScrollEnabled,
+            onSettingsBoundsChanged = onSettingsBoundsChanged,
+        )
     }
 }
 
@@ -271,6 +292,10 @@ private fun HomeBody(
     hideOldDeliveries: Boolean,
     now: Long,
     initialFiltersOpen: Boolean,
+    modifier: Modifier = Modifier,
+    hideSettings: Boolean = false,
+    pagerScrollEnabled: Boolean = true,
+    onSettingsBoundsChanged: (Rect) -> Unit = {},
 ) {
     val pager = rememberPagerState { tabs.size }
     val scope = rememberCoroutineScope()
@@ -362,20 +387,21 @@ private fun HomeBody(
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { focus.clearFocus() }
     LaunchedEffect(pager.currentPage, state.recents.size) { if (pager.currentPage == 0) actions.recentsSeen() }
     // back on Recents clears an active filter/bar first; back from Contacts clears search then returns to Recents
-    BackHandler(enabled = pager.currentPage == 0 && (filter != RecentsFilter.All || filtersOpen)) {
+    BackHandler(enabled = pagerScrollEnabled && pager.currentPage == 0 && (filter != RecentsFilter.All || filtersOpen)) {
         filter = RecentsFilter.All
         filtersOpen = false
     }
-    BackHandler(enabled = pager.currentPage == 1) {
+    BackHandler(enabled = pagerScrollEnabled && pager.currentPage == 1) {
         if (query.isNotEmpty()) query = "" else scope.launch { pager.animateScrollToPage(0) }
     }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).nestedScroll(collapser)) {
+    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).nestedScroll(collapser)) {
         if (!state.loaded) {
             LoadingIndicator(Modifier.align(Alignment.Center))
         } else {
             HorizontalPager(
                 state = pager,
+                userScrollEnabled = pagerScrollEnabled,
                 beyondViewportPageCount = 1,
                 // on Contacts the blur reaches down past the search bar too
                 modifier = Modifier.fillMaxSize().edgeBlur(
@@ -462,6 +488,8 @@ private fun HomeBody(
                 onContacts * if (searchHeight > 0f) 1f - searchHide / searchHeight else 0f
             },
             onTitleHeight = { titleHeight = it.toFloat() },
+            hideSettings = hideSettings,
+            onSettingsBoundsChanged = onSettingsBoundsChanged,
             modifier = Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } },
         )
         val surface = MaterialTheme.colorScheme.surface
@@ -498,6 +526,8 @@ private fun Header(
     /** 1 while the contacts search sits below: the fade carries on into it instead of clearing */
     joinBelow: () -> Float,
     onTitleHeight: (Int) -> Unit,
+    hideSettings: Boolean = false,
+    onSettingsBoundsChanged: (Rect) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberHaptics()
@@ -545,6 +575,8 @@ private fun Header(
                 ),
                 modifier = Modifier
                     .size(44.dp)
+                    .onGloballyPositioned { coords -> onSettingsBoundsChanged(coords.boundsInRoot()) }
+                    .graphicsLayer { alpha = if (hideSettings) 0f else 1f }
                     .pressScale(press, 0.94f),
             ) { Icon(Icons.Outlined.Settings, "Settings", modifier = Modifier.size(21.dp)) }
         }

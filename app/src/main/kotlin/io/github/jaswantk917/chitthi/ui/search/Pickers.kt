@@ -71,7 +71,11 @@ import kotlinx.coroutines.delay
 private fun SearchBar(query: String, onQuery: (String) -> Unit, placeholder: String, onBack: () -> Unit, keyboard: KeyboardType = KeyboardType.Text) {
     val haptics = rememberHaptics()
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    // Let the 120 Hz container morph open cleanly before popping the IME keyboard.
+    LaunchedEffect(Unit) {
+        delay(220L)
+        focus.requestFocus()
+    }
     Row(
         Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

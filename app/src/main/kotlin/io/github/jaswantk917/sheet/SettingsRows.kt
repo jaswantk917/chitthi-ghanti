@@ -664,6 +664,15 @@ private fun Modifier.rowPressScale(interaction: InteractionSource): Modifier {
     return graphicsLayer { scaleX = scale; scaleY = scale }
 }
 
+private val morphCache = java.util.concurrent.ConcurrentHashMap<Pair<RoundedPolygon, RoundedPolygon>, Morph>()
+
+/**
+ * Process-wide cache of polygon feature-mapping [Morph] instances (matching Samay v0.2.5) so
+ * opening Settings or morphing screens never recomputes polygon geometry on frame 0.
+ */
+fun cachedMorph(from: RoundedPolygon, to: RoundedPolygon): Morph =
+    morphCache.computeIfAbsent(from to to) { Morph(from, to) }
+
 private class SwatchMorphShape(private val morph: Morph, private val progress: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val path = morph.toPath(progress, Path())
@@ -674,7 +683,7 @@ private class SwatchMorphShape(private val morph: Morph, private val progress: F
 
 @Composable
 private fun swatchStateMorph(off: RoundedPolygon, on: RoundedPolygon, isOn: Boolean): Shape {
-    val morph = remember(off, on) { Morph(off, on) }
+    val morph = remember(off, on) { cachedMorph(off, on) }
     val progress by animateFloatAsState(
         if (isOn) 1f else 0f,
         MaterialTheme.motionScheme.defaultSpatialSpec(),
@@ -683,10 +692,10 @@ private fun swatchStateMorph(off: RoundedPolygon, on: RoundedPolygon, isOn: Bool
     return remember(morph, progress) { SwatchMorphShape(morph, progress) }
 }
 
-private enum class SettingsHaptic { Tap, ToggleOn, ToggleOff, Segment }
+internal enum class SettingsHaptic { Tap, ToggleOn, ToggleOff, Segment }
 
 /** Tight zero-rattle transient haptics matching Samay's suite standard. */
-private class SettingsHaptics(private val view: View) {
+internal class SettingsHaptics(private val view: View) {
     private val vibrator: Vibrator? = view.context.settingsVibrator()
     private var lastTickElapsedMs: Long = 0L
 
@@ -758,7 +767,7 @@ private fun Context.settingsVibrator(): Vibrator? =
     }?.takeIf { it.hasVibrator() }
 
 @Composable
-private fun rememberSettingsHaptics(): SettingsHaptics {
+internal fun rememberSettingsHaptics(): SettingsHaptics {
     val view = LocalView.current
     return remember(view) { SettingsHaptics(view) }
 }

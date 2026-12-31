@@ -1,0 +1,3 @@
+• Brought Samay v0.2.5's 120 Hz zero-recomposition ColorOS secondary-page transitions and 1:1 Predictive Back to Tring
+• Ghanti Settings lifts from the header gear button and pushes Blocked inline via Level-2 parallel depth push
+• Chitthi Settings, Search, and New chat lift from their trigger buttons, with cached GPU blur, AMOLED rim, and 120 Hz Threads + global Morph caching

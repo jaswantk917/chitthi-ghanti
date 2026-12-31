@@ -82,6 +82,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -101,6 +102,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -160,6 +162,14 @@ fun InboxScreen(
     personalFirst: Boolean = false,
     /** optional starting tab (used by previews) */
     initialCategory: Category? = null,
+    modifier: Modifier = Modifier,
+    pagerScrollEnabled: Boolean = true,
+    hideSettings: Boolean = false,
+    hideSearch: Boolean = false,
+    hideNewChat: Boolean = false,
+    onSettingsBoundsChanged: (Rect) -> Unit = {},
+    onSearchBoundsChanged: (Rect) -> Unit = {},
+    onNewChatBoundsChanged: (Rect) -> Unit = {},
 ) {
     val categories = remember(merge, personalFirst) { InboxTabs.tabs(merge, personalFirst) }
     val startPage = remember(categories, initialCategory) {
@@ -242,13 +252,14 @@ fun InboxScreen(
         derivedStateOf { fabOpen || currentList.firstVisibleItemIndex == 0 }
     }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).nestedScroll(collapser)) {
+    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).nestedScroll(collapser)) {
         if (!state.loaded) {
             Sorting(state.sorting)
         } else {
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             HorizontalPager(
                 state = pager,
+                userScrollEnabled = pagerScrollEnabled,
                 beyondViewportPageCount = 1,
                 modifier = Modifier.fillMaxSize().edgeBlur(top = { headerHeight - with(density) { collapse.toDp() } }, bottom = navBottom + 24.dp),
             ) { page ->
@@ -276,6 +287,10 @@ fun InboxScreen(
             actions = actions,
             collapse = { collapse },
             onTitleHeight = { titleHeight = it.toFloat() },
+            hideSettings = hideSettings,
+            hideSearch = hideSearch,
+            onSettingsBoundsChanged = onSettingsBoundsChanged,
+            onSearchBoundsChanged = onSearchBoundsChanged,
             modifier = Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } },
         )
         // the list blurs right up under the clock; a soft fade keeps the clock readable
@@ -296,7 +311,9 @@ fun InboxScreen(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(20.dp),
+                .padding(20.dp)
+                .onGloballyPositioned { coords -> onNewChatBoundsChanged(coords.boundsInRoot()) }
+                .graphicsLayer { alpha = if (hideNewChat) 0f else 1f },
         )
 
         SnackbarHost(
@@ -326,6 +343,10 @@ private fun Header(
     actions: InboxActions,
     collapse: () -> Float,
     onTitleHeight: (Int) -> Unit,
+    hideSettings: Boolean = false,
+    hideSearch: Boolean = false,
+    onSettingsBoundsChanged: (Rect) -> Unit = {},
+    onSearchBoundsChanged: (Rect) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberHaptics()
@@ -368,7 +389,10 @@ private fun Header(
                 onClick = { haptics.play(Haptic.Tap); actions.search() },
                 shape = pressMorph(MaterialShapes.Cookie6Sided, MaterialShapes.Cookie4Sided, press1),
                 interactionSource = press1,
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier
+                    .size(48.dp)
+                    .onGloballyPositioned { coords -> onSearchBoundsChanged(coords.boundsInRoot()) }
+                    .graphicsLayer { alpha = if (hideSearch) 0f else 1f },
             ) { Icon(Icons.Rounded.Search, "Search") }
             Spacer(Modifier.width(6.dp))
             val press2 = remember { MutableInteractionSource() }
@@ -382,6 +406,8 @@ private fun Header(
                 ),
                 modifier = Modifier
                     .size(44.dp)
+                    .onGloballyPositioned { coords -> onSettingsBoundsChanged(coords.boundsInRoot()) }
+                    .graphicsLayer { alpha = if (hideSettings) 0f else 1f }
                     .pressScale(press2, 0.94f),
             ) { Icon(Icons.Outlined.Settings, "Settings", modifier = Modifier.size(21.dp)) }
         }

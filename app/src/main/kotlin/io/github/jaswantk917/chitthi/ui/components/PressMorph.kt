@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
+import io.github.jaswantk917.sheet.cachedMorph
 
 /** one frame of a morph; a fresh instance per progress value is what tells Compose the outline changed */
 private class MorphShape(private val morph: Morph, private val progress: Float) : Shape {
@@ -33,7 +34,7 @@ private class MorphShape(private val morph: Morph, private val progress: Float) 
  */
 @Composable
 fun pressMorph(rest: RoundedPolygon, pressed: RoundedPolygon, interaction: InteractionSource): Shape {
-    val morph = remember(rest, pressed) { Morph(rest, pressed) }
+    val morph = remember(rest, pressed) { cachedMorph(rest, pressed) }
     val isPressed by interaction.collectIsPressedAsState()
     val progress by animateFloatAsState(
         if (isPressed) 1f else 0f,

@@ -28,6 +28,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -39,9 +42,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.lifecycleScope
-import io.github.jaswantk917.block.BlockedActivity
 import io.github.jaswantk917.block.SystemBlocks
 import io.github.jaswantk917.ghanti.data.AutoRecord
 import io.github.jaswantk917.ghanti.data.IgnoreRule
@@ -73,10 +77,16 @@ import io.github.jaswantk917.ghanti.ui.util.Haptic
 import io.github.jaswantk917.ghanti.ui.util.LocalBlur
 import io.github.jaswantk917.ghanti.ui.util.rememberHaptics
 import io.github.jaswantk917.sheet.SaveNumberChoice
+import io.github.jaswantk917.sheet.SecondaryPageHost
+import io.github.jaswantk917.sheet.TransitionOrigin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private sealed interface GhantiSecondaryRoute {
+    data object Settings : GhantiSecondaryRoute
+}
 
 class MainActivity : ComponentActivity() {
     private val app get() = GhantiApp.instance
@@ -163,8 +173,14 @@ class MainActivity : ComponentActivity() {
         val state by home.state.collectAsState()
         val settings by app.prefs.settings.collectAsState()
         val signalTick by app.signals.changes.collectAsState()
-        var settingsOpen by remember { mutableStateOf(false) }
+        var activeRoute by remember { mutableStateOf<GhantiSecondaryRoute?>(null) }
+        var routeOrigin by remember { mutableStateOf<TransitionOrigin?>(null) }
+        var gearBounds by remember { mutableStateOf<Rect?>(null) }
         var expectingOpen by remember { mutableStateOf(false) }
+        val gearContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        val gearContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+        val currentGearColors = remember { mutableStateOf(gearContainerColor to gearContentColor) }
+        currentGearColors.value = gearContainerColor to gearContentColor
         // what's on its way, rechecked every minute since hints and 2-hour delivery grace expire with time
         var clockNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
         val expecting by produceState(emptyList(), signalTick) {
@@ -253,7 +269,20 @@ class MainActivity : ComponentActivity() {
                     lifecycleScope.launch(Dispatchers.IO) { runCatching { Recents.delete(this@MainActivity, row.group.entries.map { it.id }) } }
                 }
                 override fun keypad() { keypad = "" }
-                override fun settings() { settingsOpen = true }
+                override fun settings() {
+                    val (bg, ink) = currentGearColors.value
+                    routeOrigin = gearBounds?.let {
+                        TransitionOrigin(
+                            bounds = it,
+                            cornerRadius = 22.dp,
+                            containerColor = bg,
+                            icon = Icons.Outlined.Settings,
+                            iconTint = ink,
+                            iconSize = 21.dp,
+                        )
+                    }
+                    activeRoute = GhantiSecondaryRoute.Settings
+                }
                 override fun expecting() { expectingOpen = true }
                 override fun makeDefault() {
                     val roles = getSystemService(RoleManager::class.java)
@@ -306,13 +335,40 @@ class MainActivity : ComponentActivity() {
             )
             return
         }
-        HomeScreen(
-            state, setup, expecting, usual, actions,
-            record = RecordChoice(recordRules, settings.autoRecord).takeIf { hasRecorder },
-            hiddenFaces = hiddenFaces,
-            strangersRingUntil = strangersRing.until,
-            hideOldDeliveries = settings.hideOldDeliveries,
-            now = clockNow,
+        SecondaryPageHost(
+            activeRoute = activeRoute,
+            origin = routeOrigin,
+            onDismissRequest = { activeRoute = null },
+            blurEnabled = settings.blur,
+            rootContent = { rootModifier, airborneRoute ->
+                HomeScreen(
+                    state, setup, expecting, usual, actions,
+                    record = RecordChoice(recordRules, settings.autoRecord).takeIf { hasRecorder },
+                    hiddenFaces = hiddenFaces,
+                    strangersRingUntil = strangersRing.until,
+                    hideOldDeliveries = settings.hideOldDeliveries,
+                    now = clockNow,
+                    modifier = rootModifier,
+                    hideSettings = airborneRoute == GhantiSecondaryRoute.Settings,
+                    pagerScrollEnabled = activeRoute == null,
+                    onSettingsBoundsChanged = { bounds ->
+                        if (activeRoute == null && airborneRoute == null) gearBounds = bounds
+                    },
+                )
+            },
+            pageContent = { route ->
+                when (route) {
+                    GhantiSecondaryRoute.Settings -> SettingsSheet(
+                        settings = settings,
+                        setup = setup,
+                        onChange = app.prefs::update,
+                        onMakeDefault = actions::makeDefault,
+                        onAllowNotifications = ::openListenerSettings,
+                        onOpenBlocked = null,
+                        onDismiss = { activeRoute = null },
+                    )
+                }
+            },
         )
 
         keypad?.let { initial ->
@@ -324,17 +380,6 @@ class MainActivity : ComponentActivity() {
                 onCall = { number -> keypad = null; actions.phoneCall(number) },
                 onSpecial = ::special,
                 onDismiss = { keypad = null },
-            )
-        }
-        if (settingsOpen) {
-            SettingsSheet(
-                settings = settings,
-                setup = setup,
-                onChange = app.prefs::update,
-                onMakeDefault = actions::makeDefault,
-                onAllowNotifications = ::openListenerSettings,
-                onOpenBlocked = { startActivity(Intent(this@MainActivity, BlockedActivity::class.java)) },
-                onDismiss = { settingsOpen = false },
             )
         }
         imeis?.let { found -> ImeiSheet(found, onCopy = actions::copy, onDismiss = { imeis = null }) }

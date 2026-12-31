@@ -87,6 +87,7 @@ import io.github.jaswantk917.chitthi.ui.util.Haptic
 import io.github.jaswantk917.chitthi.ui.util.pressScale
 import io.github.jaswantk917.chitthi.ui.util.rememberHaptics
 import io.github.jaswantk917.chitthi.ui.util.shortTime
+import io.github.jaswantk917.sheet.SecondaryPageTopBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -104,7 +105,7 @@ class BlockedActivity : ComponentActivity() {
 }
 
 @Composable
-private fun BlockedScreen(onBack: () -> Unit) {
+internal fun BlockedScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
@@ -123,24 +124,23 @@ private fun BlockedScreen(onBack: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val bars = WindowInsets.safeDrawing.asPaddingValues()
 
-    LazyColumn(
-        Modifier.fillMaxSize().background(scheme.surface),
-        contentPadding = PaddingValues(top = bars.calculateTopPadding() + 8.dp, bottom = bars.calculateBottomPadding() + 24.dp),
-    ) {
-        item(key = "top") {
-            Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                val press = remember { MutableInteractionSource() }
-                FilledTonalIconButton(
-                    onClick = { haptics.play(Haptic.Tap); onBack() },
-                    shape = pressMorph(MaterialShapes.Cookie9Sided, MaterialShapes.Cookie4Sided, press),
-                    interactionSource = press,
-                ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+    Column(Modifier.fillMaxSize().background(scheme.surface)) {
+        SecondaryPageTopBar(
+            title = "Blocked",
+            onNavigateUp = onBack,
+        )
+        LazyColumn(
+            Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(top = 4.dp, bottom = bars.calculateBottomPadding() + 24.dp),
+        ) {
+            item(key = "top") {
+                Text(
+                    "Calls and SMS that never reach you. Saved contacts are never caught by a rule.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 8.dp),
+                )
             }
-            Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 8.dp)) {
-                Text("Blocked", style = MaterialTheme.typography.displaySmallEmphasized)
-                Text("Calls and SMS that never reach you. Saved contacts are never caught by a rule.", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
-            }
-        }
 
         item(key = "rules-head") { Heading("Rules", "Add rule") { haptics.play(Haptic.Tap); adding = true } }
         if (rules.isEmpty()) {
@@ -213,6 +213,7 @@ private fun BlockedScreen(onBack: () -> Unit) {
                     }
                 }
             }
+        }
         }
     }
 

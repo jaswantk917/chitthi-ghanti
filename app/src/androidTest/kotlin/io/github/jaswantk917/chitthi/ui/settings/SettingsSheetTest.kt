@@ -23,9 +23,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -59,7 +59,7 @@ class SettingsSheetTest {
             }
         }
         repeat(4) {
-            rule.onNode(isDialog()).performTouchInput { swipeUp(startY = bottom * 0.8f, endY = bottom * 0.2f) }
+            rule.onNode(hasScrollAction()).performTouchInput { swipeUp(startY = bottom * 0.8f, endY = bottom * 0.2f) }
             rule.waitForIdle()
         }
         rule.onNodeWithText("Source code").assertIsDisplayed()
@@ -68,7 +68,7 @@ class SettingsSheetTest {
         assertFalse(layout.first().isLineEllipsized(0))
         assertEquals(1, layout.first().lineCount)
         val dir = File(rule.activity.getExternalFilesDir(null), "screens").apply { mkdirs() }
-        File(dir, "chitthi-settings-end.png").outputStream().use { rule.onNode(isDialog()).captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(dir, "chitthi-settings-end.png").outputStream().use { rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     @Test
@@ -84,7 +84,7 @@ class SettingsSheetTest {
         rule.onNodeWithText("Personal inside Important").assertIsDisplayed()
         rule.onNodeWithText("Personal tab first").assertIsDisplayed()
         val dir = File(rule.activity.getExternalFilesDir(null), "screens").apply { mkdirs() }
-        File(dir, "chitthi-settings-tabs.png").outputStream().use { rule.onNode(isDialog()).captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(dir, "chitthi-settings-tabs.png").outputStream().use { rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
         // the row's own switch: the one level with its title
         val title = rule.onNodeWithText("Personal inside Important").fetchSemanticsNode().boundsInRoot
         val switch = rule.onAllNodes(isToggleable()).fetchSemanticsNodes().first { it.boundsInRoot.top < title.bottom && it.boundsInRoot.bottom > title.top }

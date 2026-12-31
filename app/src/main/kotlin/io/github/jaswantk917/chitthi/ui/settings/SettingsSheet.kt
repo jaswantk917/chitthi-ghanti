@@ -1,6 +1,9 @@
 package io.github.jaswantk917.chitthi.ui.settings
 
 import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -19,10 +22,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import io.github.jaswantk917.block.BlockedScreen
 import io.github.jaswantk917.chitthi.BuildConfig
 import io.github.jaswantk917.chitthi.ai.NanoStatus
 import io.github.jaswantk917.chitthi.data.Settings
@@ -42,8 +44,10 @@ import io.github.jaswantk917.chitthi.ui.util.Haptic
 import io.github.jaswantk917.chitthi.ui.util.rememberHaptics
 import io.github.jaswantk917.sheet.CardPosition
 import io.github.jaswantk917.sheet.DarkMode
+import io.github.jaswantk917.sheet.NestedDepthPushHost
 import io.github.jaswantk917.sheet.PaletteOption
 import io.github.jaswantk917.sheet.PaletteSwatchStrip
+import io.github.jaswantk917.sheet.SecondaryPageTopBar
 import io.github.jaswantk917.sheet.SettingsActionRow
 import io.github.jaswantk917.sheet.SettingsCard
 import io.github.jaswantk917.sheet.SettingsChoiceRow
@@ -61,9 +65,10 @@ private val deleteChoices = listOf(0 to "Never", 15 to "15 min", 60 to "1 hr", 1
 private const val REPO_URL = "https://github.com/jaswantk917/chitthi-ghanti"
 
 /**
- * Chitthi Settings sheet following the suite-standard M3 Expressive grammar (Samay, Tring, Tring++):
- * segmented `24 dp / 4 dp` card stacks, visual-first Look hero card, inline-expanding choice pills,
- * zero explanatory prose on self-evident rows, and a quiet suite footer.
+ * Chitthi Settings secondary page following the suite-standard M3 Expressive grammar (Samay v0.2.5,
+ * Tring, Tring++): pinned [SecondaryPageTopBar], segmented `24 dp / 4 dp` card stacks, visual-first
+ * Look hero card, inline-expanding choice pills, and a ColorOS-smooth Level-2 [NestedDepthPushHost]
+ * into [BlockedScreen] with 1:1 Predictive Back.
  */
 @Composable
 fun SettingsSheet(
@@ -74,52 +79,62 @@ fun SettingsSheet(
     onMakeDefault: () -> Unit,
     /** how many old codes a choice would delete right now */
     countExpired: suspend (Int) -> Int,
-    onOpenBlocked: () -> Unit,
+    onOpenBlocked: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var expandedKey by remember { mutableStateOf<String?>(null) }
+    var showBlocked by remember { mutableStateOf(false) }
     fun toggle(key: String) {
         expandedKey = if (expandedKey == key) null else key
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        SheetColumn(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        ) {
-            Text(
-                "Settings",
-                style = MaterialTheme.typography.headlineMediumEmphasized,
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
-
-            LookSection(settings, onChange)
-            MessagesSection(
-                settings = settings,
-                isDefault = isDefault,
-                expandedKey = expandedKey,
-                onToggleExpand = ::toggle,
-                onMakeDefault = onMakeDefault,
-                onChange = onChange,
-                onPickDeleteAfter = { minutes ->
-                    if (minutes == 0) {
-                        onChange { it.copy(otpDeleteAfterMinutes = 0) }
-                        expandedKey = null
-                    } else {
-                        scope.launch { confirm = minutes to countExpired(minutes) }
-                    }
-                },
-            )
-            InboxSection(settings, nanoStatus, onChange)
-            MoreSection(onOpenBlocked)
-            SuiteFooter("Tring ${BuildConfig.VERSION_NAME} · On-device · Open source")
-        }
-    }
+    NestedDepthPushHost(
+        visible = showBlocked,
+        onDismissRequest = { showBlocked = false },
+        blurEnabled = settings.blur,
+        parentContent = { parentModifier ->
+            Column(
+                modifier = parentModifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surface),
+            ) {
+                SecondaryPageTopBar(
+                    title = "Settings",
+                    onNavigateUp = onDismiss,
+                )
+                SheetColumn(
+                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
+                ) {
+                    LookSection(settings, onChange)
+                    MessagesSection(
+                        settings = settings,
+                        isDefault = isDefault,
+                        expandedKey = expandedKey,
+                        onToggleExpand = ::toggle,
+                        onMakeDefault = onMakeDefault,
+                        onChange = onChange,
+                        onPickDeleteAfter = { minutes ->
+                            if (minutes == 0) {
+                                onChange { it.copy(otpDeleteAfterMinutes = 0) }
+                                expandedKey = null
+                            } else {
+                                scope.launch { confirm = minutes to countExpired(minutes) }
+                            }
+                        },
+                    )
+                    InboxSection(settings, nanoStatus, onChange)
+                    MoreSection(onOpenBlocked = onOpenBlocked ?: { showBlocked = true })
+                    SuiteFooter("Tring ${BuildConfig.VERSION_NAME} · On-device · Open source")
+                }
+            }
+        },
+        childContent = {
+            BlockedScreen(onBack = { showBlocked = false })
+        },
+    )
 
     confirm?.let { (minutes, count) ->
         val label = deleteChoices.first { it.first == minutes }.second

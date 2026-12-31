@@ -75,10 +75,13 @@ import io.github.jaswantk917.ghanti.ui.theme.colorScheme
 import io.github.jaswantk917.ghanti.ui.util.Haptic
 import io.github.jaswantk917.ghanti.ui.util.clockTime
 import io.github.jaswantk917.ghanti.ui.util.rememberHaptics
+import io.github.jaswantk917.block.BlockedScreen
 import io.github.jaswantk917.sheet.CardPosition
 import io.github.jaswantk917.sheet.DarkMode
+import io.github.jaswantk917.sheet.NestedDepthPushHost
 import io.github.jaswantk917.sheet.PaletteOption
 import io.github.jaswantk917.sheet.PaletteSwatchStrip
+import io.github.jaswantk917.sheet.SecondaryPageTopBar
 import io.github.jaswantk917.sheet.SettingsActionRow
 import io.github.jaswantk917.sheet.SettingsCard
 import io.github.jaswantk917.sheet.SettingsChoiceRow
@@ -97,9 +100,10 @@ import kotlinx.coroutines.flow.filter
 private const val REPO_URL = "https://github.com/jaswantk917/chitthi-ghanti"
 
 /**
- * Ghanti Settings sheet following the suite-standard M3 Expressive grammar (Samay, Tring, Tring++):
- * segmented `24 dp / 4 dp` card stacks, visual-first Look hero card, inline-expanding choice pills,
- * zero explanatory prose on self-evident rows, and a quiet suite footer.
+ * Ghanti Settings secondary page following the suite-standard M3 Expressive grammar (Samay v0.2.5,
+ * Tring, Tring++): pinned [SecondaryPageTopBar], segmented `24 dp / 4 dp` card stacks, visual-first
+ * Look hero card, inline-expanding choice pills, and a ColorOS-smooth Level-2 [NestedDepthPushHost]
+ * into [BlockedScreen] with 1:1 Predictive Back.
  */
 @Composable
 fun SettingsSheet(
@@ -108,46 +112,56 @@ fun SettingsSheet(
     onChange: ((Settings) -> Settings) -> Unit,
     onMakeDefault: () -> Unit,
     onAllowNotifications: () -> Unit,
-    onOpenBlocked: () -> Unit,
+    onOpenBlocked: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     hasRecorder: Boolean = LocalContext.current.let { remember { Recorder.installed(it) } },
 ) {
     var expandedKey by remember { mutableStateOf<String?>(null) }
+    var showBlocked by remember { mutableStateOf(false) }
     fun toggle(key: String) {
         expandedKey = if (expandedKey == key) null else key
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        SheetColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            Text(
-                "Settings",
-                style = MaterialTheme.typography.headlineMediumEmphasized,
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
-
-            LookSection(settings, onChange)
-            CallsSection(
-                settings = settings,
-                setup = setup,
-                hasRecorder = hasRecorder,
-                expandedKey = expandedKey,
-                onToggleExpand = ::toggle,
-                onMakeDefault = onMakeDefault,
-                onChange = onChange,
-            )
-            ScreeningSection(
-                settings = settings,
-                setup = setup,
-                onAllowNotifications = onAllowNotifications,
-                onChange = onChange,
-            )
-            MoreSection(onOpenBlocked)
-            SuiteFooter("Tring ${BuildConfig.VERSION_NAME} · On-device · Open source")
-        }
-    }
+    NestedDepthPushHost(
+        visible = showBlocked,
+        onDismissRequest = { showBlocked = false },
+        blurEnabled = settings.blur,
+        parentContent = { parentModifier ->
+            Column(
+                modifier = parentModifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surface),
+            ) {
+                SecondaryPageTopBar(
+                    title = "Settings",
+                    onNavigateUp = onDismiss,
+                )
+                SheetColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
+                    LookSection(settings, onChange)
+                    CallsSection(
+                        settings = settings,
+                        setup = setup,
+                        hasRecorder = hasRecorder,
+                        expandedKey = expandedKey,
+                        onToggleExpand = ::toggle,
+                        onMakeDefault = onMakeDefault,
+                        onChange = onChange,
+                    )
+                    ScreeningSection(
+                        settings = settings,
+                        setup = setup,
+                        onAllowNotifications = onAllowNotifications,
+                        onChange = onChange,
+                    )
+                    MoreSection(onOpenBlocked = onOpenBlocked ?: { showBlocked = true })
+                    SuiteFooter("Tring ${BuildConfig.VERSION_NAME} · On-device · Open source")
+                }
+            }
+        },
+        childContent = {
+            BlockedScreen(onBack = { showBlocked = false })
+        },
+    )
 }
 
 @Composable

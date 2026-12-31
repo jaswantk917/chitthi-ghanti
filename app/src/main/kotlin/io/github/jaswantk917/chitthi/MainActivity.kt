@@ -1,6 +1,5 @@
 package io.github.jaswantk917.chitthi
 
-import io.github.jaswantk917.ghanti.ui.util.motionDelay
 import android.widget.Toast
 import io.github.jaswantk917.ghanti.data.rememberPictures
 import io.github.jaswantk917.ghanti.data.LocalPictures
@@ -15,25 +14,19 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import io.github.jaswantk917.block.BlockedActivity
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import android.provider.ContactsContract
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
@@ -43,8 +36,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,12 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.jaswantk917.chitthi.data.Inbox
@@ -85,12 +71,13 @@ import io.github.jaswantk917.chitthi.ui.welcome.WelcomeScreen
 import io.github.jaswantk917.chitthi.work.OtpSweepWorker
 import io.github.jaswantk917.ghanti.CardActions
 import io.github.jaswantk917.ghanti.ui.home.CardHost
+import io.github.jaswantk917.sheet.NestedDepthPushHost
 import io.github.jaswantk917.sheet.SaveNumberChoice
+import io.github.jaswantk917.sheet.SecondaryPageHost
+import io.github.jaswantk917.sheet.TransitionOrigin
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -100,13 +87,17 @@ sealed interface Route {
     data class NewChat(val text: String = "") : Route
 }
 
-private const val PAGE_STIFFNESS = 520f
-private const val PARALLAX = 0.25f
-private const val SCRIM = 0.32f
+private sealed interface ChitthiOverlay {
+    data object Settings : ChitthiOverlay
+    data object Search : ChitthiOverlay
+    data class NewChat(val text: String = "") : ChitthiOverlay
+}
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as ChitthiApp
-    private val stack = mutableStateListOf<Route>()
+    private var activeThread by mutableStateOf<Route.Thread?>(null)
+    private var activeOverlay by mutableStateOf<ChitthiOverlay?>(null)
+    private var overlayOrigin by mutableStateOf<TransitionOrigin?>(null)
     private var resumed = false
     /** a stranger's number being saved: Tring asks whether it's a new contact or goes to someone you have */
     private var saving by mutableStateOf<String?>(null)
@@ -145,24 +136,26 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun syncVisible() {
-        app.inbox.visibleSender = if (resumed) (stack.lastOrNull() as? Route.Thread)?.key else null
+        app.inbox.visibleSender = if (resumed) activeThread?.key else null
     }
 
-    private fun push(route: Route) {
-        stack += route
+    private fun openThread(thread: Route.Thread) {
+        activeThread = thread
         syncVisible()
     }
 
     private fun pop() {
-        if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
+        if (activeThread != null) activeThread = null
+        else if (activeOverlay != null) activeOverlay = null
         syncVisible()
     }
 
     private fun handle(intent: Intent?) {
         intent ?: return
         intent.getStringExtra(Notifier.EXTRA_SENDER)?.let {
-            stack.clear()
-            push(Route.Thread(it))
+            activeOverlay = null
+            overlayOrigin = null
+            openThread(Route.Thread(it))
             return
         }
         val extra = intent.getStringExtra("sms_body") ?: intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -180,9 +173,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun compose(number: String?, text: String) {
-        stack.clear()
-        if (number == null) push(Route.NewChat(text))
-        else app.inbox.senderForNumber(number).let { push(Route.Thread(it.key, it, text)) }
+        if (number == null) {
+            activeThread = null
+            overlayOrigin = null
+            activeOverlay = ChitthiOverlay.NewChat(text)
+            syncVisible()
+        } else {
+            activeOverlay = null
+            overlayOrigin = null
+            app.inbox.senderForNumber(number).let { openThread(Route.Thread(it.key, it, text)) }
+        }
     }
 
     /** a saved person opens their card (Ghanti's); a stranger's number asks: a new contact, or add it to someone */
@@ -206,7 +206,7 @@ class MainActivity : ComponentActivity() {
             override fun message(number: String) {
                 cardFor = null
                 val target = app.inbox.senderForNumber(number)
-                if ((stack.lastOrNull() as? Route.Thread)?.key != target.key) push(Route.Thread(target.key, target))
+                if (activeThread?.key != target.key) openThread(Route.Thread(target.key, target))
             }
         }
     }
@@ -269,7 +269,7 @@ class MainActivity : ComponentActivity() {
                 becomeSmsApp.launch(roles.createRequestRoleIntent(RoleManager.ROLE_SMS))
             }
         }
-        if (!ready || (!onboardingDone && stack.isEmpty())) {
+        if (!ready || (!onboardingDone && activeThread == null && activeOverlay == null)) {
             WelcomeScreen(
                 state = ChitthiOnboardingState(
                     isSmsApp = isSmsApp(),
@@ -303,15 +303,59 @@ class MainActivity : ComponentActivity() {
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         val context = LocalContext.current
-        var showSettings by remember { mutableStateOf(false) }
+        var gearBounds by remember { mutableStateOf<Rect?>(null) }
+        var searchBounds by remember { mutableStateOf<Rect?>(null) }
+        var newChatBounds by remember { mutableStateOf<Rect?>(null) }
+        val scheme = MaterialTheme.colorScheme
+        val currentColors = remember { mutableStateOf(scheme) }
+        currentColors.value = scheme
 
         val inboxActions = remember {
             object : InboxActions {
-                override fun open(conversation: Conversation) = push(Route.Thread(conversation.senderKey, conversation.sender))
+                override fun open(conversation: Conversation) = openThread(Route.Thread(conversation.senderKey, conversation.sender))
                 override fun contact(conversation: Conversation) = showContact(conversation.sender)
-                override fun newChat() = push(Route.NewChat())
-                override fun search() = push(Route.Search)
-                override fun settings() { showSettings = true }
+                override fun newChat() {
+                    val c = currentColors.value
+                    overlayOrigin = newChatBounds?.let {
+                        TransitionOrigin(
+                            bounds = it,
+                            cornerRadius = 16.dp,
+                            containerColor = c.primaryContainer,
+                            icon = Icons.Rounded.Edit,
+                            iconTint = c.onPrimaryContainer,
+                            iconSize = 24.dp,
+                        )
+                    }
+                    activeOverlay = ChitthiOverlay.NewChat()
+                }
+                override fun search() {
+                    val c = currentColors.value
+                    overlayOrigin = searchBounds?.let {
+                        TransitionOrigin(
+                            bounds = it,
+                            cornerRadius = 24.dp,
+                            containerColor = c.secondaryContainer,
+                            icon = Icons.Rounded.Search,
+                            iconTint = c.onSecondaryContainer,
+                            iconSize = 24.dp,
+                        )
+                    }
+                    activeOverlay = ChitthiOverlay.Search
+                }
+                override fun settings() {
+                    val c = currentColors.value
+                    overlayOrigin = gearBounds?.let {
+                        TransitionOrigin(
+                            bounds = it,
+                            cornerRadius = 22.dp,
+                            containerColor = c.surfaceContainerHigh,
+                            icon = Icons.Outlined.Settings,
+                            iconTint = c.onSurfaceVariant,
+                            iconSize = 21.dp,
+                        )
+                    }
+                    activeOverlay = ChitthiOverlay.Settings
+                }
                 override fun makeDefault() = askForRole()
                 override fun markRead(conversation: Conversation) {
                     scope.launch { inbox.markRead(conversation.senderKey); Notifier.cancel(context, conversation.senderKey) }
@@ -328,130 +372,99 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // the inbox stays composed underneath, so its tabs and scroll survive a trip into a chat
-        val covered = stack.isNotEmpty()
-        val depth by animateFloatAsState(if (covered) 1f else 0f, spring(dampingRatio = 1f, stiffness = PAGE_STIFFNESS), label = "depth")
-        var backProgress by remember { mutableFloatStateOf(0f) }
-        var leaving by remember { mutableStateOf<Route?>(null) }
+        // Remember the last thread while NestedDepthPushHost animates it out cleanly.
+        var lastThread by remember { mutableStateOf(activeThread) }
+        if (activeThread != null) lastThread = activeThread
 
-        PredictiveBackHandler(enabled = stack.isNotEmpty()) { events ->
-            val top = stack.lastOrNull()
-            try {
-                leaving = top
-                events.collect { backProgress = it.progress }
-                pop()
-            } catch (e: CancellationException) {
-                backProgress = 0f
-                leaving = null
-                throw e
-            }
-        }
-        LaunchedEffect(leaving, stack.size) {
-            if (leaving != null && leaving !in stack) {
-                // the leaving page's slide, at the phone's animation speed
-                motionDelay(450)
-                backProgress = 0f
-                leaving = null
-            }
-        }
-
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { translationX = -size.width * PARALLAX * depth * (1f - backProgress) }
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(Color.Black.copy(alpha = SCRIM * depth * (1f - backProgress)))
-                    },
-            ) {
-                val scheduleTick by Scheduler.changes.collectAsState()
-                val scheduledKeys by produceState(emptySet<String>(), scheduleTick) {
-                    value = withContext(Dispatchers.IO) { Scheduler.pending().mapTo(HashSet()) { it.senderKey } }
-                }
-                val tabs by app.prefs.settings.collectAsState()
-                InboxScreen(state, inboxActions, snackbar, scheduledKeys, merge = tabs.mergePersonal, personalFirst = tabs.personalFirst)
-            }
-
-            var popping by remember { mutableStateOf(false) }
-            var lastSize by remember { mutableStateOf(stack.size) }
-            popping = stack.size < lastSize
-            lastSize = stack.size
-
-            AnimatedContent(
-                targetState = stack.lastOrNull(),
-                transitionSpec = {
-                    // the Pixel's own page motion: a full-width slide over a parallaxed, dimmed page
-                    val slide = spring<IntOffset>(dampingRatio = 1f, stiffness = PAGE_STIFFNESS)
-                    if (!popping) {
-                        slideInHorizontally(slide) { it } togetherWith slideOutHorizontally(slide) { -(it * PARALLAX).toInt() }
-                    } else {
-                        slideInHorizontally(slide) { -(it * PARALLAX).toInt() } togetherWith slideOutHorizontally(slide) { it }
-                    }.apply { targetContentZIndex = if (popping) -1f else 1f } using null
-                },
-                // the empty state is 0×0; a wrapping container would grow a clip out of the corner
-                modifier = Modifier.fillMaxSize(),
-                label = "routes",
-            ) { route ->
-                if (route == null) return@AnimatedContent
-                val p = if (route == leaving) backProgress else 0f
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = 1f - 0.1f * p
-                            scaleY = 1f - 0.1f * p
-                            translationX = p * 32.dp.toPx()
+        NestedDepthPushHost(
+            visible = activeThread != null,
+            onDismissRequest = {
+                activeThread = null
+                syncVisible()
+            },
+            blurEnabled = settings.blur,
+            parentContent = { threadParentModifier ->
+                SecondaryPageHost(
+                    activeRoute = activeOverlay,
+                    origin = overlayOrigin,
+                    onDismissRequest = { activeOverlay = null },
+                    blurEnabled = settings.blur,
+                    backEnabled = activeThread == null,
+                    modifier = threadParentModifier,
+                    rootContent = { rootModifier, airborneRoute ->
+                        val scheduleTick by Scheduler.changes.collectAsState()
+                        val scheduledKeys by produceState(emptySet<String>(), scheduleTick) {
+                            value = withContext(Dispatchers.IO) { Scheduler.pending().mapTo(HashSet()) { it.senderKey } }
                         }
-                        .clip(RoundedCornerShape(36.dp * p))
-                        .background(MaterialTheme.colorScheme.surface)
-                        // a hit target of its own, so taps never fall through to the inbox below
-                        .pointerInput(Unit) {},
-                ) {
-                    when (route) {
-                        is Route.Thread -> ThreadRoute(route, state.version, inbox)
-                        Route.Search -> SearchScreen(
-                            search = inbox::search,
-                            onOpen = { sender -> push(Route.Thread(sender.key, sender)) },
-                            onBack = ::pop,
-                        )
-                        is Route.NewChat -> NewChatScreen(
-                            contacts = remember(state.version) { inbox.contactList() },
-                            senderFor = inbox::senderForNumber,
-                            onPick = { sender ->
-                                pop()
-                                push(Route.Thread(sender.key, sender, route.text))
+                        val tabs by app.prefs.settings.collectAsState()
+                        InboxScreen(
+                            state = state,
+                            actions = inboxActions,
+                            snackbar = snackbar,
+                            scheduledKeys = scheduledKeys,
+                            merge = tabs.mergePersonal,
+                            personalFirst = tabs.personalFirst,
+                            modifier = rootModifier,
+                            pagerScrollEnabled = activeOverlay == null && activeThread == null,
+                            hideSettings = airborneRoute == ChitthiOverlay.Settings,
+                            hideSearch = airborneRoute == ChitthiOverlay.Search,
+                            hideNewChat = airborneRoute is ChitthiOverlay.NewChat,
+                            onSettingsBoundsChanged = { bounds ->
+                                if (activeOverlay == null && airborneRoute == null) gearBounds = bounds
                             },
-                            onBack = ::pop,
+                            onSearchBoundsChanged = { bounds ->
+                                if (activeOverlay == null && airborneRoute == null) searchBounds = bounds
+                            },
+                            onNewChatBoundsChanged = { bounds ->
+                                if (activeOverlay == null && airborneRoute == null) newChatBounds = bounds
+                            },
                         )
-                    }
-                }
-            }
-        }
-
-        if (showSettings) {
-            SettingsSheet(
-                settings = settings,
-                isDefault = state.isDefault,
-                nanoStatus = nanoStatus,
-                onChange = { change ->
-                    val before = app.prefs.settings.value
-                    app.prefs.update(change)
-                    val after = app.prefs.settings.value
-                    if (before.otpDeleteAfterMinutes != after.otpDeleteAfterMinutes) {
-                        OtpSweepWorker.schedule(context, after.otpDeleteAfterMinutes)
-                        if (after.otpDeleteAfterMinutes > 0) {
-                            WorkManager.getInstance(context).enqueue(OneTimeWorkRequestBuilder<OtpSweepWorker>().build())
+                    },
+                    pageContent = { overlay ->
+                        when (overlay) {
+                            ChitthiOverlay.Settings -> SettingsSheet(
+                                settings = settings,
+                                isDefault = state.isDefault,
+                                nanoStatus = nanoStatus,
+                                onChange = { change ->
+                                    val before = app.prefs.settings.value
+                                    app.prefs.update(change)
+                                    val after = app.prefs.settings.value
+                                    if (before.otpDeleteAfterMinutes != after.otpDeleteAfterMinutes) {
+                                        OtpSweepWorker.schedule(context, after.otpDeleteAfterMinutes)
+                                        if (after.otpDeleteAfterMinutes > 0) {
+                                            WorkManager.getInstance(context).enqueue(OneTimeWorkRequestBuilder<OtpSweepWorker>().build())
+                                        }
+                                    }
+                                    if (!before.useNano && after.useNano) inbox.refineWithNano()
+                                },
+                                onMakeDefault = askForRole,
+                                countExpired = { minutes -> withContext(Dispatchers.IO) { OtpSweepWorker.expired(context, minutes).size } },
+                                onOpenBlocked = null,
+                                onDismiss = { activeOverlay = null },
+                            )
+                            ChitthiOverlay.Search -> SearchScreen(
+                                search = inbox::search,
+                                onOpen = { sender -> openThread(Route.Thread(sender.key, sender)) },
+                                onBack = { activeOverlay = null },
+                            )
+                            is ChitthiOverlay.NewChat -> NewChatScreen(
+                                contacts = remember(state.version) { inbox.contactList() },
+                                senderFor = inbox::senderForNumber,
+                                onPick = { sender ->
+                                    activeOverlay = null
+                                    openThread(Route.Thread(sender.key, sender, overlay.text))
+                                },
+                                onBack = { activeOverlay = null },
+                            )
                         }
-                    }
-                    if (!before.useNano && after.useNano) inbox.refineWithNano()
-                },
-                onMakeDefault = askForRole,
-                countExpired = { minutes -> withContext(Dispatchers.IO) { OtpSweepWorker.expired(context, minutes).size } },
-                onOpenBlocked = { startActivity(Intent(this@MainActivity, BlockedActivity::class.java)) },
-                onDismiss = { showSettings = false },
-            )
-        }
+                    },
+                )
+            },
+            childContent = {
+                lastThread?.let { ThreadRoute(it, state.version, inbox) }
+            },
+        )
     }
 
     @Composable
