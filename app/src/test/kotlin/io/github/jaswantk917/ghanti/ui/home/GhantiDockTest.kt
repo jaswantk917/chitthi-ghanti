@@ -27,4 +27,10 @@ class GhantiDockTest {
         assertFalse(shouldShowGhantiDock(scrollOpen = true, atTop = false, imeVisible = true))
         assertFalse(shouldShowGhantiDock(scrollOpen = false, atTop = true, imeVisible = true))
     }
+
+    @Test
+    fun dockShowsTextLabelOnlyOnUnselectedTab() {
+        assertFalse(shouldShowGhantiTabLabel(selected = true))
+        assertTrue(shouldShowGhantiTabLabel(selected = false))
+    }
 }

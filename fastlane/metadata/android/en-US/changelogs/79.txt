@@ -1,0 +1,2 @@
+• Refined Ghanti bottom dock: slimmed the floating pill to 60dp (48dp concentric active icon circle) beside the 68dp Keypad FAB, showing the text label on the unselected tab only so switching feels sleek, steady, and effortless.
+• Includes frosted glass icons, 120 Hz secondary-page transitions, and adaptive 2-pane landscape & cutout layouts across Tring.
