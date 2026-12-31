@@ -1,0 +1,2 @@
+• Native DTMF keypad tones in Ghanti's dialer — automatically respects Android's system "Dial pad tones" setting, tone-length preference, and Silent/Vibrate ringer modes.
+• Includes v1.79's sleek 60dp concentric bottom dock (unselected-only tab labels), frosted glass icons, 120 Hz secondary pages, and 2-pane landscape layouts.

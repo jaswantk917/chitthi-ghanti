@@ -66,6 +66,7 @@ import io.github.jaswantk917.ghanti.signals.DeliveryRules
 import io.github.jaswantk917.ghanti.ui.components.Avatar
 import io.github.jaswantk917.ghanti.ui.components.Dialpad
 import io.github.jaswantk917.ghanti.ui.components.pressMorph
+import io.github.jaswantk917.ghanti.ui.components.rememberDialpadTones
 import io.github.jaswantk917.ghanti.ui.util.Haptic
 import io.github.jaswantk917.ghanti.ui.util.onLongPress
 import io.github.jaswantk917.ghanti.ui.util.pressScale
@@ -83,6 +84,7 @@ fun KeypadSheet(
     onDismiss: () -> Unit,
 ) {
     val haptics = rememberHaptics()
+    val dialpadTones = rememberDialpadTones()
     val context = LocalContext.current
     val config = LocalConfiguration.current
     val isCompactLandscape = config.screenWidthDp > config.screenHeightDp && config.screenHeightDp < 540
@@ -104,6 +106,7 @@ fun KeypadSheet(
     val lastDialled = remember(recents) { recents.firstOrNull { it.group.latest.kind == Kind.Outgoing }?.group?.number }
 
     fun onDialKey(key: Char) {
+        dialpadTones.play(key)
         typed += key
         // codes act the moment the last key lands, only from keys pressed here: a number arriving from a link or the clipboard never fires one
         SpecialCode.parse(typed)?.let { code ->
