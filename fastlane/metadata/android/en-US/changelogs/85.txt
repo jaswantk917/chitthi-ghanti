@@ -1,0 +1,2 @@
+• Updated Ghanti (dialer) and Chitthi launcher icons with higher-contrast frosted glass, sculpted jewel handset + 3×3 glass keypad for Ghanti, and refreshed Material You monochrome icons.
+• Incoming call screen (with Tring++): compact Voicemail and Meeting mode chips to send callers straight to voicemail or answer silently with live captions and spoken replies.
