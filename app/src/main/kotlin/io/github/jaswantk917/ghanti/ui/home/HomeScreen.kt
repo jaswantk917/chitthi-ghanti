@@ -100,8 +100,8 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -524,7 +524,7 @@ private fun Header(
                     transformOrigin = TransformOrigin(0f, 1f)
                 }
                 .fillMaxWidth()
-                .padding(start = 24.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
+                .padding(start = 24.dp, end = 14.dp, top = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -537,10 +537,16 @@ private fun Header(
             val press = remember { MutableInteractionSource() }
             FilledTonalIconButton(
                 onClick = { haptics.play(Haptic.Tap); actions.settings() },
-                shape = pressMorph(MaterialShapes.Clover4Leaf, MaterialShapes.Cookie4Sided, press),
+                shape = pressMorph(MaterialShapes.Cookie12Sided, MaterialShapes.Square, press),
                 interactionSource = press,
-                modifier = Modifier.size(48.dp),
-            ) { Icon(Icons.Rounded.Settings, "Settings") }
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                modifier = Modifier
+                    .size(44.dp)
+                    .pressScale(press, 0.94f),
+            ) { Icon(Icons.Outlined.Settings, "Settings", modifier = Modifier.size(21.dp)) }
         }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),

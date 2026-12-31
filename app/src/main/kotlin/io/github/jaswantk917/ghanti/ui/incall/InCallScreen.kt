@@ -220,6 +220,13 @@ private fun CallScreen(
     val inspecting = androidx.compose.ui.platform.LocalInspectionMode.current
     val liveAssist by CallAssistClient.state.collectAsState()
     val assist = assistOverride ?: liveAssist
+    val pendingAudio by Calls.pendingAudio.collectAsState()
+    LaunchedEffect(pendingAudio) {
+        if (pendingAudio.route != null || pendingAudio.muted != null) {
+            delay(Calls.PENDING_AUDIO_TTL_MS)
+            Calls.expirePendingAudio()
+        }
+    }
     val memos = if (inspecting) emptyList() else GhantiApp.instance.memos.all.collectAsState().value
     val memo = remember(memos, call.number, call.createdAt) { MemoList.match(memos, call.number, call.createdAt) }
     val before = remember(memos, call.number, call.createdAt) { MemoList.previousLabel(memos, call.number, call.createdAt) }
@@ -355,7 +362,9 @@ private fun CallScreen(
                     exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 0.8f),
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        val speaker = audio?.route == CallAudioState.ROUTE_SPEAKER && !ended
+                        val effectiveRoute = Calls.effectiveRoute(audio?.route, pendingAudio)
+                        val effectiveMuted = Calls.effectiveMuted(audio?.isMuted, pendingAudio)
+                        val speaker = effectiveRoute == CallAudioState.ROUTE_SPEAKER && !ended
                         // on speaker the phone is away from your face: the face comes forward to be read from there
                         val zoom by animateFloatAsState(if (speaker) 1.12f else 1f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "zoom")
                         Box(
@@ -368,7 +377,7 @@ private fun CallScreen(
                                 ringing = call.phase == Phase.Ringing && !ended,
                                 connecting = call.phase == Phase.Dialing && !ended,
                                 loud = speaker,
-                                still = ended || audio?.isMuted == true || call.phase == Phase.Holding,
+                                still = ended || effectiveMuted || call.phase == Phase.Holding,
                                 paused = ended || call.phase == Phase.Holding,
                                 size = backdrop,
                                 framed = framed,
@@ -960,8 +969,9 @@ internal fun callActions(
     onAddCall: () -> Unit,
 ): List<CallAction> {
     val haptics = rememberHaptics()
-    val muted = audio?.isMuted == true
-    val route = audio?.route ?: CallAudioState.ROUTE_EARPIECE
+    val pendingAudio by Calls.pendingAudio.collectAsState()
+    val muted = Calls.effectiveMuted(audio?.isMuted, pendingAudio)
+    val route = Calls.effectiveRoute(audio?.route, pendingAudio)
     val hasBluetooth = audio != null && audio.supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH != 0
     val held = call.phase == Phase.Holding
     val context = LocalContext.current

@@ -59,13 +59,14 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -373,10 +374,16 @@ private fun Header(
             val press2 = remember { MutableInteractionSource() }
             FilledTonalIconButton(
                 onClick = { haptics.play(Haptic.Tap); actions.settings() },
-                shape = pressMorph(MaterialShapes.Clover4Leaf, MaterialShapes.Cookie4Sided, press2),
+                shape = pressMorph(MaterialShapes.Cookie12Sided, MaterialShapes.Square, press2),
                 interactionSource = press2,
-                modifier = Modifier.size(48.dp),
-            ) { Icon(Icons.Rounded.Settings, "Settings") }
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                modifier = Modifier
+                    .size(44.dp)
+                    .pressScale(press2, 0.94f),
+            ) { Icon(Icons.Outlined.Settings, "Settings", modifier = Modifier.size(21.dp)) }
         }
         val chips = rememberLazyListState()
         // follow the pager, keeping one neighbour of context to the left

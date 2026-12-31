@@ -59,7 +59,21 @@ internal fun names(all: List<String>) = when (all.size) {
 /** [dropped]: the network lost it mid-call, rather than either of you hanging up */
 data class Ended(val title: String, val connectedAt: Long, val endedAt: Long, val dropped: Boolean = false)
 
+/**
+ * Short-lived optimistic override for local audio toggles (Speaker route & Mute) so tapping gives
+ * instant frame-0 UI feedback instead of waiting 200-500ms for Android Telecom's audio HAL callback.
+ */
+data class PendingAudio(
+    val route: Int? = null,
+    val routeBaseline: Int? = null,
+    val routeSetAtMs: Long = 0L,
+    val muted: Boolean? = null,
+    val mutedSetAtMs: Long = 0L,
+)
+
 object Calls {
+    internal const val PENDING_AUDIO_TTL_MS = 1_500L
+
     /** each call with who its number belonged to when last looked up */
     private val tracked = LinkedHashMap<Call, Pair<String, Person?>>()
     private var context: Context? = null
@@ -70,6 +84,8 @@ object Calls {
     val calls: StateFlow<List<CallUi>> = _calls
     private val _audio = MutableStateFlow<CallAudioState?>(null)
     val audio: StateFlow<CallAudioState?> = _audio
+    private val _pendingAudio = MutableStateFlow(PendingAudio())
+    val pendingAudio: StateFlow<PendingAudio> = _pendingAudio
     /** Last active non-speaker audio route, so turning speaker off never dumps audio onto a background-connected watch. */
     private var previousNonSpeakerRoute: Int = CallAudioState.ROUTE_WIRED_OR_EARPIECE
     private val _ended = MutableStateFlow<Ended?>(null)
@@ -104,14 +120,93 @@ object Calls {
         }
         conferenceNames.remove(call)
         waitingTones.remove(call)
-        if (tracked.isEmpty()) previousNonSpeakerRoute = CallAudioState.ROUTE_WIRED_OR_EARPIECE
+        if (tracked.isEmpty()) {
+            previousNonSpeakerRoute = CallAudioState.ROUTE_WIRED_OR_EARPIECE
+            _pendingAudio.value = PendingAudio()
+        }
         publish()
     }
 
     internal fun setAudio(state: CallAudioState?) {
         _audio.value = state
         onAudioRoute(state?.route)
+        _pendingAudio.value = reconcilePendingAudio(
+            pending = _pendingAudio.value,
+            actualRoute = state?.route,
+            actualMuted = state?.isMuted,
+            nowMs = System.currentTimeMillis(),
+        )
     }
+
+    internal fun expirePendingAudio(nowMs: Long = System.currentTimeMillis()) {
+        val cur = _pendingAudio.value
+        val nextRoute = if (cur.route != null && nowMs - cur.routeSetAtMs < PENDING_AUDIO_TTL_MS) cur.route else null
+        val nextMuted = if (cur.muted != null && nowMs - cur.mutedSetAtMs < PENDING_AUDIO_TTL_MS) cur.muted else null
+        if (nextRoute != cur.route || nextMuted != cur.muted) {
+            _pendingAudio.value = PendingAudio(
+                route = nextRoute,
+                routeBaseline = if (nextRoute != null) cur.routeBaseline else null,
+                routeSetAtMs = if (nextRoute != null) cur.routeSetAtMs else 0L,
+                muted = nextMuted,
+                mutedSetAtMs = if (nextMuted != null) cur.mutedSetAtMs else 0L,
+            )
+        }
+    }
+
+    internal fun routeMatches(actual: Int, requested: Int): Boolean =
+        actual == requested ||
+            (requested == CallAudioState.ROUTE_WIRED_OR_EARPIECE &&
+                (actual == CallAudioState.ROUTE_EARPIECE || actual == CallAudioState.ROUTE_WIRED_HEADSET))
+
+    internal fun reconcilePendingAudio(
+        pending: PendingAudio,
+        actualRoute: Int?,
+        actualMuted: Boolean?,
+        nowMs: Long,
+    ): PendingAudio {
+        if (actualRoute == null && actualMuted == null) return PendingAudio()
+        val keepRoute = pending.route != null &&
+            actualRoute != null &&
+            nowMs - pending.routeSetAtMs < PENDING_AUDIO_TTL_MS &&
+            !routeMatches(actualRoute, pending.route) &&
+            !(
+                (actualRoute == CallAudioState.ROUTE_WIRED_HEADSET || actualRoute == CallAudioState.ROUTE_BLUETOOTH) &&
+                    actualRoute != pending.routeBaseline
+                )
+        val keepMuted = pending.muted != null &&
+            actualMuted != null &&
+            nowMs - pending.mutedSetAtMs < PENDING_AUDIO_TTL_MS &&
+            actualMuted != pending.muted
+        return PendingAudio(
+            route = if (keepRoute) pending.route else null,
+            routeBaseline = if (keepRoute) pending.routeBaseline else null,
+            routeSetAtMs = if (keepRoute) pending.routeSetAtMs else 0L,
+            muted = if (keepMuted) pending.muted else null,
+            mutedSetAtMs = if (keepMuted) pending.mutedSetAtMs else 0L,
+        )
+    }
+
+    internal fun effectiveRoute(
+        actualRoute: Int?,
+        pending: PendingAudio,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Int =
+        if (pending.route != null && nowMs - pending.routeSetAtMs < PENDING_AUDIO_TTL_MS) {
+            pending.route
+        } else {
+            actualRoute ?: CallAudioState.ROUTE_EARPIECE
+        }
+
+    internal fun effectiveMuted(
+        actualMuted: Boolean?,
+        pending: PendingAudio,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean =
+        if (pending.muted != null && nowMs - pending.mutedSetAtMs < PENDING_AUDIO_TTL_MS) {
+            pending.muted
+        } else {
+            actualMuted == true
+        }
 
     internal fun onAudioRoute(route: Int?) {
         when {
@@ -186,8 +281,24 @@ object Calls {
     fun declineWith(call: Call, text: String) = if (ScreenHandoff.wasScreened(call)) call.disconnect() else call.reject(true, text)
     fun hangUp(call: Call) = call.disconnect()
     fun hold(call: Call, on: Boolean) = if (on) call.hold() else call.unhold()
-    fun mute(on: Boolean) = service?.setMuted(on)
-    fun route(route: Int) = service?.setAudioRoute(route)
+    fun mute(on: Boolean) {
+        val s = service ?: return
+        _pendingAudio.value = _pendingAudio.value.copy(
+            muted = on,
+            mutedSetAtMs = System.currentTimeMillis(),
+        )
+        s.setMuted(on)
+    }
+
+    fun route(route: Int) {
+        val s = service ?: return
+        _pendingAudio.value = _pendingAudio.value.copy(
+            route = route,
+            routeBaseline = _audio.value?.route,
+            routeSetAtMs = System.currentTimeMillis(),
+        )
+        s.setAudioRoute(route)
+    }
     fun tone(call: Call, digit: Char) {
         call.playDtmfTone(digit)
         call.stopDtmfTone()

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.offset
 import android.telecom.CallAudioState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -78,6 +79,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -167,8 +169,9 @@ internal fun PhotoPage(
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val haptics = rememberHaptics()
+    val pendingAudio by Calls.pendingAudio.collectAsState()
     val ended = endedAt != null
-    val speaker = audio?.route == CallAudioState.ROUTE_SPEAKER && !ended
+    val speaker = Calls.effectiveRoute(audio?.route, pendingAudio) == CallAudioState.ROUTE_SPEAKER && !ended
     val dialing = call.phase == Phase.Dialing && !ended
     val waiting = (call.phase == Phase.Ringing || dialing) && !ended
 
@@ -334,8 +337,11 @@ internal fun PhotoPage(
                                     modifier = Modifier.fillMaxWidth().heightIn(min = reserve),
                                     contentAlignment = Alignment.BottomStart,
                                     transitionSpec = {
-                                        (fadeIn(motion.defaultEffectsSpec()) + slideInVertically(motion.defaultSpatialSpec()) { it / 4 } + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.92f)) togetherWith
-                                            (fadeOut(motion.fastEffectsSpec()) + slideOutVertically(motion.defaultSpatialSpec()) { it / 4 } + scaleOut(motion.defaultSpatialSpec(), targetScale = 0.92f))
+                                        val enter = fadeIn(motion.defaultEffectsSpec()) + slideInVertically(motion.defaultSpatialSpec()) { it / 4 } + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.92f)
+                                        val exit = fadeOut(motion.fastEffectsSpec()) + slideOutVertically(motion.fastSpatialSpec()) { it / 4 } + scaleOut(motion.fastSpatialSpec(), targetScale = 0.92f)
+                                        (enter togetherWith exit) using SizeTransform(clip = true) { _, _ ->
+                                            spring(dampingRatio = 0.92f, stiffness = 540f)
+                                        }
                                     },
                                     label = "mode",
                                 ) { shown ->
@@ -360,8 +366,8 @@ internal fun PhotoPage(
                                     answering != null,
                                     modifier = Modifier.align(Alignment.BottomEnd),
                                     enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.8f),
-                                    // ending, it sinks away
-                                    exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.8f),
+                                    // ending or opening Keypad, it dissolves cleanly without overlapping KeypadArea
+                                    exit = fadeOut(tween(90, easing = FastOutSlowInEasing)) + scaleOut(tween(100, easing = FastOutSlowInEasing), targetScale = 0.86f),
                                 ) { MorphRound(call, lastAnswering, sizes(width).big) }
                                 }
                                 Spacer(Modifier.height(28.dp))

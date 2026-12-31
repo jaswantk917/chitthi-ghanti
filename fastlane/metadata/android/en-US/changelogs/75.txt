@@ -1,0 +1,3 @@
+• Made Speaker and Mute toggles instant (optimistic audio state with automatic Telecom reconciliation) instead of lagging behind the Android audio HAL
+• Softened the Settings button across Ghanti and Chitthi headers (12-scallop circle morphing to squircle, muted surfaceContainerHigh fill, 44dp size, outlined gear icon)
+• Polished the in-call Keypad transition and removed experimental call-physics animations, keeping the new Option A Ghanti & Chitthi launcher icons
