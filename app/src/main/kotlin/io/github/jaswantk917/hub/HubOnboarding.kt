@@ -103,9 +103,6 @@ private val hubShapes = listOf(
     MaterialShapes.Cookie6Sided,
 )
 
-private val hubChitthiColors = listOf(Color(0xFF3DB8FF), Color(0xFF1982F5))
-private val hubGhantiColors = listOf(Color(0xFF3AE380), Color(0xFF14BA5C))
-
 data class HubOnboardingState(
     val isPhoneApp: Boolean = false,
     val isSmsApp: Boolean = false,
@@ -353,9 +350,9 @@ private fun HubLookIntroStep(
                     Box(
                         Modifier
                             .size(52.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Brush.linearGradient(hubGhantiColors)),
+                            .clip(RoundedCornerShape(16.dp)),
                     ) {
+                        Image(painterResource(R.drawable.ghanti_launcher_background), null, Modifier.fillMaxSize())
                         Image(
                             painterResource(R.drawable.ghanti_launcher_foreground),
                             "Ghanti",
@@ -365,9 +362,9 @@ private fun HubLookIntroStep(
                     Box(
                         Modifier
                             .size(52.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Brush.linearGradient(hubChitthiColors)),
+                            .clip(RoundedCornerShape(16.dp)),
                     ) {
+                        Image(painterResource(R.drawable.ic_launcher_background), null, Modifier.fillMaxSize())
                         Image(
                             painterResource(R.drawable.ic_launcher_foreground),
                             "Chitthi",

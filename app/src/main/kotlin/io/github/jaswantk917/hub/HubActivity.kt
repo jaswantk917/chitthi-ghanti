@@ -343,6 +343,7 @@ private fun Hub(sides: Sides, onOpen: (Side) -> Unit, onShow: (Side, Boolean) ->
                         readyLine = "Your SMS app",
                         setupLine = "Opens to make it your SMS app",
                         icon = R.drawable.ic_launcher_foreground,
+                        iconBackground = R.drawable.ic_launcher_background,
                         colors = chitthiColors,
                         onClick = { onOpen(Side.Chitthi) },
                     )
@@ -357,6 +358,7 @@ private fun Hub(sides: Sides, onOpen: (Side) -> Unit, onShow: (Side, Boolean) ->
                         readyLine = "Your phone app",
                         setupLine = "Opens to make it your phone app",
                         icon = R.drawable.ghanti_launcher_foreground,
+                        iconBackground = R.drawable.ghanti_launcher_background,
                         colors = ghantiColors,
                         onClick = { onOpen(Side.Ghanti) },
                     )
@@ -500,6 +502,7 @@ private fun SideCard(
     readyLine: String,
     setupLine: String,
     @DrawableRes icon: Int,
+    @DrawableRes iconBackground: Int,
     colors: List<Color>,
     onClick: () -> Unit,
 ) {
@@ -517,7 +520,8 @@ private fun SideCard(
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)).background(Brush.linearGradient(colors))) {
+        Box(Modifier.size(64.dp).clip(RoundedCornerShape(20.dp))) {
+            Image(painterResource(iconBackground), null, Modifier.fillMaxSize())
             Image(
                 painterResource(icon),
                 null,
