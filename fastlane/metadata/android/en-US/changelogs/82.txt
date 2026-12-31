@@ -1,0 +1,2 @@
+• New Tring People Hub (when opening from Play Store): live Your People strip with quick Call/Message/Card actions, Fresh OTP & Delivery banners, cross-app unread & missed activity, and compact glass Ghanti & Chitthi launchers.
+• Dynamic "Finish setting up" card surfaces only missed roles/features, plus dedicated 120 Hz Features and Apps & defaults pages (with icon hide/default controls moved cleanly out of home).
