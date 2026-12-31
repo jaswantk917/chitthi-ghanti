@@ -14,8 +14,8 @@
                 android:endX="92.9"
                 android:endY="108">
                 <item android:offset="0" android:color="#FFFFFFFF" />
-                <item android:offset="0.60" android:color="#FFF0F8FF" />
-                <item android:offset="1" android:color="#FFD9ECFF" />
+                <item android:offset="0.65" android:color="#FFF5FAFF" />
+                <item android:offset="1" android:color="#FFE2F0FF" />
             </gradient>
         </aapt:attr>
     </path>
