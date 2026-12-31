@@ -42,13 +42,12 @@ internal enum class MissedSetupItem(
     val detail: String,
     val actionLabel: String,
 ) {
-    DefaultPhone("Ghanti · Default phone app", "Answer calls, call log & photo call screens", "Set"),
-    DefaultSms("Chitthi · Default SMS app", "Auto-sort OTPs, banks, people & promos", "Set"),
-    Permissions("Contacts, phone & alerts", "Show names, faces, call log & notifications", "Allow"),
-    CallScreening("Smart call screening", "Silence unknown & spam callers automatically", "Enable"),
-    DeliveryAlerts("Delivery & ride alerts", "Let Swiggy, Zomato & Uber ring through", "Enable"),
-    FullScreenIncoming("Full-screen incoming calls", "Show incoming calls right over your lock screen", "Allow"),
-    AutoDeleteOtps("Auto-delete old OTPs", "Clean up expired verification codes after 24 hr", "Turn on"),
+    DefaultPhone("Ghanti · Phone", "Default phone app", "Set"),
+    DefaultSms("Chitthi · SMS", "Default SMS app", "Set"),
+    Permissions("Contacts & alerts", "Names & call log", "Allow"),
+    CallScreening("Caller ID & spam", "Screen strangers", "Enable"),
+    DeliveryAlerts("Delivery alerts", "Notification access", "Allow"),
+    FullScreenIncoming("Lock-screen calls", "Full-screen ring", "Allow"),
 }
 
 internal fun missedSetupItems(
@@ -56,7 +55,6 @@ internal fun missedSetupItems(
     hasPermissions: Boolean,
     readsNotifications: Boolean,
     showsOverLock: Boolean,
-    otpDeleteAfterMinutes: Int,
 ): List<MissedSetupItem> = buildList {
     if (!sides.phone) add(MissedSetupItem.DefaultPhone)
     if (!sides.sms) add(MissedSetupItem.DefaultSms)
@@ -64,7 +62,6 @@ internal fun missedSetupItems(
     if (!sides.screening) add(MissedSetupItem.CallScreening)
     if (!readsNotifications) add(MissedSetupItem.DeliveryAlerts)
     if (sides.phone && !showsOverLock) add(MissedSetupItem.FullScreenIncoming)
-    if (sides.sms && otpDeleteAfterMinutes == 0) add(MissedSetupItem.AutoDeleteOtps)
 }
 
 internal data class HubPerson(
@@ -220,28 +217,18 @@ internal fun hubStatusSubtitle(
     val live = expecting.filter { it.strength == Strength.Live }
     if (live.isNotEmpty()) {
         val brand = live.maxBy { it.at }.brand.let { if (it == DeliveryRules.DELIVERY) "A delivery" else it }
-        return "$brand on the way · strangers ring"
+        return "$brand on the way"
     }
     val attention = buildList {
         if (unreadTotal > 0) add("$unreadTotal unread")
         if (missedCount > 0) add("$missedCount missed")
     }
     if (attention.isNotEmpty()) return attention.joinToString(" · ")
-    if (missedSetupCount > 0) return if (missedSetupCount == 1) "1 feature left to set up" else "$missedSetupCount features left to set up"
-    return "All caught up · On-device"
+    if (missedSetupCount > 0) return if (missedSetupCount == 1) "1 setup step left" else "$missedSetupCount setup steps left"
+    return "All caught up"
 }
 
-internal fun otpWindowLabel(minutes: Int): String = when (minutes) {
-    0 -> "Off"
-    60 -> "After 1 hr"
-    24 * 60 -> "After 24 hr"
-    7 * 24 * 60 -> "After 7 days"
-    else -> "On"
-}
+internal val hubOtpDeleteChoices = listOf(0 to "Never", 15 to "15 min", 60 to "1 hr", 1440 to "1 day")
 
-internal fun nextOtpWindowMinutes(current: Int): Int = when (current) {
-    0 -> 24 * 60
-    24 * 60 -> 60
-    60 -> 7 * 24 * 60
-    else -> 0
-}
+internal fun otpWindowLabel(minutes: Int): String =
+    hubOtpDeleteChoices.firstOrNull { it.first == minutes }?.second ?: if (minutes > 0) "On" else "Off"

@@ -74,16 +74,18 @@ import androidx.compose.material.icons.automirrored.rounded.CallReceived
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeliveryDining
+import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhotoCameraFront
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sms
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -100,6 +102,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -132,6 +135,7 @@ import androidx.work.WorkManager
 import io.github.jaswantk917.chitthi.ChitthiApp
 import io.github.jaswantk917.chitthi.R
 import io.github.jaswantk917.chitthi.data.FreshOtp
+import io.github.jaswantk917.chitthi.data.Settings as ChitthiSettings
 import io.github.jaswantk917.chitthi.notify.Notifier
 import io.github.jaswantk917.chitthi.ui.components.pressMorph
 import io.github.jaswantk917.chitthi.ui.theme.ChitthiTheme
@@ -144,19 +148,22 @@ import io.github.jaswantk917.chitthi.ui.util.rememberHaptics
 import io.github.jaswantk917.chitthi.ui.util.shortTime
 import io.github.jaswantk917.chitthi.work.OtpSweepWorker
 import io.github.jaswantk917.ghanti.GhantiApp
-import io.github.jaswantk917.ghanti.data.CallStyle
 import io.github.jaswantk917.ghanti.data.Contact
 import io.github.jaswantk917.ghanti.data.Contacts
 import io.github.jaswantk917.ghanti.data.Home
 import io.github.jaswantk917.ghanti.data.Kind
 import io.github.jaswantk917.ghanti.data.LocalPictures
+import io.github.jaswantk917.ghanti.data.Settings as GhantiSettings
 import io.github.jaswantk917.ghanti.data.rememberPictures
 import io.github.jaswantk917.ghanti.incall.Recorder
 import io.github.jaswantk917.ghanti.signals.DeliveryListener
 import io.github.jaswantk917.ghanti.signals.DeliveryRules
 import io.github.jaswantk917.ghanti.signals.Signal
+import io.github.jaswantk917.ghanti.signals.StrangersRing
 import io.github.jaswantk917.ghanti.signals.Strength
 import io.github.jaswantk917.ghanti.ui.components.Avatar
+import io.github.jaswantk917.ghanti.ui.home.ExpectingSheet
+import io.github.jaswantk917.ghanti.ui.home.Setup
 import io.github.jaswantk917.ghanti.ui.theme.Palette as GhantiPalette
 import io.github.jaswantk917.sheet.CardPosition
 import io.github.jaswantk917.sheet.SecondaryPageHost
@@ -166,6 +173,7 @@ import io.github.jaswantk917.sheet.SettingsSectionLabel
 import io.github.jaswantk917.sheet.TransitionOrigin
 import io.github.jaswantk917.sheet.cardPosition
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -260,10 +268,8 @@ class HubActivity : ComponentActivity() {
                             )
                         } else {
                             HubRoot(
-                                blurEnabled = chitthiSettings.blur,
-                                otpDeleteAfterMinutes = chitthiSettings.otpDeleteAfterMinutes,
-                                callStyle = ghantiSettings.callStyle,
-                                silenceUnknown = ghantiSettings.screen.silenceUnknown,
+                                chitthiSettings = chitthiSettings,
+                                ghantiSettings = ghantiSettings,
                             )
                         }
                     }
@@ -274,21 +280,27 @@ class HubActivity : ComponentActivity() {
 
     @Composable
     private fun HubRoot(
-        blurEnabled: Boolean,
-        otpDeleteAfterMinutes: Int,
-        callStyle: CallStyle,
-        silenceUnknown: Boolean,
+        chitthiSettings: ChitthiSettings,
+        ghantiSettings: GhantiSettings,
     ) {
         val homeState by home.state.collectAsState()
         val inboxState by chitthiApp.inbox.state.collectAsState()
         val usual by ghantiApp.prefs.usual.collectAsState()
         val signalTicks by ghantiApp.signals.changes.collectAsState()
+        val strangersRing by ghantiApp.prefs.strangersRing.collectAsState()
         val blockRules by chitthiApp.blocks.rules.collectAsState()
         val nanoStatus by chitthiApp.inbox.nano.status.collectAsState()
         val hasRecorder = remember { Recorder.installed(this) }
 
-        val expecting = remember(signalTicks, sides.sms, sides.phone) {
-            runCatching { ghantiApp.signals.current() }.getOrDefault(emptyList())
+        // Exact parity with Ghanti MainActivity: filter dismissed (Strength.Done) & expired hints via DeliveryRules.active
+        val expecting by produceState(emptyList<Signal>(), signalTicks, sides.sms, sides.phone) {
+            while (true) {
+                val now = System.currentTimeMillis()
+                value = withContext(Dispatchers.IO) {
+                    runCatching { DeliveryRules.active(ghantiApp.signals.current(now), now) }.getOrDefault(emptyList())
+                }
+                delay(60_000)
+            }
         }
         val contacts = if (sides.phone && homeState.contacts.isNotEmpty()) homeState.contacts else fallbackContacts
         val recents = if (sides.phone) homeState.recents else emptyList()
@@ -308,13 +320,12 @@ class HubActivity : ComponentActivity() {
         val missedCount = remember(recents) {
             recents.count { it.group.latest.kind == Kind.Missed }
         }
-        val missedSetup = remember(sides, hasPermissions, readsNotifications, showsOverLock, otpDeleteAfterMinutes) {
+        val missedSetup = remember(sides, hasPermissions, readsNotifications, showsOverLock) {
             missedSetupItems(
                 sides = sides,
                 hasPermissions = hasPermissions,
                 readsNotifications = readsNotifications,
                 showsOverLock = showsOverLock,
-                otpDeleteAfterMinutes = otpDeleteAfterMinutes,
             )
         }
 
@@ -324,6 +335,7 @@ class HubActivity : ComponentActivity() {
         var featuresBounds by remember { mutableStateOf<Rect?>(null) }
         var manageBounds by remember { mutableStateOf<Rect?>(null) }
         var selectedPerson by remember { mutableStateOf<HubPerson?>(null) }
+        var expectingOpen by remember { mutableStateOf(false) }
         val actionBg = MaterialTheme.colorScheme.surfaceContainerHigh
         val actionInk = MaterialTheme.colorScheme.onSurfaceVariant
         val currentColors = rememberUpdatedState(actionBg to actionInk)
@@ -365,7 +377,7 @@ class HubActivity : ComponentActivity() {
             activeRoute = activeRoute,
             origin = routeOrigin,
             onDismissRequest = { activeRoute = null },
-            blurEnabled = blurEnabled,
+            blurEnabled = chitthiSettings.blur,
             rootContent = { rootModifier, airborneRoute ->
                 PeopleHubHome(
                     sides = sides,
@@ -376,12 +388,13 @@ class HubActivity : ComponentActivity() {
                     unreadTotal = unreadTotal,
                     missedCount = missedCount,
                     missedSetup = missedSetup,
-                    activeFeatureCount = countActiveFeatures(sides, readsNotifications, otpDeleteAfterMinutes, blockRules.size),
+                    activeFeatureCount = countActiveFeatures(sides, readsNotifications, chitthiSettings.otpDeleteAfterMinutes, blockRules.size),
                     hideFeaturesIcon = featuresFromHeader && airborneRoute == HubRoute.Features,
                     hideManageIcon = airborneRoute == HubRoute.Manage,
                     onFeaturesBoundsChanged = { featuresBounds = it },
                     onManageBoundsChanged = { manageBounds = it },
                     onOpenSide = ::open,
+                    onOpenExpecting = { expectingOpen = true },
                     onCopyOtp = ::copyCode,
                     onPickPerson = { selectedPerson = it },
                     onOpenChat = ::openChatThread,
@@ -401,25 +414,67 @@ class HubActivity : ComponentActivity() {
                         state = HubFeaturesState(
                             sides = sides,
                             readsNotifications = readsNotifications,
-                            callStyle = callStyle,
-                            silenceUnknown = silenceUnknown,
-                            otpDeleteAfterMinutes = otpDeleteAfterMinutes,
+                            callStyle = ghantiSettings.callStyle,
+                            silenceUnknown = ghantiSettings.screen.silenceUnknown,
+                            letDeliveries = ghantiSettings.screen.letDeliveries,
+                            repeatCallers = ghantiSettings.screen.repeatCallers,
+                            otpAutoCopy = chitthiSettings.otpAutoCopy,
+                            otpDeleteAfterMinutes = chitthiSettings.otpDeleteAfterMinutes,
+                            mergePersonal = chitthiSettings.mergePersonal,
+                            useNano = chitthiSettings.useNano,
                             nanoStatus = nanoStatus,
                             hasRecorder = hasRecorder,
                             blockedRulesCount = blockRules.size,
-                            blurEnabled = blurEnabled,
+                            darkMode = chitthiSettings.darkMode,
+                            palette = chitthiSettings.palette,
+                            amoled = chitthiSettings.amoled,
+                            blurEnabled = chitthiSettings.blur,
                         ),
-                        onToggleCallStyle = {
-                            ghantiApp.prefs.update {
-                                it.copy(callStyle = if (it.callStyle == CallStyle.Photo) CallStyle.Classic else CallStyle.Photo)
-                            }
+                        onSelectCallStyle = { style ->
+                            ghantiApp.prefs.update { it.copy(callStyle = style) }
                         },
-                        onToggleSilenceUnknown = {
-                            ghantiApp.prefs.update { it.copy(screen = it.screen.copy(silenceUnknown = !it.screen.silenceUnknown)) }
+                        onSetSilenceUnknown = { on ->
+                            ghantiApp.prefs.update { it.copy(screen = it.screen.copy(silenceUnknown = on)) }
+                        },
+                        onSetLetDeliveries = { on ->
+                            ghantiApp.prefs.update { it.copy(screen = it.screen.copy(letDeliveries = on)) }
+                        },
+                        onSetRepeatCallers = { on ->
+                            ghantiApp.prefs.update { it.copy(screen = it.screen.copy(repeatCallers = on)) }
                         },
                         onAskScreening = { requestRole(RoleManager.ROLE_CALL_SCREENING) },
                         onAllowNotifications = ::openListenerSettings,
-                        onCycleOtpDelete = ::cycleOtpDelete,
+                        onSetOtpAutoCopy = { on ->
+                            chitthiApp.prefs.update { it.copy(otpAutoCopy = on) }
+                        },
+                        onSetOtpDeleteAfter = ::setOtpDeleteAfter,
+                        countExpiredOtps = { minutes ->
+                            withContext(Dispatchers.IO) { OtpSweepWorker.expired(this@HubActivity, minutes).size }
+                        },
+                        onSetMergePersonal = { on ->
+                            chitthiApp.prefs.update { it.copy(mergePersonal = on) }
+                        },
+                        onSetUseNano = { on ->
+                            val before = chitthiApp.prefs.settings.value.useNano
+                            chitthiApp.prefs.update { it.copy(useNano = on) }
+                            if (!before && on) chitthiApp.inbox.refineWithNano()
+                        },
+                        onSelectDarkMode = { mode ->
+                            chitthiApp.prefs.update { it.copy(darkMode = mode) }
+                            ghantiApp.prefs.update { it.copy(darkMode = mode) }
+                        },
+                        onSelectPalette = { p ->
+                            chitthiApp.prefs.update { it.copy(palette = p) }
+                            ghantiApp.prefs.update { it.copy(palette = p.toGhanti()) }
+                        },
+                        onSetAmoled = { on ->
+                            chitthiApp.prefs.update { it.copy(amoled = on) }
+                            ghantiApp.prefs.update { it.copy(amoled = on) }
+                        },
+                        onSetBlur = { on ->
+                            chitthiApp.prefs.update { it.copy(blur = on) }
+                            ghantiApp.prefs.update { it.copy(blur = on) }
+                        },
                         onOpenSide = ::open,
                         onReplayOnboarding = {
                             activeRoute = null
@@ -430,7 +485,7 @@ class HubActivity : ComponentActivity() {
                     HubRoute.Manage -> HubManagePage(
                         sides = sides,
                         blockedRulesCount = blockRules.size,
-                        blurEnabled = blurEnabled,
+                        blurEnabled = chitthiSettings.blur,
                         onAskPhoneApp = { requestRole(RoleManager.ROLE_DIALER) },
                         onAskSmsApp = { requestRole(RoleManager.ROLE_SMS) },
                         onAskScreening = { requestRole(RoleManager.ROLE_CALL_SCREENING) },
@@ -446,6 +501,29 @@ class HubActivity : ComponentActivity() {
                 }
             },
         )
+
+        if (expectingOpen) {
+            val swipeHintSeen by ghantiApp.prefs.hintExpectingSwipeSeen.collectAsState()
+            ExpectingSheet(
+                expecting = expecting,
+                setup = Setup(
+                    isPhoneApp = sides.phone,
+                    screensCalls = sides.screening,
+                    readsNotifications = readsNotifications,
+                    silencing = ghantiSettings.screen.silenceUnknown,
+                    showsOverLock = showsOverLock,
+                ),
+                strangers = strangersRing,
+                onStrangersRing = { hours ->
+                    if (hours == null) StrangersRing.stop(this@HubActivity) else StrangersRing.start(this@HubActivity, hours)
+                },
+                onAllowNotifications = ::openListenerSettings,
+                onClear = { brand -> ghantiApp.signals.record(Signal(brand, Strength.Done, System.currentTimeMillis())) },
+                onDismiss = { expectingOpen = false },
+                showSwipeHint = !swipeHintSeen,
+                onSwipeUsed = ghantiApp.prefs::markExpectingSwipeHintSeen,
+            )
+        }
 
         selectedPerson?.let { person ->
             PersonQuickSheet(
@@ -528,17 +606,13 @@ class HubActivity : ComponentActivity() {
             MissedSetupItem.CallScreening -> requestRole(RoleManager.ROLE_CALL_SCREENING)
             MissedSetupItem.DeliveryAlerts -> openListenerSettings()
             MissedSetupItem.FullScreenIncoming -> openFullScreenSettings()
-            MissedSetupItem.AutoDeleteOtps -> {
-                chitthiApp.prefs.update { it.copy(otpDeleteAfterMinutes = 24 * 60) }
-                WorkManager.getInstance(this).enqueue(OneTimeWorkRequestBuilder<OtpSweepWorker>().build())
-            }
         }
     }
 
-    private fun cycleOtpDelete() {
-        val next = nextOtpWindowMinutes(chitthiApp.prefs.settings.value.otpDeleteAfterMinutes)
-        chitthiApp.prefs.update { it.copy(otpDeleteAfterMinutes = next) }
-        if (next > 0) {
+    private fun setOtpDeleteAfter(minutes: Int) {
+        chitthiApp.prefs.update { it.copy(otpDeleteAfterMinutes = minutes) }
+        OtpSweepWorker.schedule(this, minutes)
+        if (minutes > 0) {
             WorkManager.getInstance(this).enqueue(OneTimeWorkRequestBuilder<OtpSweepWorker>().build())
         }
     }
@@ -700,6 +774,7 @@ private fun PeopleHubHome(
     onFeaturesBoundsChanged: (Rect) -> Unit,
     onManageBoundsChanged: (Rect) -> Unit,
     onOpenSide: (Side) -> Unit,
+    onOpenExpecting: () -> Unit,
     onCopyOtp: (String) -> Unit,
     onPickPerson: (HubPerson) -> Unit,
     onOpenChat: (String) -> Unit,
@@ -817,7 +892,7 @@ private fun PeopleHubHome(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
                         .background(scheme.tertiaryContainer)
-                        .clickable { haptics.play(Haptic.Tap); onOpenSide(Side.Ghanti) }
+                        .clickable { haptics.play(Haptic.Tap); onOpenExpecting() }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -825,7 +900,7 @@ private fun PeopleHubHome(
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text("$names on the way", style = MaterialTheme.typography.titleSmallEmphasized, color = scheme.onTertiaryContainer)
-                        Text("Strangers ring through while active", style = MaterialTheme.typography.bodySmall, color = scheme.onTertiaryContainer.copy(alpha = 0.8f))
+                        Text("Tap to manage or dismiss", style = MaterialTheme.typography.bodySmall, color = scheme.onTertiaryContainer.copy(alpha = 0.8f))
                     }
                     Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = scheme.onTertiaryContainer, modifier = Modifier.size(18.dp))
                 }
@@ -931,7 +1006,7 @@ private fun PeopleHubHome(
                 }
             }
 
-            // Dedicated Features entry card
+            // Dedicated Features entry card (compact visual cluster, zero prose)
             var featureCardBounds by remember { mutableStateOf<Rect?>(null) }
             val featPress = remember { MutableInteractionSource() }
             Surface(
@@ -948,28 +1023,42 @@ private fun PeopleHubHome(
                     },
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
-                        Modifier.size(42.dp).clip(CircleShape).background(scheme.primaryContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.AutoAwesome, null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(21.dp))
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Explore Tring features", style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
-                        Text(
-                            if (activeFeatureCount > 0) "$activeFeatureCount active · Call screen, screening, OTPs & blocking"
-                            else "Call screen, screening, smart inbox & shared blocking",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                    Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
+                        val badges = listOf(
+                            Triple(Icons.Rounded.PhotoCameraFront, scheme.primaryContainer, scheme.onPrimaryContainer),
+                            Triple(Icons.Rounded.DeliveryDining, scheme.tertiaryContainer, scheme.onTertiaryContainer),
+                            Triple(Icons.Rounded.Inbox, scheme.secondaryContainer, scheme.onSecondaryContainer),
+                            Triple(Icons.Rounded.Block, scheme.errorContainer, scheme.onErrorContainer),
                         )
+                        badges.forEach { (badgeIcon, bg, fg) ->
+                            Box(
+                                Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(bg)
+                                    .border(2.dp, scheme.surfaceContainerHigh, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(badgeIcon, null, tint = fg, modifier = Modifier.size(16.dp))
+                            }
+                        }
                     }
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text("Features", style = MaterialTheme.typography.titleMediumEmphasized, color = scheme.onSurface, modifier = Modifier.weight(1f))
+                    if (activeFeatureCount > 0) {
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(scheme.primaryContainer)
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                        ) {
+                            Text("$activeFeatureCount active", style = MaterialTheme.typography.labelSmall, color = scheme.onPrimaryContainer)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                    }
                     Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
             }
@@ -1286,7 +1375,6 @@ private fun MissedSetupRow(
         MissedSetupItem.CallScreening -> Icons.Rounded.Shield
         MissedSetupItem.DeliveryAlerts -> Icons.Rounded.NotificationsActive
         MissedSetupItem.FullScreenIncoming -> Icons.Rounded.Lock
-        MissedSetupItem.AutoDeleteOtps -> Icons.Rounded.DeleteSweep
     }
     val press = remember { MutableInteractionSource() }
     SettingsCard(position = position) {

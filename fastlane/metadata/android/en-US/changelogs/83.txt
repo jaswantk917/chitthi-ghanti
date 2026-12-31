@@ -1,0 +1,2 @@
+• Rebuilt the Hub Features page as a visual Bento showcase (miniature Photo/Classic call screens, Deliveries, Screening, Smart Inbox & OTPs, Caps & notes, Send later, Shared block, Gemini Nano, and unified Theme) with explicit switches, choice chips, and confirmation dialogs — no text walls or silent changes.
+• Fixed Hub delivery banners to filter dismissed/expired signals via DeliveryRules.active (matching Ghanti) and open ExpectingSheet on tap.

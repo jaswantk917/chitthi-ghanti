@@ -12,6 +12,7 @@ import io.github.jaswantk917.ghanti.data.Kind
 import io.github.jaswantk917.ghanti.data.PhoneNumber
 import io.github.jaswantk917.ghanti.data.RecentGroup
 import io.github.jaswantk917.ghanti.data.RecentRow
+import io.github.jaswantk917.ghanti.signals.DeliveryRules
 import io.github.jaswantk917.ghanti.signals.Signal
 import io.github.jaswantk917.ghanti.signals.Strength
 import org.junit.Assert.assertEquals
@@ -23,13 +24,12 @@ import java.time.MonthDay
 class HubModelTest {
 
     @Test
-    fun missedSetupItemsOnlyIncludeUnconfiguredFeatures() {
+    fun missedSetupItemsOnlyIncludeUnconfiguredSystemSetup() {
         val allMissing = missedSetupItems(
             sides = Sides(sms = false, phone = false, screening = false),
             hasPermissions = false,
             readsNotifications = false,
             showsOverLock = false,
-            otpDeleteAfterMinutes = 0,
         )
         assertEquals(
             listOf(
@@ -47,22 +47,14 @@ class HubModelTest {
             hasPermissions = true,
             readsNotifications = true,
             showsOverLock = false,
-            otpDeleteAfterMinutes = 0,
         )
-        assertEquals(
-            listOf(
-                MissedSetupItem.FullScreenIncoming,
-                MissedSetupItem.AutoDeleteOtps,
-            ),
-            partial,
-        )
+        assertEquals(listOf(MissedSetupItem.FullScreenIncoming), partial)
 
         val complete = missedSetupItems(
             sides = Sides(sms = true, phone = true, screening = true),
             hasPermissions = true,
             readsNotifications = true,
             showsOverLock = true,
-            otpDeleteAfterMinutes = 24 * 60,
         )
         assertTrue(complete.isEmpty())
     }
@@ -130,9 +122,27 @@ class HubModelTest {
     }
 
     @Test
+    fun dismissedAndExpiredDeliveriesNeverSurfaceInHubSubtitle() {
+        val now = 1_767_200_000_000L
+        val raw = listOf(
+            // Dismissed by user (Strength.Done after Live)
+            Signal("Uber", Strength.Live, now - 20 * 60_000L),
+            Signal("Uber", Strength.Done, now - 5 * 60_000L),
+            // Expired (> 90 min ago)
+            Signal("Amazon", Strength.Live, now - 3 * 3_600_000L),
+        )
+        val active = DeliveryRules.active(raw, now)
+        assertTrue(active.isEmpty())
+        assertEquals(
+            "All caught up",
+            hubStatusSubtitle(active, unreadTotal = 0, missedCount = 0, missedSetupCount = 0),
+        )
+    }
+
+    @Test
     fun statusSubtitlePrioritizesLiveDeliveryThenAttentionThenSetup() {
         assertEquals(
-            "Swiggy on the way · strangers ring",
+            "Swiggy on the way",
             hubStatusSubtitle(
                 expecting = listOf(Signal("Swiggy", Strength.Live, 1_000L)),
                 unreadTotal = 3,
@@ -145,21 +155,20 @@ class HubModelTest {
             hubStatusSubtitle(emptyList(), unreadTotal = 3, missedCount = 1, missedSetupCount = 2),
         )
         assertEquals(
-            "2 features left to set up",
+            "2 setup steps left",
             hubStatusSubtitle(emptyList(), unreadTotal = 0, missedCount = 0, missedSetupCount = 2),
         )
         assertEquals(
-            "All caught up · On-device",
+            "All caught up",
             hubStatusSubtitle(emptyList(), unreadTotal = 0, missedCount = 0, missedSetupCount = 0),
         )
     }
 
     @Test
-    fun otpWindowCycleTransitionsCleanly() {
-        assertEquals(24 * 60, nextOtpWindowMinutes(0))
-        assertEquals(60, nextOtpWindowMinutes(24 * 60))
-        assertEquals(7 * 24 * 60, nextOtpWindowMinutes(60))
-        assertEquals(0, nextOtpWindowMinutes(7 * 24 * 60))
-        assertEquals("After 24 hr", otpWindowLabel(24 * 60))
+    fun otpWindowLabelsMatchSettingsSheetChoices() {
+        assertEquals("Never", otpWindowLabel(0))
+        assertEquals("15 min", otpWindowLabel(15))
+        assertEquals("1 hr", otpWindowLabel(60))
+        assertEquals("1 day", otpWindowLabel(1440))
     }
 }
