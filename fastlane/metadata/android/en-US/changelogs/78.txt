@@ -1,0 +1,2 @@
+• Luminous Frosted Glass launcher icons & Material You monochrome icons for Ghanti and Chitthi, plus matching frosted glass cards in Tring Hub & onboarding.
+• Includes v1.77's Ghanti floating bottom dock (hide-on-scroll + swipe tabs), 120 Hz secondary-page transitions, and adaptive 2-pane landscape & cutout layouts across Tring.
