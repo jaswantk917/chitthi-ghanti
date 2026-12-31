@@ -3,13 +3,19 @@ package io.github.jaswantk917.ghanti.incall
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.telecom.Call
 import android.util.Log
 import io.github.jaswantk917.ghanti.signals.DeliveryRules
+import io.github.jaswantk917.ghanti.signals.Guess
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlin.concurrent.thread
 
 /**
- * A call Tring Recorder offered to screen. Tring stays out of the way while it does, and takes the
- * call back if the recorder doesn't pick it up in [TAKE_MS]. Tring itself holds no call audio.
+ * A call Tring Recorder offered to screen, or that you explicitly hand over from the incoming
+ * screen for instant Voicemail or Meeting mode. Tring itself holds no call audio.
  */
 internal object ScreenHandoff {
     const val AUDIO_PROCESSING = 12
@@ -19,17 +25,80 @@ internal object ScreenHandoff {
 
     private class Offer(val number: String, val ringIfDropped: Boolean, val at: Long)
 
+    private val main = Handler(Looper.getMainLooper())
+    private val _ready = MutableStateFlow(false)
+    /** True when Tring++ is installed and reports screening/voicemail/Meeting mode ready. */
+    val ready: StateFlow<Boolean> = _ready
+
     @Volatile private var offer: Offer? = null
     private val held = HashMap<Call, Boolean>()
     private val screened = HashSet<Call>()
 
     fun matches(offered: String, from: String, age: Long) = offered.isNotEmpty() && offered == DeliveryRules.last10(from) && age in 0..OFFER_MS
 
+    internal fun meetingContextFor(guess: Guess?): String = when {
+        guess?.ride == true -> "ride"
+        guess != null -> "delivery"
+        else -> "general"
+    }
+
+    internal fun canShowIncomingActions(
+        ended: Boolean,
+        phase: Phase,
+        othersEmpty: Boolean,
+        screened: Boolean,
+        ready: Boolean,
+    ): Boolean = !ended && phase == Phase.Ringing && othersEmpty && !screened && ready
+
+    /** Refreshes whether Tring++ can take a ringing call right now (Shizuku + call audio + greeting ready). */
+    fun refreshReady(context: Context) {
+        val app = context.applicationContext
+        if (!Recorder.installed(app)) {
+            _ready.value = false
+            return
+        }
+        thread(name = "screen-ready") {
+            val ok = runCatching {
+                app.contentResolver.call(providerUri(), "screen_status", null, null)?.getBoolean("ready") == true
+            }.getOrDefault(false)
+            _ready.value = ok
+        }
+    }
+
+    /** Immediately sends the ringing call to Tring++ Voicemail instead of waiting for the 27s timeout. */
+    fun sendToVoicemail(context: Context, number: String, onResult: (Boolean) -> Unit = {}) {
+        val app = context.applicationContext
+        thread(name = "screen-voicemail") {
+            val taken = runCatching {
+                app.contentResolver.call(providerUri(), "voicemail", number, null)?.getBoolean("taken") == true
+            }.onFailure { Log.w("ScreenHandoff", "couldn't send call to voicemail", it) }.getOrDefault(false)
+            if (!taken) refreshReady(app)
+            main.post { onResult(taken) }
+        }
+    }
+
+    /** Answers the ringing call silently into Tring++ Meeting mode (live transcript + spoken replies). */
+    fun startMeetingMode(context: Context, number: String, kind: String, onResult: (Boolean) -> Unit = {}) {
+        val app = context.applicationContext
+        thread(name = "screen-meeting") {
+            val taken = runCatching {
+                app.contentResolver.call(
+                    providerUri(),
+                    "meeting",
+                    number,
+                    Bundle().apply { putString("kind", kind) },
+                )?.getBoolean("taken") == true
+            }.onFailure { Log.w("ScreenHandoff", "couldn't start Meeting mode", it) }.getOrDefault(false)
+            if (!taken) refreshReady(app)
+            main.post { onResult(taken) }
+        }
+    }
+
     /** asks the recorder before the phone rings; false from a recorder that can't or doesn't screen */
     fun offer(context: Context, number: String, stranger: Boolean, wouldRing: Boolean): Boolean {
         val taking = try {
             context.contentResolver.call(
-                Uri.parse("content://${Recorder.PACKAGE}.recordings"), "screen", number,
+                providerUri(), "screen", number,
                 Bundle().apply { putBoolean("stranger", stranger) },
             )?.getBoolean("taking") == true
         } catch (e: Exception) {
@@ -43,7 +112,7 @@ internal object ScreenHandoff {
     /** tells the recorder a call won't make a sound, so its voicemail leaves it alone; an older recorder ignores this */
     fun silenced(context: Context, number: String) {
         try {
-            context.contentResolver.call(Uri.parse("content://${Recorder.PACKAGE}.recordings"), "silenced", number, null)
+            context.contentResolver.call(providerUri(), "silenced", number, null)
         } catch (e: Exception) {
             Log.w("ScreenHandoff", "the recorder didn't hear about a quiet call", e)
         }
@@ -57,7 +126,7 @@ internal object ScreenHandoff {
         if (number.isBlank() || label.isBlank() || !Recorder.installed(context)) return
         try {
             context.contentResolver.call(
-                Uri.parse("content://${Recorder.PACKAGE}.recordings"), "describe", number,
+                providerUri(), "describe", number,
                 Bundle().apply { putString("label", label); putBoolean("confirmed", confirmed) },
             )
         } catch (e: Exception) {
@@ -89,4 +158,6 @@ internal object ScreenHandoff {
         held.remove(call)
         screened.remove(call)
     }
+
+    private fun providerUri() = Uri.parse("content://${Recorder.PACKAGE}.recordings")
 }

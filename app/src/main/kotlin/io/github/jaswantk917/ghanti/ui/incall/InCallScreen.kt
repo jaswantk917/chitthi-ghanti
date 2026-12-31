@@ -151,6 +151,7 @@ import io.github.jaswantk917.ghanti.incall.CallUi
 import io.github.jaswantk917.ghanti.incall.Calls
 import io.github.jaswantk917.ghanti.incall.Phase
 import io.github.jaswantk917.ghanti.incall.Recorder
+import io.github.jaswantk917.ghanti.incall.ScreenHandoff
 import io.github.jaswantk917.ghanti.signals.DeliveryRules
 import io.github.jaswantk917.ghanti.signals.Guess
 import io.github.jaswantk917.ghanti.ui.components.Avatar
@@ -190,6 +191,8 @@ fun InCallScreen(
     locked: Boolean = false,
     /** active-call assistant override for UI tests; defaults to live [CallAssistClient.state] */
     assistOverride: CallAssistClient.Ui? = null,
+    /** screening/voicemail/Meeting mode availability override for UI tests; defaults to live [ScreenHandoff.ready] */
+    screenReadyOverride: Boolean? = null,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // the photo page needs the height for its square photo and the buttons under it
@@ -197,9 +200,9 @@ fun InCallScreen(
         when (val top = rememberCallArt(call, if (fits) style else CallStyle.Classic)) {
             // read as the call arrives, before this screen opens, so this lasts a frame or two at most
             ArtState.Pending -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface))
-            ArtState.Classic -> CallScreen(call, others, audio, endedAt, noting, onNoting, onAddCall, locked, art = null, assistOverride = assistOverride)
+            ArtState.Classic -> CallScreen(call, others, audio, endedAt, noting, onNoting, onAddCall, locked, art = null, assistOverride = assistOverride, screenReadyOverride = screenReadyOverride)
             is ArtState.Ready -> PhotoTheme(top.art.seed) {
-                CallScreen(call, others, audio, endedAt, noting, onNoting, onAddCall, locked, top.art, assistOverride = assistOverride)
+                CallScreen(call, others, audio, endedAt, noting, onNoting, onAddCall, locked, top.art, assistOverride = assistOverride, screenReadyOverride = screenReadyOverride)
             }
         }
     }
@@ -217,6 +220,7 @@ private fun CallScreen(
     locked: Boolean,
     art: CallArt?,
     assistOverride: CallAssistClient.Ui? = null,
+    screenReadyOverride: Boolean? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = rememberHaptics()
@@ -224,6 +228,13 @@ private fun CallScreen(
     val inspecting = androidx.compose.ui.platform.LocalInspectionMode.current
     val liveAssist by CallAssistClient.state.collectAsState()
     val assist = assistOverride ?: liveAssist
+    val liveScreenReady by ScreenHandoff.ready.collectAsState()
+    val screenReady = screenReadyOverride ?: liveScreenReady
+    LaunchedEffect(call.call, call.phase) {
+        if (!inspecting && screenReadyOverride == null && call.phase == Phase.Ringing) {
+            ScreenHandoff.refreshReady(context)
+        }
+    }
     val pendingAudio by Calls.pendingAudio.collectAsState()
     LaunchedEffect(pendingAudio) {
         if (pendingAudio.route != null || pendingAudio.muted != null) {
@@ -244,11 +255,19 @@ private fun CallScreen(
     var replies by remember { mutableStateOf(false) }
     var routes by remember { mutableStateOf(false) }
     var people by remember { mutableStateOf(false) }
+    var handingOff by remember(call.call) { mutableStateOf(false) }
     val ended = endedAt != null
     // notes are for a call that's happening or just happened, and the keypad needs the room
     val notable = ended || call.phase == Phase.Active || call.phase == Phase.Holding || call.phase == Phase.Dialing
     val canNote = !keypad && notable && !call.isConference
     val canAssist = !ended && !keypad && call.phase == Phase.Active && !call.isConference && assist.available
+    val canIncomingScreen = ScreenHandoff.canShowIncomingActions(
+        ended = ended,
+        phase = call.phase,
+        othersEmpty = others.isEmpty(),
+        screened = call.screened,
+        ready = screenReady,
+    )
     // back closes the keypad before it leaves the call screen
     BackHandler(enabled = keypad) { keypad = false }
     call.waitingTones?.let { waiting ->
@@ -262,7 +281,9 @@ private fun CallScreen(
     }
 
     // who it was and the note share a line: both are what you'd jot down about the call
-    val hinted = call.phase == Phase.Ringing || call.outcome?.guess != null || (stranger && (memo?.label != null || before != null))
+    val birthdayToday = !ended && Birthdays.isToday(call.person?.birthday, LocalDate.now())
+    val ringingHint = call.phase == Phase.Ringing && !ended && (call.silenced || call.outcome?.repeat == true)
+    val hinted = call.outcome?.guess != null || (stranger && (memo?.label != null || before != null)) || birthdayToday || ringingHint
     val hintsRow: @Composable (Alignment.Horizontal) -> Unit = { align ->
         // on a small phone at large text the two don't fit side by side, so the note drops below
         FlowRow(
@@ -285,6 +306,30 @@ private fun CallScreen(
             }
             AnimatedVisibility(canNote, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
                 NoteEntry(memo?.note.orEmpty(), short = hinted, onClick = { haptics.play(Haptic.Tap); onNoting(true) })
+            }
+            if (canIncomingScreen) {
+                IncomingScreenChips(
+                    busy = handingOff,
+                    onVoicemail = {
+                        handingOff = true
+                        ScreenHandoff.sendToVoicemail(context, call.number) { ok ->
+                            if (!ok) {
+                                handingOff = false
+                                Toast.makeText(context, "Couldn't send to voicemail", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    onMeeting = {
+                        handingOff = true
+                        val kind = ScreenHandoff.meetingContextFor(call.outcome?.guess)
+                        ScreenHandoff.startMeetingMode(context, call.number, kind) { ok ->
+                            if (!ok) {
+                                handingOff = false
+                                Toast.makeText(context, "Couldn't start Meeting mode", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                )
             }
             if (canAssist && assist.mode == CallAssistClient.Mode.Off) {
                 AssistEntryChips(

@@ -1,0 +1,1 @@
+• Incoming call screen (with Tring++): added compact Voicemail and Meeting mode chips to send callers straight to voicemail or answer silently with live captions and spoken replies.
