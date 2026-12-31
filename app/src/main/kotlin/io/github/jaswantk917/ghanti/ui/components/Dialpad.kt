@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.jaswantk917.ghanti.ui.util.Haptic
 import io.github.jaswantk917.ghanti.ui.util.onLongPress
@@ -37,12 +38,17 @@ fun Dialpad(
     modifier: Modifier = Modifier,
     keyColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    keyWidth: Dp = 76.dp,
+    keyHeight: Dp = 76.dp,
+    horizontalGap: Dp = 22.dp,
+    verticalGap: Dp = 12.dp,
+    compactText: Boolean = false,
 ) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(verticalGap), horizontalAlignment = Alignment.CenterHorizontally) {
         rows.forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(horizontalGap)) {
                 row.forEach { (digit, letters) ->
-                    Key(digit, letters, keyColor, contentColor, onKey)
+                    Key(digit, letters, keyColor, contentColor, keyWidth, keyHeight, compactText, onKey)
                 }
             }
         }
@@ -50,12 +56,21 @@ fun Dialpad(
 }
 
 @Composable
-private fun Key(digit: Char, letters: String, keyColor: Color, contentColor: Color, onKey: (Char) -> Unit) {
+private fun Key(
+    digit: Char,
+    letters: String,
+    keyColor: Color,
+    contentColor: Color,
+    keyWidth: Dp,
+    keyHeight: Dp,
+    compactText: Boolean,
+    onKey: (Char) -> Unit,
+) {
     val haptics = rememberHaptics()
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
-            .size(76.dp)
+            .size(width = keyWidth, height = keyHeight)
             .pressScale(interaction, 0.92f)
             .clip(pressMorph(MaterialShapes.Circle, MaterialShapes.Square, interaction))
             .background(keyColor)
@@ -66,7 +81,12 @@ private fun Key(digit: Char, letters: String, keyColor: Color, contentColor: Col
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 digit.toString(),
-                style = if (digit == '*' || digit == '#') MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineMediumEmphasized,
+                style = when {
+                    compactText && (digit == '*' || digit == '#') -> MaterialTheme.typography.titleLarge
+                    compactText -> MaterialTheme.typography.titleLargeEmphasized
+                    digit == '*' || digit == '#' -> MaterialTheme.typography.headlineMedium
+                    else -> MaterialTheme.typography.headlineMediumEmphasized
+                },
                 color = contentColor,
             )
             if (letters.isNotEmpty()) {

@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -129,9 +131,15 @@ internal fun BlockedScreen(onBack: () -> Unit) {
             title = "Blocked",
             onNavigateUp = onBack,
         )
+        val layoutDir = androidx.compose.ui.platform.LocalLayoutDirection.current
         LazyColumn(
             Modifier.fillMaxWidth().weight(1f),
-            contentPadding = PaddingValues(top = 4.dp, bottom = bars.calculateBottomPadding() + 24.dp),
+            contentPadding = PaddingValues(
+                start = bars.calculateStartPadding(layoutDir),
+                end = bars.calculateEndPadding(layoutDir),
+                top = 4.dp,
+                bottom = bars.calculateBottomPadding() + 24.dp,
+            ),
         ) {
             item(key = "top") {
                 Text(

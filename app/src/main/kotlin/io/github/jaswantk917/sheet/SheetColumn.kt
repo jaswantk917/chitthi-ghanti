@@ -4,10 +4,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -28,7 +33,15 @@ fun SheetColumn(modifier: Modifier = Modifier, bottom: Dp = 40.dp, content: @Com
     val scroll = rememberScrollState()
     val density = LocalDensity.current
     val slackPx = with(density) { (bottom + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()).roundToPx() }
-    Column(modifier.verticalScroll(scroll, enabled = scroll.maxValue > slackPx)) {
+    Column(
+        modifier
+            .windowInsetsPadding(
+                WindowInsets.displayCutout
+                    .union(WindowInsets.navigationBars)
+                    .only(WindowInsetsSides.Horizontal),
+            )
+            .verticalScroll(scroll, enabled = scroll.maxValue > slackPx),
+    ) {
         content()
         Spacer(Modifier.navigationBarsPadding().height(bottom))
     }

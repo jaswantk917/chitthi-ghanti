@@ -19,13 +19,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
@@ -46,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +84,8 @@ fun KeypadSheet(
 ) {
     val haptics = rememberHaptics()
     val context = LocalContext.current
+    val config = LocalConfiguration.current
+    val isCompactLandscape = config.screenWidthDp > config.screenHeightDp && config.screenHeightDp < 540
     var typed by rememberSaveable { mutableStateOf(initial) }
     val digits = typed.filter { it.isDigit() }
     val matches = remember(digits, contacts, recents) {
@@ -94,88 +103,152 @@ fun KeypadSheet(
     }
     val lastDialled = remember(recents) { recents.firstOrNull { it.group.latest.kind == Kind.Outgoing }?.group?.number }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            val motion = MaterialTheme.motionScheme
-            LazyColumn(
-                Modifier.fillMaxWidth().heightIn(min = 168.dp).padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.Bottom,
-                userScrollEnabled = false,
-            ) {
-                items(matches, key = { DeliveryRules.last10(it.number) }) { m ->
-                    // as you type, a match that stays slides to its new place; new ones fade in where they land
-                    Suggestion(
-                        m,
-                        Modifier.animateItem(fadeInSpec = motion.defaultEffectsSpec(), placementSpec = motion.defaultSpatialSpec(), fadeOutSpec = motion.fastEffectsSpec()),
-                        onClick = { haptics.play(Haptic.Send); onCall(m.number) },
-                    )
+    fun onDialKey(key: Char) {
+        typed += key
+        // codes act the moment the last key lands, only from keys pressed here: a number arriving from a link or the clipboard never fires one
+        SpecialCode.parse(typed)?.let { code ->
+            haptics.play(Haptic.Arrive)
+            typed = ""
+            onSpecial(code)
+        }
+    }
+
+    fun onCallPress() {
+        when {
+            typed.isNotBlank() -> { haptics.play(Haptic.Send); onCall(typed) }
+            // like the iPhone: an empty pad brings back the last number you dialled
+            lastDialled != null -> { haptics.play(Haptic.Segment); typed = lastDialled }
+            else -> haptics.play(Haptic.Error)
+        }
+    }
+
+    val motion = MaterialTheme.motionScheme
+    val typedBar: @Composable (Modifier) -> Unit = { rowModifier ->
+        Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.width(48.dp))
+            // a long number eases down a size instead of snapping smaller on the fourteenth digit
+            val long by animateFloatAsState(if (typed.length > 13) 1f else 0f, motion.fastSpatialSpec(), label = "long")
+            Text(
+                typed.ifEmpty { " " },
+                style = easeSmaller(
+                    if (isCompactLandscape) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displaySmall,
+                    if (isCompactLandscape) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                    long,
+                ),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.StartEllipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    // holding the number pastes whatever number is on the clipboard
+                    .combinedClickable(onClick = {}, onLongClick = {
+                        val clip = context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                        // pauses (,) and waits (;) carry an extension or menu choices after the number
+                        val number = clip.filter { it.isDigit() || it in "+*#,;" }
+                        if (number.isNotEmpty()) { haptics.play(Haptic.Copy); typed = number }
+                    }),
+            )
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                androidx.compose.animation.AnimatedVisibility(typed.isNotEmpty(), enter = scaleIn(), exit = scaleOut()) {
+                    val interaction = remember { MutableInteractionSource() }
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .pressScale(interaction, 0.85f)
+                            .clip(RoundedCornerShape(24.dp))
+                            // holding it clears everything
+                            .onLongPress { haptics.play(Haptic.Delete); typed = "" }
+                            .clickable(interactionSource = interaction, indication = null) { haptics.play(Haptic.Tap); typed = typed.dropLast(1) },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.AutoMirrored.Rounded.Backspace, "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Spacer(Modifier.width(48.dp))
-                // a long number eases down a size instead of snapping smaller on the fourteenth digit
-                val long by animateFloatAsState(if (typed.length > 13) 1f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "long")
-                Text(
-                    typed.ifEmpty { " " },
-                    style = easeSmaller(MaterialTheme.typography.displaySmall, MaterialTheme.typography.headlineMedium, long),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.StartEllipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        // holding the number pastes whatever number is on the clipboard
-                        .combinedClickable(onClick = {}, onLongClick = {
-                            val clip = context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-                            // pauses (,) and waits (;) carry an extension or menu choices after the number
-                            val number = clip.filter { it.isDigit() || it in "+*#,;" }
-                            if (number.isNotEmpty()) { haptics.play(Haptic.Copy); typed = number }
-                        }),
-                )
-                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    androidx.compose.animation.AnimatedVisibility(typed.isNotEmpty(), enter = scaleIn(), exit = scaleOut()) {
-                        val interaction = remember { MutableInteractionSource() }
-                        Box(
-                            Modifier
-                                .size(48.dp)
-                                .pressScale(interaction, 0.85f)
-                                .clip(RoundedCornerShape(24.dp))
-                                // holding it clears everything
-                                .onLongPress { haptics.play(Haptic.Delete); typed = "" }
-                                .clickable(interactionSource = interaction, indication = null) { haptics.play(Haptic.Tap); typed = typed.dropLast(1) },
-                            contentAlignment = Alignment.Center,
-                        ) { Icon(Icons.AutoMirrored.Rounded.Backspace, "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        if (isCompactLandscape) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                    .padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).heightIn(max = 274.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    typedBar(Modifier.fillMaxWidth().padding(bottom = 6.dp))
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                        verticalArrangement = Arrangement.Top,
+                    ) {
+                        items(matches, key = { DeliveryRules.last10(it.number) }) { m ->
+                            Suggestion(
+                                m,
+                                Modifier.animateItem(fadeInSpec = motion.defaultEffectsSpec(), placementSpec = motion.defaultSpatialSpec(), fadeOutSpec = motion.fastEffectsSpec()),
+                                onClick = { haptics.play(Haptic.Send); onCall(m.number) },
+                            )
+                        }
                     }
                 }
-            }
-            Spacer(Modifier.height(8.dp))
-            Dialpad(onKey = { key ->
-                typed += key
-                // codes act the moment the last key lands, only from keys pressed here: a number arriving from a link or the clipboard never fires one
-                SpecialCode.parse(typed)?.let { code ->
-                    haptics.play(Haptic.Arrive)
-                    typed = ""
-                    onSpecial(code)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Dialpad(
+                        onKey = ::onDialKey,
+                        keyWidth = 74.dp,
+                        keyHeight = 48.dp,
+                        horizontalGap = 14.dp,
+                        verticalGap = 6.dp,
+                        compactText = true,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    val interaction = remember { MutableInteractionSource() }
+                    Box(
+                        Modifier
+                            .size(width = 136.dp, height = 50.dp)
+                            .pressScale(interaction, 0.94f)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1E8E3E))
+                            .clickable(interactionSource = interaction, indication = null) { onCallPress() },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Rounded.Call, "Call", tint = Color.White, modifier = Modifier.size(26.dp)) }
                 }
-            })
-            Spacer(Modifier.height(20.dp))
-            val interaction = remember { MutableInteractionSource() }
-            Box(
-                Modifier
-                    .size(76.dp)
-                    .pressScale(interaction, 0.9f)
-                    .clip(pressMorph(MaterialShapes.Circle, MaterialShapes.Cookie9Sided, interaction))
-                    .background(Color(0xFF1E8E3E))
-                    .clickable(interactionSource = interaction, indication = null) {
-                        when {
-                            typed.isNotBlank() -> { haptics.play(Haptic.Send); onCall(typed) }
-                            // like the iPhone: an empty pad brings back the last number you dialled
-                            lastDialled != null -> { haptics.play(Haptic.Segment); typed = lastDialled }
-                            else -> haptics.play(Haptic.Error)
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.Call, "Call", tint = Color.White, modifier = Modifier.size(32.dp)) }
+            }
+        } else {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                LazyColumn(
+                    Modifier.fillMaxWidth().heightIn(min = 168.dp).padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.Bottom,
+                    userScrollEnabled = false,
+                ) {
+                    items(matches, key = { DeliveryRules.last10(it.number) }) { m ->
+                        // as you type, a match that stays slides to its new place; new ones fade in where they land
+                        Suggestion(
+                            m,
+                            Modifier.animateItem(fadeInSpec = motion.defaultEffectsSpec(), placementSpec = motion.defaultSpatialSpec(), fadeOutSpec = motion.fastEffectsSpec()),
+                            onClick = { haptics.play(Haptic.Send); onCall(m.number) },
+                        )
+                    }
+                }
+                typedBar(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp))
+                Spacer(Modifier.height(8.dp))
+                Dialpad(onKey = ::onDialKey)
+                Spacer(Modifier.height(20.dp))
+                val interaction = remember { MutableInteractionSource() }
+                Box(
+                    Modifier
+                        .size(76.dp)
+                        .pressScale(interaction, 0.9f)
+                        .clip(pressMorph(MaterialShapes.Circle, MaterialShapes.Cookie9Sided, interaction))
+                        .background(Color(0xFF1E8E3E))
+                        .clickable(interactionSource = interaction, indication = null) { onCallPress() },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.Call, "Call", tint = Color.White, modifier = Modifier.size(32.dp)) }
+            }
         }
     }
 }

@@ -1,0 +1,2 @@
+• Ghanti floating dock: Recents & Contacts sit in an M3 Expressive floating pill inline with the Keypad FAB — hides smoothly on scroll-down or keyboard open, springs back on scroll-up or swipe, with full swipe-to-switch tabs.
+• Landscape & cutout polish: compact landscape headers, cutout & nav-bar safety across Ghanti, Chitthi, Thread, Search & Settings, plus 2-pane landscape Keypad & Call screens.

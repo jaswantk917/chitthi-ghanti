@@ -54,17 +54,24 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -91,7 +98,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeliveryDining
-import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.FilterList
@@ -107,7 +113,6 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
@@ -127,7 +132,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -160,6 +164,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -185,7 +190,6 @@ import io.github.jaswantk917.ghanti.ui.components.MemoSheet
 import io.github.jaswantk917.ghanti.ui.components.pressMorph
 import io.github.jaswantk917.ghanti.data.RecordChoice
 import io.github.jaswantk917.ghanti.data.RecordRule
-import io.github.jaswantk917.ghanti.ui.components.springPick
 import io.github.jaswantk917.ghanti.ui.util.Haptic
 import io.github.jaswantk917.ghanti.ui.util.clockTime
 import io.github.jaswantk917.ghanti.ui.util.dayLabel
@@ -302,13 +306,13 @@ private fun HomeBody(
     val snackbar = remember { SnackbarHostState() }
     val haptics = rememberHaptics()
     val density = LocalDensity.current
-    var headerHeight by remember { mutableStateOf(150.dp) }
+    var headerHeight by remember { mutableStateOf(96.dp) }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val recentsList = rememberLazyListState()
     val contactsList = rememberLazyListState()
     val lists = listOf(recentsList, contactsList)
     val current = lists[pager.currentPage]
-    // the title scrolls away and comes back on any scroll up; the tabs stay
+    // the title scrolls away and comes back on any scroll up; any open filter bar stays
     var titleHeight by remember { mutableFloatStateOf(0f) }
     var collapse by remember { mutableFloatStateOf(0f) }
     // contacts search hides the same way, unless something's typed in it
@@ -323,10 +327,10 @@ private fun HomeBody(
         if (filter !in availableFilters) filter = RecentsFilter.All
     }
     var lastFilter by remember { mutableStateOf(filter) }
-    // the FAB follows the way you've kept scrolling, not every twitch: catching a fling starts a
-    // drag with no slop, so a finger's wobble scrolls back a pixel or two
-    var fabOpen by remember { mutableStateOf(true) }
-    val fabSlop = with(density) { 48.dp.toPx() }
+    // the bottom dock + keypad follow the way you've kept scrolling, not every twitch: catching a
+    // fling starts a drag with no slop, so a finger's wobble scrolls back a pixel or two
+    var dockOpen by remember { mutableStateOf(true) }
+    val dockSlop = with(density) { 48.dp.toPx() }
     val collapser = remember {
         object : NestedScrollConnection {
             private var run = 0f
@@ -336,7 +340,7 @@ private fun HomeBody(
                 if (dy != 0f) {
                     if (dy > 0f != run > 0f) run = 0f
                     run += dy
-                    if (run > fabSlop) fabOpen = true else if (run < -fabSlop) fabOpen = false
+                    if (run > dockSlop) dockOpen = true else if (run < -dockSlop) dockOpen = false
                 }
                 return Offset.Zero
             }
@@ -366,7 +370,7 @@ private fun HomeBody(
     }
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.collect { page ->
-            fabOpen = true
+            dockOpen = true
             val list = lists[page]
             if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < collapse) {
                 animate(collapse, list.firstVisibleItemScrollOffset.toFloat(), animationSpec = reveal) { v, _ -> collapse = v }
@@ -374,7 +378,16 @@ private fun HomeBody(
             if (page == 1 && searchHide > 0f) animate(searchHide, 0f, animationSpec = reveal) { v, _ -> searchHide = v }
         }
     }
-    val expandedFab by remember(current) { derivedStateOf { fabOpen || current.firstVisibleItemIndex == 0 } }
+    val imeOpen = WindowInsets.ime.getBottom(density) > 0
+    val dockVisible by remember(current, imeOpen) {
+        derivedStateOf {
+            shouldShowGhantiDock(
+                scrollOpen = dockOpen,
+                atTop = current.firstVisibleItemIndex == 0,
+                imeVisible = imeOpen,
+            )
+        }
+    }
 
     // the search field keeps focus otherwise, and Android brings its keyboard back over Recents or on return to the app
     val focus = LocalFocusManager.current
@@ -395,7 +408,19 @@ private fun HomeBody(
         if (query.isNotEmpty()) query = "" else scope.launch { pager.animateScrollToPage(0) }
     }
 
-    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).nestedScroll(collapser)) {
+    BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).nestedScroll(collapser)) {
+        val isCompactLandscape = maxWidth > maxHeight && maxHeight < 520.dp
+        val layoutDir = LocalLayoutDirection.current
+        val horizontalSafe = WindowInsets.displayCutout
+            .union(WindowInsets.navigationBars)
+            .only(WindowInsetsSides.Horizontal)
+            .asPaddingValues()
+        val safeStart = horizontalSafe.calculateStartPadding(layoutDir)
+        val safeEnd = horizontalSafe.calculateEndPadding(layoutDir)
+        val activeDockHeight = if (isCompactLandscape) GHANTI_DOCK_HEIGHT_COMPACT else GHANTI_DOCK_HEIGHT
+        val activeDockClearance = if (isCompactLandscape) GHANTI_DOCK_CLEARANCE_COMPACT else GHANTI_DOCK_CLEARANCE
+        val listBottomPad = navBottom + activeDockHeight + activeDockClearance + 28.dp
+
         if (!state.loaded) {
             LoadingIndicator(Modifier.align(Alignment.Center))
         } else {
@@ -412,7 +437,7 @@ private fun HomeBody(
                     bottom = navBottom + 24.dp,
                 ),
             ) { page ->
-                val padding = PaddingValues(top = headerHeight + 4.dp, bottom = navBottom + 112.dp)
+                val padding = PaddingValues(start = safeStart, end = safeEnd, top = headerHeight + 4.dp, bottom = listBottomPad)
                 if (page == 0) {
                     RecentsPage(
                         recents = state.recents,
@@ -441,7 +466,15 @@ private fun HomeBody(
                     }
                 } else {
                     val searchDp = with(density) { searchHeight.toDp() }
-                    ContactsPage(state.contacts, query, usual, contactsList, PaddingValues(top = headerHeight + searchDp - 8.dp, bottom = navBottom + 112.dp), actions, record)
+                    ContactsPage(
+                        contacts = state.contacts,
+                        query = query,
+                        usual = usual,
+                        list = contactsList,
+                        padding = PaddingValues(start = safeStart, end = safeEnd, top = headerHeight + searchDp - 8.dp, bottom = listBottomPad),
+                        actions = actions,
+                        record = record,
+                    )
                 }
             }
             // slides in with the Contacts page and tucks under the header as you scroll down
@@ -454,7 +487,7 @@ private fun HomeBody(
                         val onContacts = (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
                         translationX = (1f - onContacts) * size.width
                         translationY = headerHeight.toPx() - collapse - searchHide
-                        // cut at the header's edge so it slides under the tabs instead of showing through them
+                        // cut at the header's edge so it slides under the collapsed header instead of showing through
                         clip = true
                         shape = GenericShape { box, _ -> addRect(Rect(0f, searchHide, box.width, box.height)) }
                     },
@@ -480,7 +513,6 @@ private fun HomeBody(
             onFilterChange = { next ->
                 filter = next
             },
-            onSelect = { scope.launch { pager.animateScrollToPage(it) } },
             actions = actions,
             collapse = { collapse },
             joinBelow = {
@@ -488,6 +520,7 @@ private fun HomeBody(
                 onContacts * if (searchHeight > 0f) 1f - searchHide / searchHeight else 0f
             },
             onTitleHeight = { titleHeight = it.toFloat() },
+            compact = isCompactLandscape,
             hideSettings = hideSettings,
             onSettingsBoundsChanged = onSettingsBoundsChanged,
             modifier = Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } },
@@ -498,14 +531,25 @@ private fun HomeBody(
                 .background(Brush.verticalGradient(listOf(surface.copy(alpha = 0.75f), surface.copy(alpha = 0f)))),
         )
 
-        ExtendedFloatingActionButton(
-            onClick = { haptics.play(Haptic.Tap); actions.keypad() },
-            expanded = expandedFab,
-            icon = { Icon(Icons.Rounded.Dialpad, null) },
-            text = { Text("Keypad") },
-            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp),
+        GhantiDock(
+            selectedIndex = pager.currentPage,
+            onSelect = { target -> scope.launch { pager.animateScrollToPage(target) } },
+            onKeypad = { haptics.play(Haptic.Tap); actions.keypad() },
+            visible = dockVisible,
+            compact = isCompactLandscape,
+            navBottom = navBottom,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = activeDockClearance),
         )
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 84.dp))
+        SnackbarHost(
+            snackbar,
+            Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = activeDockHeight + activeDockClearance + 8.dp),
+        )
     }
 }
 
@@ -520,19 +564,21 @@ private fun Header(
     availableFilters: List<RecentsFilter>,
     onToggleFilters: () -> Unit,
     onFilterChange: (RecentsFilter) -> Unit,
-    onSelect: (Int) -> Unit,
     actions: HomeActions,
     collapse: () -> Float,
     /** 1 while the contacts search sits below: the fade carries on into it instead of clearing */
     joinBelow: () -> Float,
     onTitleHeight: (Int) -> Unit,
+    compact: Boolean = false,
     hideSettings: Boolean = false,
     onSettingsBoundsChanged: (Rect) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberHaptics()
-    val surface = MaterialTheme.colorScheme.surface
+    val surface = MaterialTheme.colorScheme
+        .surface
     val motion = MaterialTheme.motionScheme
+    val actionSize = if (compact) 40.dp else 44.dp
     Column(
         modifier
             .fillMaxWidth()
@@ -541,7 +587,12 @@ private fun Header(
                 drawRect(Brush.verticalGradient(0f to surface.copy(alpha = 0.85f), 0.65f to surface.copy(alpha = 0.65f), 1f to surface.copy(alpha = 0.65f * joinBelow())))
             }
             .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(bottom = 10.dp),
+            .windowInsetsPadding(
+                WindowInsets.displayCutout
+                    .union(WindowInsets.navigationBars)
+                    .only(WindowInsetsSides.Horizontal),
+            )
+            .padding(bottom = if (compact) 4.dp else 8.dp),
     ) {
         Row(
             Modifier
@@ -554,15 +605,77 @@ private fun Header(
                     transformOrigin = TransformOrigin(0f, 1f)
                 }
                 .fillMaxWidth()
-                .padding(start = 24.dp, end = 14.dp, top = 8.dp, bottom = 6.dp),
+                .padding(
+                    start = if (compact) 20.dp else 24.dp,
+                    end = 14.dp,
+                    top = if (compact) 4.dp else 8.dp,
+                    bottom = if (compact) 2.dp else 6.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("Ghanti", style = MaterialTheme.typography.displaySmallEmphasized)
-                StatusLine(setup, expecting, strangersRingUntil, onClick = {
-                    haptics.play(Haptic.Tap)
-                    if (setup.ready) actions.expecting() else actions.makeDefault()
-                })
+            if (compact) {
+                Row(
+                    Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Ghanti", style = MaterialTheme.typography.headlineMediumEmphasized)
+                    StatusLine(setup, expecting, strangersRingUntil, onClick = {
+                        haptics.play(Haptic.Tap)
+                        if (setup.ready) actions.expecting() else actions.makeDefault()
+                    })
+                }
+            } else {
+                Column(Modifier.weight(1f)) {
+                    Text("Ghanti", style = MaterialTheme.typography.displaySmallEmphasized)
+                    StatusLine(setup, expecting, strangersRingUntil, onClick = {
+                        haptics.play(Haptic.Tap)
+                        if (setup.ready) actions.expecting() else actions.makeDefault()
+                    })
+                }
+            }
+            AnimatedVisibility(
+                visible = selected == 0,
+                enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.85f),
+                exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val filterActive = filtersOpen || filter != RecentsFilter.All
+                    val filterPress = remember { MutableInteractionSource() }
+                    FilledTonalIconButton(
+                        onClick = {
+                            haptics.play(if (filter != RecentsFilter.All) Haptic.ToggleOff else Haptic.Tap)
+                            onToggleFilters()
+                        },
+                        shape = pressMorph(MaterialShapes.Circle, MaterialShapes.Cookie6Sided, filterPress),
+                        interactionSource = filterPress,
+                        colors = if (filterActive) {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        } else {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        modifier = Modifier
+                            .size(actionSize)
+                            .pressScale(filterPress, 0.94f),
+                    ) {
+                        Icon(
+                            if (filter != RecentsFilter.All) Icons.Rounded.Close else Icons.Rounded.FilterList,
+                            contentDescription = when {
+                                filter != RecentsFilter.All -> "Clear filter"
+                                filtersOpen -> "Close filters"
+                                else -> "Filter calls"
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
             }
             val press = remember { MutableInteractionSource() }
             FilledTonalIconButton(
@@ -574,58 +687,11 @@ private fun Header(
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(actionSize)
                     .onGloballyPositioned { coords -> onSettingsBoundsChanged(coords.boundsInRoot()) }
                     .graphicsLayer { alpha = if (hideSettings) 0f else 1f }
                     .pressScale(press, 0.94f),
-            ) { Icon(Icons.Outlined.Settings, "Settings", modifier = Modifier.size(21.dp)) }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            tabs.forEachIndexed { i, label ->
-                ToggleButton(checked = i == selected, onCheckedChange = { onSelect(i) }, modifier = Modifier.springPick(i == selected)) {
-                    Text(label, style = MaterialTheme.typography.labelLargeEmphasized)
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            AnimatedVisibility(
-                visible = selected == 0,
-                enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.85f),
-                exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
-            ) {
-                val filterActive = filtersOpen || filter != RecentsFilter.All
-                val press = remember { MutableInteractionSource() }
-                FilledTonalIconButton(
-                    onClick = {
-                        haptics.play(if (filter != RecentsFilter.All) Haptic.ToggleOff else Haptic.Tap)
-                        onToggleFilters()
-                    },
-                    shape = pressMorph(MaterialShapes.Circle, MaterialShapes.Cookie6Sided, press),
-                    interactionSource = press,
-                    colors = if (filterActive) {
-                        IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    } else {
-                        IconButtonDefaults.filledTonalIconButtonColors()
-                    },
-                    modifier = Modifier.size(40.dp),
-                ) {
-                    Icon(
-                        if (filter != RecentsFilter.All) Icons.Rounded.Close else Icons.Rounded.FilterList,
-                        contentDescription = when {
-                            filter != RecentsFilter.All -> "Clear filter"
-                            filtersOpen -> "Close filters"
-                            else -> "Filter calls"
-                        },
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
+            ) { Icon(Icons.Outlined.Settings, "Settings", modifier = Modifier.size(if (compact) 19.dp else 21.dp)) }
         }
         AnimatedVisibility(
             visible = selected == 0 && (filtersOpen || filter != RecentsFilter.All),
@@ -636,7 +702,7 @@ private fun Header(
                 Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, top = 6.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 availableFilters.forEach { item ->
@@ -1339,7 +1405,13 @@ private fun ContactsPage(
             }
         }
         if (query.isBlank() && shown.size > 30) {
-            FastScroller(list, letters, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding())
+            FastScroller(
+                list = list,
+                letters = letters,
+                top = padding.calculateTopPadding(),
+                bottom = padding.calculateBottomPadding(),
+                end = padding.calculateEndPadding(LocalLayoutDirection.current),
+            )
         }
     }
 
@@ -1369,7 +1441,13 @@ private fun letterOf(c: Contact) = c.name.firstOrNull()?.uppercaseChar()?.takeIf
  * in a bubble beside your thumb.
  */
 @Composable
-private fun FastScroller(list: androidx.compose.foundation.lazy.LazyListState, letters: List<Char?>, top: Dp, bottom: Dp) {
+private fun FastScroller(
+    list: androidx.compose.foundation.lazy.LazyListState,
+    letters: List<Char?>,
+    top: Dp,
+    bottom: Dp,
+    end: Dp = 0.dp,
+) {
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -1380,7 +1458,7 @@ private fun FastScroller(list: androidx.compose.foundation.lazy.LazyListState, l
     }
     val alpha by animateFloatAsState(if (shown) 1f else 0f, label = "thumb")
     val width by animateDpAsState(if (dragging) 10.dp else 5.dp, label = "thumbWidth")
-    BoxWithConstraints(Modifier.fillMaxSize().padding(top = top + 8.dp, bottom = bottom)) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(top = top + 8.dp, bottom = bottom, end = end)) {
         val thumb = with(density) { 56.dp.toPx() }
         val track = (constraints.maxHeight - thumb).coerceAtLeast(1f)
         var dragFraction by remember { mutableFloatStateOf(0f) }
@@ -1465,10 +1543,17 @@ private fun Favorites(favorites: List<Contact>, usual: Map<Long, String>, onTap:
 private fun ContactSearch(query: String, onQuery: (String) -> Unit, backdrop: Color, modifier: Modifier = Modifier) {
     // picks up the header's fade at the top and lets it go over a short strip below the bar
     Column(
-        modifier.fillMaxWidth().drawBehind {
-            val strip = (size.height - FADE_STRIP.toPx()) / size.height
-            drawRect(Brush.verticalGradient(0f to backdrop.copy(alpha = 0.65f), strip to backdrop.copy(alpha = 0.65f), 1f to backdrop.copy(alpha = 0f)))
-        },
+        modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val strip = (size.height - FADE_STRIP.toPx()) / size.height
+                drawRect(Brush.verticalGradient(0f to backdrop.copy(alpha = 0.65f), strip to backdrop.copy(alpha = 0.65f), 1f to backdrop.copy(alpha = 0f)))
+            }
+            .windowInsetsPadding(
+                WindowInsets.displayCutout
+                    .union(WindowInsets.navigationBars)
+                    .only(WindowInsetsSides.Horizontal),
+            ),
     ) {
         TextField(
             value = query,

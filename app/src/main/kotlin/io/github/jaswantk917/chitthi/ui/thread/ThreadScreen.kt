@@ -48,18 +48,24 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -67,6 +73,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -236,11 +243,25 @@ fun ThreadScreen(
     }
 
     CompositionLocalProvider(LocalFlight provides flight) {
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        val isCompactLandscape = maxWidth > maxHeight && maxHeight < 520.dp
+        val layoutDir = LocalLayoutDirection.current
+        val horizontalSafe = WindowInsets.displayCutout
+            .union(WindowInsets.navigationBars)
+            .only(WindowInsetsSides.Horizontal)
+            .asPaddingValues()
+        val safeStart = horizontalSafe.calculateStartPadding(layoutDir)
+        val safeEnd = horizontalSafe.calculateEndPadding(layoutDir)
+
         LazyColumn(
             state = list,
             reverseLayout = true,
-            contentPadding = PaddingValues(top = topHeight + 8.dp, bottom = bottomHeight + 8.dp, start = 12.dp, end = 12.dp),
+            contentPadding = PaddingValues(
+                top = topHeight + 8.dp,
+                bottom = bottomHeight + 8.dp,
+                start = 12.dp + safeStart,
+                end = 12.dp + safeEnd,
+            ),
             modifier = Modifier.fillMaxSize().edgeBlur(top = topHeight, bottom = bottomHeight),
         ) {
             items(pending + rows, key = { it.key }) { row ->
@@ -262,6 +283,7 @@ fun ThreadScreen(
         TopBar(
             sender = sender,
             actions = actions,
+            compact = isCompactLandscape,
             modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { topHeight = with(density) { it.height.toDp() } },
         )
 
@@ -325,7 +347,7 @@ fun ThreadScreen(
 }
 
 @Composable
-private fun TopBar(sender: SenderInfo, actions: ThreadActions, modifier: Modifier = Modifier) {
+private fun TopBar(sender: SenderInfo, actions: ThreadActions, compact: Boolean = false, modifier: Modifier = Modifier) {
     val haptics = rememberHaptics()
     val surface = MaterialTheme.colorScheme.surface
     Row(
@@ -333,7 +355,17 @@ private fun TopBar(sender: SenderInfo, actions: ThreadActions, modifier: Modifie
             .fillMaxWidth()
             .background(Brush.verticalGradient(0f to surface, 0.75f to surface.copy(alpha = 0.92f), 1f to surface.copy(alpha = 0f)))
             .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 14.dp),
+            .windowInsetsPadding(
+                WindowInsets.displayCutout
+                    .union(WindowInsets.navigationBars)
+                    .only(WindowInsetsSides.Horizontal),
+            )
+            .padding(
+                start = 8.dp,
+                end = 4.dp,
+                top = if (compact) 2.dp else 6.dp,
+                bottom = if (compact) 6.dp else 14.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val press1 = remember { MutableInteractionSource() }
@@ -599,6 +631,7 @@ private fun Composer(
         Modifier
             .fillMaxWidth()
             .background(Brush.verticalGradient(0f to surface.copy(alpha = 0f), 0.35f to surface.copy(alpha = 0.92f), 1f to surface))
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
             .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
     ) {
@@ -706,7 +739,11 @@ private fun Composer(
 @Composable
 private fun NoReplies(sender: SenderInfo) {
     Box(
-        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(16.dp),
+        Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(

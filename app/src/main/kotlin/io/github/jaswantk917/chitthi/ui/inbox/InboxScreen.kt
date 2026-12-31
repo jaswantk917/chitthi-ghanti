@@ -25,21 +25,29 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -252,7 +260,16 @@ fun InboxScreen(
         derivedStateOf { fabOpen || currentList.firstVisibleItemIndex == 0 }
     }
 
-    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).nestedScroll(collapser)) {
+    BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).nestedScroll(collapser)) {
+        val isCompactLandscape = maxWidth > maxHeight && maxHeight < 520.dp
+        val layoutDir = LocalLayoutDirection.current
+        val horizontalSafe = WindowInsets.displayCutout
+            .union(WindowInsets.navigationBars)
+            .only(WindowInsetsSides.Horizontal)
+            .asPaddingValues()
+        val safeStart = horizontalSafe.calculateStartPadding(layoutDir)
+        val safeEnd = horizontalSafe.calculateEndPadding(layoutDir)
+
         if (!state.loaded) {
             Sorting(state.sorting)
         } else {
@@ -270,7 +287,7 @@ fun InboxScreen(
                     freshOtp = state.freshOtp.takeIf { category == Category.Important },
                     showDefaultBanner = !state.isDefault && page == 0,
                     listState = listStates.getOrElse(page) { listStates.first() },
-                    contentPadding = PaddingValues(top = headerHeight + 4.dp, bottom = navBottom + 112.dp),
+                    contentPadding = PaddingValues(start = safeStart, end = safeEnd, top = headerHeight + 4.dp, bottom = navBottom + 112.dp),
                     scheduledKeys = scheduledKeys,
                     actions = actions,
                     onLongPress = { menuFor = it },
@@ -287,6 +304,7 @@ fun InboxScreen(
             actions = actions,
             collapse = { collapse },
             onTitleHeight = { titleHeight = it.toFloat() },
+            compact = isCompactLandscape,
             hideSettings = hideSettings,
             hideSearch = hideSearch,
             onSettingsBoundsChanged = onSettingsBoundsChanged,
@@ -304,21 +322,26 @@ fun InboxScreen(
 
         ExtendedFloatingActionButton(
             onClick = { haptics.play(Haptic.Tap); actions.newChat() },
-            expanded = expandedFab,
+            expanded = expandedFab && !isCompactLandscape,
             icon = { Icon(Icons.Rounded.Edit, null) },
             text = { Text("New chat") },
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(20.dp)
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                .padding(if (isCompactLandscape) 14.dp else 20.dp)
                 .onGloballyPositioned { coords -> onNewChatBoundsChanged(coords.boundsInRoot()) }
                 .graphicsLayer { alpha = if (hideNewChat) 0f else 1f },
         )
 
         SnackbarHost(
             snackbar,
-            Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 88.dp),
+            Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                .padding(bottom = if (isCompactLandscape) 76.dp else 88.dp),
         )
     }
 
@@ -343,6 +366,7 @@ private fun Header(
     actions: InboxActions,
     collapse: () -> Float,
     onTitleHeight: (Int) -> Unit,
+    compact: Boolean = false,
     hideSettings: Boolean = false,
     hideSearch: Boolean = false,
     onSettingsBoundsChanged: (Rect) -> Unit = {},
@@ -357,7 +381,12 @@ private fun Header(
             .graphicsLayer { translationY = -collapse() }
             .background(Brush.verticalGradient(0f to surface.copy(alpha = 0.8f), 0.65f to surface.copy(alpha = 0.6f), 1f to surface.copy(alpha = 0f)))
             .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(bottom = 10.dp),
+            .windowInsetsPadding(
+                WindowInsets.displayCutout
+                    .union(WindowInsets.navigationBars)
+                    .only(WindowInsetsSides.Horizontal),
+            )
+            .padding(bottom = if (compact) 4.dp else 10.dp),
     ) {
         Row(
             Modifier
@@ -370,18 +399,40 @@ private fun Header(
                     transformOrigin = TransformOrigin(0f, 1f)
                 }
                 .fillMaxWidth()
-                .padding(start = 24.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
+                .padding(
+                    start = if (compact) 20.dp else 24.dp,
+                    end = 12.dp,
+                    top = if (compact) 4.dp else 8.dp,
+                    bottom = if (compact) 2.dp else 6.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("Chitthi", style = MaterialTheme.typography.displaySmallEmphasized, color = MaterialTheme.colorScheme.onSurface)
-                val total = unread.sum()
-                AnimatedContent(total, label = "unread") { count ->
-                    Text(
-                        if (count == 0) "All caught up" else "$count unread",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            val total = unread.sum()
+            if (compact) {
+                Row(
+                    Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Chitthi", style = MaterialTheme.typography.headlineMediumEmphasized, color = MaterialTheme.colorScheme.onSurface)
+                    AnimatedContent(total, label = "unread") { count ->
+                        Text(
+                            if (count == 0) "All caught up" else "$count unread",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                Column(Modifier.weight(1f)) {
+                    Text("Chitthi", style = MaterialTheme.typography.displaySmallEmphasized, color = MaterialTheme.colorScheme.onSurface)
+                    AnimatedContent(total, label = "unread") { count ->
+                        Text(
+                            if (count == 0) "All caught up" else "$count unread",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             val press1 = remember { MutableInteractionSource() }
@@ -390,7 +441,7 @@ private fun Header(
                 shape = pressMorph(MaterialShapes.Cookie6Sided, MaterialShapes.Cookie4Sided, press1),
                 interactionSource = press1,
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(if (compact) 42.dp else 48.dp)
                     .onGloballyPositioned { coords -> onSearchBoundsChanged(coords.boundsInRoot()) }
                     .graphicsLayer { alpha = if (hideSearch) 0f else 1f },
             ) { Icon(Icons.Rounded.Search, "Search") }
@@ -405,11 +456,11 @@ private fun Header(
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(if (compact) 40.dp else 44.dp)
                     .onGloballyPositioned { coords -> onSettingsBoundsChanged(coords.boundsInRoot()) }
                     .graphicsLayer { alpha = if (hideSettings) 0f else 1f }
                     .pressScale(press2, 0.94f),
-            ) { Icon(Icons.Outlined.Settings, "Settings", modifier = Modifier.size(21.dp)) }
+            ) { Icon(Icons.Outlined.Settings, "Settings", modifier = Modifier.size(if (compact) 19.dp else 21.dp)) }
         }
         val chips = rememberLazyListState()
         // follow the pager, keeping one neighbour of context to the left

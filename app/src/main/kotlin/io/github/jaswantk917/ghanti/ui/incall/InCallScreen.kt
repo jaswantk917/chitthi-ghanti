@@ -54,6 +54,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -61,6 +64,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -312,6 +316,7 @@ private fun CallScreen(
                 onPeople = { people = true },
             )
         } else {
+            val isCompactLandscape = maxWidth > maxHeight && maxHeight < 520.dp
             Drifting(connecting = call.phase == Phase.Dialing && !ended, target = face, modifier = Modifier.fillMaxSize())
             // the face gives up room on short screens, when a note can show and when another call waits above;
             // not tied to the keypad, or the face grows for a frame when the keypad hides the note, then shrinks away
@@ -322,56 +327,42 @@ private fun CallScreen(
             val fontScale = LocalDensity.current.fontScale
             val room = maxHeight - (if (notable) 56.dp else 0.dp) - (if (waiting) 76.dp else 0.dp)
             val backdrop by animateDpAsState(
-                if (compact) {
+                if (isCompactLandscape) {
+                    (maxHeight * 0.34f).coerceIn(88.dp, 132.dp)
+                } else if (compact) {
                     (room - 600.dp - 150.dp * (fontScale - 1f).coerceAtLeast(0f)).coerceIn(if (waiting) 64.dp else 120.dp, 240.dp)
                 } else {
                     (room - 720.dp).coerceIn(if (waiting) 88.dp else 150.dp, 240.dp)
                 },
                 MaterialTheme.motionScheme.defaultSpatialSpec(), label = "face",
             )
-            Column(
-                Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).navigationBarsPadding().padding(horizontal = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                AnimatedVisibility(others.isNotEmpty() && !ended, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                    others.firstOrNull()?.let { OtherCall(it, Modifier.padding(top = 12.dp)) }
-                }
-                AnimatedVisibility(
-                    others.isEmpty() && !ended && call.phase == Phase.Active && assist.mode != CallAssistClient.Mode.Off,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut(),
+            if (isCompactLandscape) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CallAssistCard(
-                        assist = assist,
-                        onSelectOption = { d -> tones += d; Calls.tone(call.call, d); CallAssistClient.onTone(context, d) },
-                        onSwitchToHold = { CallAssistClient.startHold(context, call.number) },
-                        onReturnFromHold = { CallAssistClient.returnFromHold(context) },
-                        onClose = { CallAssistClient.stop(context) },
-                        modifier = Modifier.padding(top = 12.dp),
-                    )
-                }
-                // with a call on hold above, the end button was squeezed to a sliver on a Pixel 9
-                val gap by animateDpAsState(if (waiting) 12.dp else if (compact) 20.dp else 36.dp, label = "gap")
-                Spacer(Modifier.height(gap))
-                Status(call, endedAt)
-                Spacer(Modifier.height(if (compact) (if (waiting) 12.dp else 16.dp) else if (waiting) 20.dp else 28.dp))
-                // the keypad needs the room, so the face steps aside while it's open
-                AnimatedVisibility(
-                    visible = !keypad || ended,
-                    enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) + scaleIn(MaterialTheme.motionScheme.defaultSpatialSpec(), initialScale = 0.8f),
-                    exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 0.8f),
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        modifier = Modifier.weight(0.45f).fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        AnimatedVisibility(others.isNotEmpty() && !ended, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                            others.firstOrNull()?.let { OtherCall(it, Modifier.padding(bottom = 8.dp)) }
+                        }
                         val effectiveRoute = Calls.effectiveRoute(audio?.route, pendingAudio)
                         val effectiveMuted = Calls.effectiveMuted(audio?.isMuted, pendingAudio)
                         val speaker = effectiveRoute == CallAudioState.ROUTE_SPEAKER && !ended
-                        // on speaker the phone is away from your face: the face comes forward to be read from there
-                        val zoom by animateFloatAsState(if (speaker) 1.12f else 1f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "zoom")
+                        val zoom by animateFloatAsState(if (speaker) 1.08f else 1f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "zoom")
                         Box(
                             Modifier.graphicsLayer { scaleX = zoom; scaleY = zoom }.onGloballyPositioned { face = it.boundsInRoot().center },
                             contentAlignment = Alignment.Center,
                         ) {
-                            // a photo fills the shape, so the shape is its living border; a monogram keeps its own shape inside
                             val framed = call.participants.isEmpty() && call.person?.photo != null
                             LivingBackdrop(
                                 ringing = call.phase == Phase.Ringing && !ended,
@@ -401,49 +392,183 @@ private fun CallScreen(
                                 }
                             }
                         }
-                        Spacer(Modifier.height(if (compact) 12.dp else 20.dp))
+                        Spacer(Modifier.height(6.dp))
+                        Status(call, endedAt)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            call.title,
+                            style = MaterialTheme.typography.headlineSmallEmphasized,
+                            textAlign = TextAlign.Center,
+                            maxLines = if (call.title.isNumber()) 1 else 2,
+                            overflow = TextOverflow.Ellipsis,
+                            autoSize = if (call.title.isNumber()) TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 28.sp, stepSize = 2.sp) else null,
+                        )
+                        if (call.participants.isNotEmpty() && !ended) {
+                            TextButton(onClick = { haptics.play(Haptic.Tap); people = true }) {
+                                Icon(Icons.Rounded.Groups, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("${call.participants.size} people")
+                            }
+                        } else {
+                            Secondary(call, tones)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        hintsRow(Alignment.CenterHorizontally)
+                    }
+                    Column(
+                        modifier = Modifier.weight(0.55f).fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        AnimatedVisibility(
+                            others.isEmpty() && !ended && call.phase == Phase.Active && assist.mode != CallAssistClient.Mode.Off,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut(),
+                        ) {
+                            CallAssistCard(
+                                assist = assist,
+                                onSelectOption = { d -> tones += d; Calls.tone(call.call, d); CallAssistClient.onTone(context, d) },
+                                onSwitchToHold = { CallAssistClient.startHold(context, call.number) },
+                                onReturnFromHold = { CallAssistClient.returnFromHold(context) },
+                                onClose = { CallAssistClient.stop(context) },
+                                modifier = Modifier.padding(bottom = 8.dp),
+                            )
+                        }
+                        AnimatedContent(
+                            targetState = modeOf(call, ended, keypad),
+                            transitionSpec = {
+                                (fadeIn() + slideInVertically { it / 4 } + scaleIn(initialScale = 0.92f)) togetherWith
+                                    (fadeOut() + slideOutVertically { it / 4 } + scaleOut(targetScale = 0.92f))
+                            },
+                            label = "mode-landscape",
+                        ) { mode ->
+                            when (mode) {
+                                Mode.Incoming -> Incoming(call, locked, onMessage = { replies = true })
+                                Mode.Controls -> Controls(call, audio, others, onKeypad = { keypad = true }, onRoutes = { routes = true }, onAddCall = onAddCall, compact = true)
+                                Mode.Keypad -> KeypadArea(call, onTone = { c -> tones += c; CallAssistClient.onTone(context, c) }, onHide = { keypad = false }, compact = true)
+                                Mode.Sim -> SimChooser(call)
+                                Mode.Ended -> if (LocalDropped.current) DroppedOffer(call) else Spacer(Modifier.height(1.dp))
+                            }
+                        }
                     }
                 }
-                Text(
-                    call.title,
-                    style = MaterialTheme.typography.displaySmallEmphasized,
-                    textAlign = TextAlign.Center,
-                    maxLines = if (call.title.isNumber()) 1 else 2,
-                    overflow = TextOverflow.Ellipsis,
-                    autoSize = if (call.title.isNumber()) TextAutoSize.StepBased(minFontSize = 22.sp, maxFontSize = 36.sp, stepSize = 2.sp) else null,
-                )
-                if (call.participants.isNotEmpty() && !ended) {
-                    TextButton(onClick = { haptics.play(Haptic.Tap); people = true }) {
-                        Icon(Icons.Rounded.Groups, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("${call.participants.size} people")
+            } else {
+                Column(
+                    Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).navigationBarsPadding().padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    AnimatedVisibility(others.isNotEmpty() && !ended, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                        others.firstOrNull()?.let { OtherCall(it, Modifier.padding(top = 12.dp)) }
                     }
-                } else {
-                    Secondary(call, tones)
-                }
-                Spacer(Modifier.height(14.dp))
-                hintsRow(Alignment.CenterHorizontally)
-                Spacer(Modifier.weight(1f))
-                // the weight above is zero once a guess and a note both show, so keep the controls off the note
-                Spacer(Modifier.height(if (compact) 16.dp else 24.dp))
+                    AnimatedVisibility(
+                        others.isEmpty() && !ended && call.phase == Phase.Active && assist.mode != CallAssistClient.Mode.Off,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        CallAssistCard(
+                            assist = assist,
+                            onSelectOption = { d -> tones += d; Calls.tone(call.call, d); CallAssistClient.onTone(context, d) },
+                            onSwitchToHold = { CallAssistClient.startHold(context, call.number) },
+                            onReturnFromHold = { CallAssistClient.returnFromHold(context) },
+                            onClose = { CallAssistClient.stop(context) },
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
+                    }
+                    // with a call on hold above, the end button was squeezed to a sliver on a Pixel 9
+                    val gap by animateDpAsState(if (waiting) 12.dp else if (compact) 20.dp else 36.dp, label = "gap")
+                    Spacer(Modifier.height(gap))
+                    Status(call, endedAt)
+                    Spacer(Modifier.height(if (compact) (if (waiting) 12.dp else 16.dp) else if (waiting) 20.dp else 28.dp))
+                    // the keypad needs the room, so the face steps aside while it's open
+                    AnimatedVisibility(
+                        visible = !keypad || ended,
+                        enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) + scaleIn(MaterialTheme.motionScheme.defaultSpatialSpec(), initialScale = 0.8f),
+                        exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 0.8f),
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            val effectiveRoute = Calls.effectiveRoute(audio?.route, pendingAudio)
+                            val effectiveMuted = Calls.effectiveMuted(audio?.isMuted, pendingAudio)
+                            val speaker = effectiveRoute == CallAudioState.ROUTE_SPEAKER && !ended
+                            // on speaker the phone is away from your face: the face comes forward to be read from there
+                            val zoom by animateFloatAsState(if (speaker) 1.12f else 1f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "zoom")
+                            Box(
+                                Modifier.graphicsLayer { scaleX = zoom; scaleY = zoom }.onGloballyPositioned { face = it.boundsInRoot().center },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                // a photo fills the shape, so the shape is its living border; a monogram keeps its own shape inside
+                                val framed = call.participants.isEmpty() && call.person?.photo != null
+                                LivingBackdrop(
+                                    ringing = call.phase == Phase.Ringing && !ended,
+                                    connecting = call.phase == Phase.Dialing && !ended,
+                                    loud = speaker,
+                                    still = ended || effectiveMuted || call.phase == Phase.Holding,
+                                    paused = ended || call.phase == Phase.Holding,
+                                    size = backdrop,
+                                    framed = framed,
+                                ) {
+                                    AnimatedContent(
+                                        call.participants,
+                                        transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.85f)) togetherWith (fadeOut() + scaleOut(targetScale = 1.1f)) },
+                                        contentKey = { it.isNotEmpty() },
+                                        label = "faces",
+                                    ) { participants ->
+                                        if (participants.isNotEmpty()) Faces(participants, backdrop * 0.55f)
+                                        else Avatar(
+                                            name = call.person?.name,
+                                            photo = call.person?.photo,
+                                            picture = call.person?.picture,
+                                            birthday = Birthdays.isToday(call.person?.birthday, LocalDate.now()),
+                                            seed = call.number,
+                                            size = backdrop * (if (framed) 0.82f else 0.55f),
+                                            hint = call.outcome?.guess?.let { if (it.ride) AvatarHint.Ride else AvatarHint.Delivery } ?: AvatarHint.None,
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(if (compact) 12.dp else 20.dp))
+                        }
+                    }
+                    Text(
+                        call.title,
+                        style = MaterialTheme.typography.displaySmallEmphasized,
+                        textAlign = TextAlign.Center,
+                        maxLines = if (call.title.isNumber()) 1 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        autoSize = if (call.title.isNumber()) TextAutoSize.StepBased(minFontSize = 22.sp, maxFontSize = 36.sp, stepSize = 2.sp) else null,
+                    )
+                    if (call.participants.isNotEmpty() && !ended) {
+                        TextButton(onClick = { haptics.play(Haptic.Tap); people = true }) {
+                            Icon(Icons.Rounded.Groups, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("${call.participants.size} people")
+                        }
+                    } else {
+                        Secondary(call, tones)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    hintsRow(Alignment.CenterHorizontally)
+                    Spacer(Modifier.weight(1f))
+                    // the weight above is zero once a guess and a note both show, so keep the controls off the note
+                    Spacer(Modifier.height(if (compact) 16.dp else 24.dp))
 
-                AnimatedContent(
-                    targetState = modeOf(call, ended, keypad),
-                    transitionSpec = {
-                        (fadeIn() + slideInVertically { it / 4 } + scaleIn(initialScale = 0.92f)) togetherWith
-                            (fadeOut() + slideOutVertically { it / 4 } + scaleOut(targetScale = 0.92f))
-                    },
-                    label = "mode",
-                ) { mode ->
-                    when (mode) {
-                        Mode.Incoming -> Incoming(call, locked, onMessage = { replies = true })
-                        Mode.Controls -> Controls(call, audio, others, onKeypad = { keypad = true }, onRoutes = { routes = true }, onAddCall = onAddCall)
-                        Mode.Keypad -> KeypadArea(call, onTone = { c -> tones += c; CallAssistClient.onTone(context, c) }, onHide = { keypad = false })
-                        Mode.Sim -> SimChooser(call)
-                        Mode.Ended -> if (LocalDropped.current) DroppedOffer(call) else Spacer(Modifier.height(1.dp))
+                    AnimatedContent(
+                        targetState = modeOf(call, ended, keypad),
+                        transitionSpec = {
+                            (fadeIn() + slideInVertically { it / 4 } + scaleIn(initialScale = 0.92f)) togetherWith
+                                (fadeOut() + slideOutVertically { it / 4 } + scaleOut(targetScale = 0.92f))
+                        },
+                        label = "mode",
+                    ) { mode ->
+                        when (mode) {
+                            Mode.Incoming -> Incoming(call, locked, onMessage = { replies = true })
+                            Mode.Controls -> Controls(call, audio, others, onKeypad = { keypad = true }, onRoutes = { routes = true }, onAddCall = onAddCall)
+                            Mode.Keypad -> KeypadArea(call, onTone = { c -> tones += c; CallAssistClient.onTone(context, c) }, onHide = { keypad = false })
+                            Mode.Sim -> SimChooser(call)
+                            Mode.Ended -> if (LocalDropped.current) DroppedOffer(call) else Spacer(Modifier.height(1.dp))
+                        }
                     }
+                    Spacer(Modifier.height(if (compact) 16.dp else 28.dp))
                 }
-                Spacer(Modifier.height(if (compact) 16.dp else 28.dp))
             }
         }
     }
@@ -475,14 +600,31 @@ internal fun modeOf(call: CallUi, ended: Boolean, keypad: Boolean) = when {
 
 /** the keypad and, under it, the end button with a way back to the buttons */
 @Composable
-internal fun KeypadArea(call: CallUi, onTone: (Char) -> Unit, onHide: () -> Unit) {
+internal fun KeypadArea(call: CallUi, onTone: (Char) -> Unit, onHide: () -> Unit, compact: Boolean = false) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Dialpad(onKey = { c -> onTone(c); Calls.tone(call.call, c) })
-        Spacer(Modifier.height(20.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.width(96.dp))
-            EndButton(call)
-            TextButton(onClick = onHide, modifier = Modifier.width(96.dp)) { Text("Hide") }
+        if (compact) {
+            Dialpad(
+                onKey = { c -> onTone(c); Calls.tone(call.call, c) },
+                keyWidth = 72.dp,
+                keyHeight = 46.dp,
+                horizontalGap = 14.dp,
+                verticalGap = 6.dp,
+                compactText = true,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.width(80.dp))
+                EndButton(call, compact = true)
+                TextButton(onClick = onHide, modifier = Modifier.width(80.dp)) { Text("Hide") }
+            }
+        } else {
+            Dialpad(onKey = { c -> onTone(c); Calls.tone(call.call, c) })
+            Spacer(Modifier.height(20.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.width(96.dp))
+                EndButton(call)
+                TextButton(onClick = onHide, modifier = Modifier.width(96.dp)) { Text("Hide") }
+            }
         }
     }
 }
@@ -930,15 +1072,16 @@ private fun Controls(
     onKeypad: () -> Unit,
     onRoutes: () -> Unit,
     onAddCall: () -> Unit,
+    compact: Boolean = false,
 ) {
     val actions = callActions(call, audio, others, onKeypad, onRoutes, onAddCall)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         actions.chunked(3).forEachIndexed { i, row ->
-            if (i > 0) Spacer(Modifier.height(18.dp))
+            if (i > 0) Spacer(Modifier.height(if (compact) 10.dp else 18.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { row.forEach { Control(it) } }
         }
-        Spacer(Modifier.height(32.dp))
-        EndButton(call)
+        Spacer(Modifier.height(if (compact) 14.dp else 32.dp))
+        EndButton(call, compact = compact)
     }
 }
 
@@ -1086,19 +1229,19 @@ private fun Control(
 }
 
 @Composable
-private fun EndButton(call: CallUi) {
+private fun EndButton(call: CallUi, compact: Boolean = false) {
     val haptics = rememberHaptics()
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
-            .width(120.dp)
-            .height(72.dp)
+            .width(if (compact) 112.dp else 120.dp)
+            .height(if (compact) 54.dp else 72.dp)
             .pressScale(interaction, 0.92f)
             .clip(CircleShape)
             .background(DeclineRed)
             .clickable(interactionSource = interaction, indication = null) { haptics.play(Haptic.Delete); Calls.hangUp(call.call) },
         contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Rounded.CallEnd, "End call", tint = Color.White, modifier = Modifier.size(34.dp)) }
+    ) { Icon(Icons.Rounded.CallEnd, "End call", tint = Color.White, modifier = Modifier.size(if (compact) 28.dp else 34.dp)) }
 }
 
 /** the call that just ended was dropped by the network: the ended screen offers to call back */
