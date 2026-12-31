@@ -30,4 +30,24 @@ class EaseSmallerTest {
         val thrown = runCatching { androidx.compose.ui.text.lerp(big, small, 0.5f) }.exceptionOrNull()
         assertEquals(IllegalArgumentException::class.java, thrown?.javaClass)
     }
+
+    @Test
+    fun shortNumberStaysDeadCentered() {
+        // 380px total, 90px text -> centered at 145px, clear of backspace on the right
+        val x = placeTypedNumberX(totalWidth = 380, textWidth = 90, startPad = 16, endPad = 8, trailingWidth = 48, gap = 4)
+        assertEquals(145, x)
+    }
+
+    @Test
+    fun longNumberReclaimsLeftSpaceBeforeShrinkingOrEllipsizing() {
+        // 380px total, max right edge before backspace = 380 - 8 - 48 - 4 = 320px; 276px text shifts left to 44px
+        val x = placeTypedNumberX(totalWidth = 380, textWidth = 276, startPad = 16, endPad = 8, trailingWidth = 48, gap = 4)
+        assertEquals(44, x)
+    }
+
+    @Test
+    fun fullWidthNumberPinsToStartPadding() {
+        val x = placeTypedNumberX(totalWidth = 380, textWidth = 304, startPad = 16, endPad = 8, trailingWidth = 48, gap = 4)
+        assertEquals(16, x)
+    }
 }

@@ -3,7 +3,6 @@ package io.github.jaswantk917.ghanti.ui.home
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.isSpecified
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
 import android.content.ClipboardManager
@@ -33,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Call
@@ -52,11 +52,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import io.github.jaswantk917.ghanti.data.Contact
 import io.github.jaswantk917.ghanti.data.Kind
 import io.github.jaswantk917.ghanti.data.RecentRow
@@ -73,6 +78,23 @@ import io.github.jaswantk917.ghanti.ui.util.pressScale
 import io.github.jaswantk917.ghanti.ui.util.rememberHaptics
 
 private data class Match(val name: String?, val number: String, val photo: android.net.Uri?, val score: Int, val affinity: Double)
+
+/**
+ * Places the typed phone number dead-center while short, and smoothly reclaims the left side
+ * (avoiding the backspace button on the right) before font auto-sizing or ellipsis ever activates.
+ */
+internal fun placeTypedNumberX(
+    totalWidth: Int,
+    textWidth: Int,
+    startPad: Int,
+    endPad: Int,
+    trailingWidth: Int,
+    gap: Int,
+): Int {
+    val maxAllowed = (totalWidth - endPad - trailingWidth - gap - textWidth).coerceAtLeast(startPad)
+    val centered = (totalWidth - textWidth) / 2
+    return centered.coerceIn(startPad, maxAllowed)
+}
 
 @Composable
 fun KeypadSheet(
@@ -126,46 +148,78 @@ fun KeypadSheet(
     }
 
     val motion = MaterialTheme.motionScheme
-    val typedBar: @Composable (Modifier) -> Unit = { rowModifier ->
-        Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.width(48.dp))
-            // a long number eases down a size instead of snapping smaller on the fourteenth digit
-            val long by animateFloatAsState(if (typed.length > 13) 1f else 0f, motion.fastSpatialSpec(), label = "long")
-            Text(
-                typed.ifEmpty { " " },
-                style = easeSmaller(
-                    if (isCompactLandscape) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displaySmall,
-                    if (isCompactLandscape) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
-                    long,
-                ),
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.StartEllipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    // holding the number pastes whatever number is on the clipboard
-                    .combinedClickable(onClick = {}, onLongClick = {
-                        val clip = context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-                        // pauses (,) and waits (;) carry an extension or menu choices after the number
-                        val number = clip.filter { it.isDigit() || it in "+*#,;" }
-                        if (number.isNotEmpty()) { haptics.play(Haptic.Copy); typed = number }
-                    }),
-            )
-            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                androidx.compose.animation.AnimatedVisibility(typed.isNotEmpty(), enter = scaleIn(), exit = scaleOut()) {
-                    val interaction = remember { MutableInteractionSource() }
-                    Box(
-                        Modifier
-                            .size(48.dp)
-                            .pressScale(interaction, 0.85f)
-                            .clip(RoundedCornerShape(24.dp))
-                            // holding it clears everything
-                            .onLongPress { haptics.play(Haptic.Delete); typed = "" }
-                            .clickable(interactionSource = interaction, indication = null) { haptics.play(Haptic.Tap); typed = typed.dropLast(1) },
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.AutoMirrored.Rounded.Backspace, "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+    val typedBar: @Composable (Modifier, Dp, Dp) -> Unit = { rowModifier, startPad, endPad ->
+        val minRowHeight = if (isCompactLandscape) 48.dp else 52.dp
+        val maxTextSize = if (isCompactLandscape) 28.sp else 36.sp
+        val minTextSize = if (isCompactLandscape) 16.sp else 18.sp
+        val baseStyle = (if (isCompactLandscape) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displaySmall)
+            .copy(lineHeight = 1.15.em)
+        Layout(
+            modifier = rowModifier,
+            content = {
+                // Full-width long-press target so pasting works even when the field is empty
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .combinedClickable(onClick = {}, onLongClick = {
+                            val clip = context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                            // pauses (,) and waits (;) carry an extension or menu choices after the number
+                            val number = clip.filter { it.isDigit() || it in "+*#,;" }
+                            if (number.isNotEmpty()) { haptics.play(Haptic.Copy); typed = number }
+                        }),
+                )
+                Text(
+                    typed.ifEmpty { " " },
+                    style = baseStyle,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.StartEllipsis,
+                    autoSize = TextAutoSize.StepBased(minFontSize = minTextSize, maxFontSize = maxTextSize, stepSize = 1.sp),
+                )
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    androidx.compose.animation.AnimatedVisibility(typed.isNotEmpty(), enter = scaleIn(), exit = scaleOut()) {
+                        val interaction = remember { MutableInteractionSource() }
+                        Box(
+                            Modifier
+                                .size(48.dp)
+                                .pressScale(interaction, 0.85f)
+                                .clip(RoundedCornerShape(24.dp))
+                                // holding it clears everything
+                                .onLongPress { haptics.play(Haptic.Delete); typed = "" }
+                                .clickable(interactionSource = interaction, indication = null) { haptics.play(Haptic.Tap); typed = typed.dropLast(1) },
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.AutoMirrored.Rounded.Backspace, "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
                 }
+            },
+        ) { measurables, constraints ->
+            val totalWidth = constraints.maxWidth
+            val startPx = startPad.roundToPx()
+            val endPx = endPad.roundToPx()
+            val gapPx = 4.dp.roundToPx()
+            val backspaceSizePx = 48.dp.roundToPx()
+            val rowHeight = maxOf(minRowHeight.roundToPx(), backspaceSizePx)
+            val textMaxWidth = (totalWidth - startPx - endPx - backspaceSizePx - gapPx).coerceAtLeast(0)
+
+            val pastePlaceable = measurables[0].measure(Constraints.fixed(textMaxWidth, rowHeight))
+            val textPlaceable = measurables[1].measure(
+                Constraints(minWidth = 0, maxWidth = textMaxWidth, minHeight = 0, maxHeight = rowHeight),
+            )
+            val backspacePlaceable = measurables[2].measure(Constraints.fixed(backspaceSizePx, backspaceSizePx))
+
+            val textX = placeTypedNumberX(
+                totalWidth = totalWidth,
+                textWidth = textPlaceable.width,
+                startPad = startPx,
+                endPad = endPx,
+                trailingWidth = backspaceSizePx,
+                gap = gapPx,
+            )
+            layout(totalWidth, rowHeight) {
+                pastePlaceable.placeRelative(startPx, 0)
+                textPlaceable.placeRelative(textX, (rowHeight - textPlaceable.height) / 2)
+                backspacePlaceable.placeRelative(totalWidth - endPx - backspaceSizePx, (rowHeight - backspaceSizePx) / 2)
             }
         }
     }
@@ -185,7 +239,7 @@ fun KeypadSheet(
                     modifier = Modifier.weight(1f).heightIn(max = 274.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    typedBar(Modifier.fillMaxWidth().padding(bottom = 6.dp))
+                    typedBar(Modifier.fillMaxWidth().padding(bottom = 6.dp), 4.dp, 0.dp)
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                         verticalArrangement = Arrangement.Top,
@@ -237,7 +291,7 @@ fun KeypadSheet(
                         )
                     }
                 }
-                typedBar(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp))
+                typedBar(Modifier.fillMaxWidth().padding(vertical = 8.dp), 16.dp, 8.dp)
                 Spacer(Modifier.height(8.dp))
                 Dialpad(onKey = ::onDialKey)
                 Spacer(Modifier.height(20.dp))

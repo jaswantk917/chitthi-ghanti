@@ -1,0 +1,2 @@
+• Fixed premature ellipsis on dialed numbers in Ghanti's Keypad (e.g. +91 numbers with Bold Text): reclaimed wasted left margin while keeping short numbers dead-centered, and added smooth width-aware auto-sizing down to 18sp before StartEllipsis kicks in.
+• Includes native system-aware DTMF keypad tones, refined 60dp concentric bottom dock, frosted glass icons, and landscape fixes.
