@@ -325,7 +325,7 @@ private fun CallScreen(
                         ScreenHandoff.startMeetingMode(context, call.number, kind) { ok ->
                             if (!ok) {
                                 handingOff = false
-                                Toast.makeText(context, "Couldn't start Meeting mode", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Couldn't start Tap & Talk", Toast.LENGTH_SHORT).show()
                             }
                         }
                     },

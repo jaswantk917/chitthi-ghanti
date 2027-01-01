@@ -1,0 +1,3 @@
+• Tap & Talk (with Tring++): answer calls silently from the incoming screen with live captions and spoken replies, plus a 1-tap Return pill in Ghanti if you leave the call screen.
+• Compact Voicemail chip on the incoming call screen.
+• Refreshed Option C Ghanti dialer and higher-contrast Chitthi frosted-glass icons.

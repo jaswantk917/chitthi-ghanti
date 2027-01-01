@@ -77,7 +77,7 @@ internal object ScreenHandoff {
         }
     }
 
-    /** Answers the ringing call silently into Tring++ Meeting mode (live transcript + spoken replies). */
+    /** Answers the ringing call silently into Tring++ Tap & Talk (live transcript + spoken replies). */
     fun startMeetingMode(context: Context, number: String, kind: String, onResult: (Boolean) -> Unit = {}) {
         val app = context.applicationContext
         thread(name = "screen-meeting") {
@@ -88,9 +88,49 @@ internal object ScreenHandoff {
                     number,
                     Bundle().apply { putString("kind", kind) },
                 )?.getBoolean("taken") == true
-            }.onFailure { Log.w("ScreenHandoff", "couldn't start Meeting mode", it) }.getOrDefault(false)
+            }.onFailure { Log.w("ScreenHandoff", "couldn't start Tap & Talk", it) }.getOrDefault(false)
             if (!taken) refreshReady(app)
             main.post { onResult(taken) }
+        }
+    }
+
+    /** Reopens Tring++'s live Tap & Talk / screening screen after pressing Home or Back. */
+    fun reopenScreen(context: Context, onResult: (Boolean) -> Unit = {}) {
+        val app = context.applicationContext
+        thread(name = "screen-reopen") {
+            val reply = runCatching {
+                app.contentResolver.call(providerUri(), "screen_open", null, null)
+            }.onFailure { Log.w("ScreenHandoff", "couldn't reopen Tap & Talk screen", it) }.getOrNull()
+            val pending = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                reply?.getParcelable("intent", android.app.PendingIntent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                reply?.getParcelable("intent")
+            }
+            val alreadyOpened = reply?.getBoolean("opened") == true
+            main.post {
+                val sent = if (pending != null) {
+                    runCatching {
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                            val mode = if (android.os.Build.VERSION.SDK_INT >= 36) {
+                                android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
+                            } else {
+                                @Suppress("DEPRECATION")
+                                android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                            }
+                            val opts = android.app.ActivityOptions.makeBasic()
+                                .setPendingIntentBackgroundActivityStartMode(mode)
+                            pending.send(context, 0, null, null, null, null, opts.toBundle())
+                        } else {
+                            pending.send()
+                        }
+                        true
+                    }.getOrDefault(false)
+                } else {
+                    false
+                }
+                onResult(sent || alreadyOpened)
+            }
         }
     }
 

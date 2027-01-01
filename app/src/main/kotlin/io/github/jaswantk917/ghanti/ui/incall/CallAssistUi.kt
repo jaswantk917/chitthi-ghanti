@@ -80,7 +80,7 @@ internal fun AssistEntryChips(onIvr: () -> Unit, onHold: () -> Unit) {
 
 /**
  * Compact incoming-call chips shown when Tring++ is ready: immediately send a caller to Voicemail
- * or pick up silently into Meeting mode (read live transcript & send spoken replies).
+ * or pick up silently into Tap & Talk (read live transcript & send spoken replies).
  */
 @Composable
 internal fun IncomingScreenChips(
@@ -93,7 +93,7 @@ internal fun IncomingScreenChips(
         haptics.play(Haptic.Tap)
         onVoicemail()
     }
-    AssistTriggerChip(Icons.Rounded.Subtitles, "Meeting mode", enabled = !busy) {
+    AssistTriggerChip(Icons.Rounded.Subtitles, "Tap & Talk", enabled = !busy) {
         haptics.play(Haptic.Tap)
         onMeeting()
     }
