@@ -82,6 +82,9 @@ object Calls {
     private val waitingTones = HashMap<Call, String>()
     private val _calls = MutableStateFlow<List<CallUi>>(emptyList())
     val calls: StateFlow<List<CallUi>> = _calls
+    private val _screening = MutableStateFlow<CallUi?>(null)
+    /** The active call currently held by Tring++ in Tap & Talk, Voicemail, or Screening. */
+    val screening: StateFlow<CallUi?> = _screening
     private val _audio = MutableStateFlow<CallAudioState?>(null)
     val audio: StateFlow<CallAudioState?> = _audio
     private val _pendingAudio = MutableStateFlow(PendingAudio())
@@ -240,6 +243,7 @@ object Calls {
         val before = _calls.value.associate { it.call to it.phase }
         val all = tracked.map { (call, known) -> describe(call, known.second) }
         val byCall = all.associateBy { it.call }
+        _screening.value = all.firstOrNull { it.phase == Phase.Screening }
         // merged calls live inside their conference: Telecom keeps them as children, still "active",
         // and listing them beside it made one look like it was still going and the other look swappable
         _calls.value = all.filter { it.call.parent?.let { parent -> parent !in tracked } ?: true }

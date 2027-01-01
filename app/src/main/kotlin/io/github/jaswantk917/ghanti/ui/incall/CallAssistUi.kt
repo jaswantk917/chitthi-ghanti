@@ -41,6 +41,8 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Voicemail
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,16 +78,43 @@ internal fun AssistEntryChips(onIvr: () -> Unit, onHold: () -> Unit) {
     AssistTriggerChip(Icons.Rounded.HourglassTop, "Hold for me") { haptics.play(Haptic.Tap); onHold() }
 }
 
+/**
+ * Compact incoming-call chips shown when Tring++ is ready: immediately send a caller to Voicemail
+ * or pick up silently into Tap & Talk (read live transcript & send spoken replies).
+ */
 @Composable
-private fun AssistTriggerChip(icon: ImageVector, label: String, onClick: () -> Unit) {
+internal fun IncomingScreenChips(
+    busy: Boolean,
+    onVoicemail: () -> Unit,
+    onMeeting: () -> Unit,
+) {
+    val haptics = rememberHaptics()
+    AssistTriggerChip(Icons.Rounded.Voicemail, "Voicemail", enabled = !busy) {
+        haptics.play(Haptic.Tap)
+        onVoicemail()
+    }
+    AssistTriggerChip(Icons.Rounded.Subtitles, "Tap & Talk", enabled = !busy) {
+        haptics.play(Haptic.Tap)
+        onMeeting()
+    }
+}
+
+@Composable
+private fun AssistTriggerChip(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     Row(
         Modifier
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
             .pressScale(interaction, 0.95f)
             .clip(RoundedCornerShape(20.dp))
             .background(scheme.surfaceContainerHigh)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

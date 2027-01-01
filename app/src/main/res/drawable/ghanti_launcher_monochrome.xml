@@ -1,18 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- a ringing handset: the phone everyone already recognises, with the ghanti's ring -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#FF000000" android:pathData="M 42.03,40.57 C 43.97,40.57 45.65,41.73 46.30,43.67 L 48.37,49.24 C 49.02,51.18 48.50,53.25 46.82,54.54 L 44.62,56.48 C 46.56,60.49 49.53,63.47 53.54,65.41 L 55.48,63.21 C 56.78,61.53 58.85,61.01 60.79,61.66 L 66.35,63.73 C 68.29,64.37 69.46,66.05 69.46,68.00 L 69.46,70.84 C 69.46,73.69 67.13,75.63 64.28,75.24 C 47.20,73.43 36.60,62.82 34.78,45.74 C 34.40,42.90 36.34,40.57 39.18,40.57 Z" />
-    <path
-        android:pathData="M 55.23,45.22 A 8.02,8.02 0 0,1 63.25,53.25"
-        android:strokeWidth="2.85"
-        android:strokeColor="#FF000000"
-        android:strokeLineCap="round" />
-    <path
-        android:pathData="M 55.23,38.50 A 14.75,14.75 0 0,1 69.97,53.25"
-        android:strokeWidth="2.85"
-        android:strokeColor="#FF000000"
-        android:strokeLineCap="round" />
+    <group android:translateX="27.6" android:translateY="27.6" android:scaleX="2.2" android:scaleY="2.2">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M20,15.5c-1.25,0 -2.45,-0.2 -3.57,-0.57 -0.35,-0.11 -0.74,-0.03 -1.02,0.24l-2.2,2.2c-2.83,-1.44 -5.15,-3.75 -6.59,-6.59l2.2,-2.21c0.28,-0.26 0.36,-0.65 0.25,-1C8.7,6.45 8.5,5.25 8.5,4c0,-0.55 -0.45,-1 -1,-1H4c-0.55,0 -1,0.45 -1,1 0,9.39 7.61,17 17,17 0.55,0 1,-0.45 1,-1v-3.5c0,-0.55 -0.45,-1 -1,-1z" />
+        <path android:pathData="M13,7.6A4.4,4.4 0,0 1,16.4,11" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9" android:strokeLineCap="round" />
+        <path android:pathData="M13,3.6A8.4,8.4 0,0 1,20.4,11" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9" android:strokeLineCap="round" />
+    </group>
 </vector>

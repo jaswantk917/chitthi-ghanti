@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import io.github.jaswantk917.sheet.AppFont
 import io.github.jaswantk917.sheet.DarkMode
 import io.github.jaswantk917.sheet.LocalDarkTheme
 import io.github.jaswantk917.sheet.SuitePalettes
@@ -70,6 +71,7 @@ fun GhantiTheme(
     palette: Palette = Palette.Ghanti,
     amoled: Boolean = false,
     darkMode: DarkMode = DarkMode.SYSTEM,
+    font: AppFont = AppFont.BOLD,
     content: @Composable () -> Unit,
 ) {
     val dark = darkMode.isDark()
@@ -95,7 +97,7 @@ fun GhantiTheme(
             colorScheme = colorScheme,
             motionScheme = MotionScheme.expressive(),
             shapes = AppShapes,
-            typography = AppTypography,
+            typography = appTypography(font),
         ) {
             // screens draw on plain backgrounds, not Surfaces, so bare Text would otherwise fall back to black
             CompositionLocalProvider(LocalContentColor provides colorScheme.onSurface, content = content)

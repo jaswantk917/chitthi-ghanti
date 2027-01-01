@@ -1,0 +1,3 @@
+• Tap & Talk & Voicemail (with Tring++ 1.29): answer calls silently with live captions and spoken replies, or send straight to voicemail from the incoming call screen.
+• New Font setting (Bold, Normal, or System) in Chitthi and Ghanti Settings → Look.
+• Floating bottom dock, smoother 120 Hz transitions, keypad tones, instant Speaker/Mute feedback, and the redesigned Tring Hub.

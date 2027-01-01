@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.LocalTaxi
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Portrait
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Icon
@@ -76,6 +77,7 @@ import io.github.jaswantk917.ghanti.ui.util.Haptic
 import io.github.jaswantk917.ghanti.ui.util.clockTime
 import io.github.jaswantk917.ghanti.ui.util.rememberHaptics
 import io.github.jaswantk917.block.BlockedScreen
+import io.github.jaswantk917.sheet.AppFont
 import io.github.jaswantk917.sheet.CardPosition
 import io.github.jaswantk917.sheet.DarkMode
 import io.github.jaswantk917.sheet.NestedDepthPushHost
@@ -137,7 +139,12 @@ fun SettingsSheet(
                     onNavigateUp = onDismiss,
                 )
                 SheetColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
-                    LookSection(settings, onChange)
+                    LookSection(
+                        settings = settings,
+                        expanded = expandedKey == "font",
+                        onToggleFont = { toggle("font") },
+                        onChange = onChange,
+                    )
                     CallsSection(
                         settings = settings,
                         setup = setup,
@@ -167,6 +174,8 @@ fun SettingsSheet(
 @Composable
 private fun LookSection(
     settings: Settings,
+    expanded: Boolean,
+    onToggleFont: () -> Unit,
     onChange: ((Settings) -> Settings) -> Unit,
 ) {
     val context = LocalContext.current
@@ -202,6 +211,22 @@ private fun LookSection(
                 onChange = { on -> onChange { it.copy(amoled = on) } },
             )
         }
+
+        SettingsChoiceRow(
+            icon = Icons.Rounded.TextFields,
+            title = "Font",
+            options = AppFont.entries,
+            selected = settings.font,
+            valueLabel = { it.label },
+            optionLabel = { it.label },
+            expanded = expanded,
+            position = CardPosition.MIDDLE,
+            onToggleExpand = onToggleFont,
+            onSelect = { font ->
+                onChange { it.copy(font = font) }
+                onToggleFont()
+            },
+        )
 
         SettingsSwitchRow(
             icon = Icons.Rounded.BlurOn,

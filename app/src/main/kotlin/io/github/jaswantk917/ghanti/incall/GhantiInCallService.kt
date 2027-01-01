@@ -43,6 +43,7 @@ class GhantiInCallService : InCallService() {
         Calls.service = this
         Recorder.listen(this)
         CallAssistClient.listen(this)
+        ScreenHandoff.refreshReady(this)
     }
 
     override fun onDestroy() {
@@ -64,6 +65,8 @@ class GhantiInCallService : InCallService() {
         // Do Not Disturb count this very call as a repeat
         @Suppress("DEPRECATION")
         val ringingThrough = !handedOver && call.state == Call.STATE_RINGING && RingThrough.start(this, call)
+        @Suppress("DEPRECATION")
+        if (!handedOver && call.state == Call.STATE_RINGING) ScreenHandoff.refreshReady(this)
         changed()
         // an incoming call shows through its notification: full screen when locked, a banner when not;
         // one ringing through Do Not Disturb opens the screen itself, as Do Not Disturb hides its notification
