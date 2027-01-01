@@ -6,6 +6,7 @@ import io.github.jaswantk917.ghanti.signals.DeliveryRules
 import io.github.jaswantk917.ghanti.signals.ScreenSettings
 import io.github.jaswantk917.ghanti.ui.theme.Palette
 import io.github.jaswantk917.ghanti.ui.incall.Picks
+import io.github.jaswantk917.sheet.AppFont
 import io.github.jaswantk917.sheet.DarkMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +18,7 @@ data class Settings(
     val palette: Palette = Palette.Ghanti,
     val darkMode: DarkMode = DarkMode.SYSTEM,
     val amoled: Boolean = false,
+    val font: AppFont = AppFont.BOLD,
     /** a firm pulse when the other side picks up, a soft one when the call ends */
     val callBuzz: Boolean = true,
     /** which calls Tring Recorder starts on by itself once they connect */
@@ -190,6 +192,7 @@ class Prefs(context: Context) {
         palette = Palette.entries.firstOrNull { it.name == prefs.getString("palette", null) } ?: Palette.Ghanti,
         darkMode = DarkMode.entries.firstOrNull { it.name == prefs.getString("dark_mode", null) } ?: DarkMode.SYSTEM,
         amoled = prefs.getBoolean("amoled", false),
+        font = AppFont.entries.firstOrNull { it.name == prefs.getString("font", null) } ?: AppFont.BOLD,
         callBuzz = prefs.getBoolean("call_buzz", true),
         autoRecord = AutoRecord.entries.firstOrNull { it.name == prefs.getString("auto_record", null) } ?: AutoRecord.Off,
         callStyle = CallStyle.entries.firstOrNull { it.name == prefs.getString("call_style", null) } ?: CallStyle.Photo,
@@ -206,6 +209,7 @@ class Prefs(context: Context) {
             .putString("palette", next.palette.name)
             .putString("dark_mode", next.darkMode.name)
             .putBoolean("amoled", next.amoled)
+            .putString("font", next.font.name)
             .putBoolean("call_buzz", next.callBuzz)
             .putString("auto_record", next.autoRecord.name)
             .putString("call_style", next.callStyle.name)

@@ -222,7 +222,7 @@ class HubActivity : ComponentActivity() {
         setContent {
             val chitthiSettings by chitthiApp.prefs.settings.collectAsState()
             val ghantiSettings by ghantiApp.prefs.settings.collectAsState()
-            ChitthiTheme(chitthiSettings.palette, chitthiSettings.amoled, chitthiSettings.darkMode) {
+            ChitthiTheme(chitthiSettings.palette, chitthiSettings.amoled, chitthiSettings.darkMode, chitthiSettings.font) {
                 CompositionLocalProvider(
                     LocalBlur provides chitthiSettings.blur,
                     LocalPictures provides rememberPictures(),
@@ -428,6 +428,7 @@ class HubActivity : ComponentActivity() {
                             darkMode = chitthiSettings.darkMode,
                             palette = chitthiSettings.palette,
                             amoled = chitthiSettings.amoled,
+                            font = chitthiSettings.font,
                             blurEnabled = chitthiSettings.blur,
                         ),
                         onSelectCallStyle = { style ->
@@ -470,6 +471,10 @@ class HubActivity : ComponentActivity() {
                         onSetAmoled = { on ->
                             chitthiApp.prefs.update { it.copy(amoled = on) }
                             ghantiApp.prefs.update { it.copy(amoled = on) }
+                        },
+                        onSelectFont = { font ->
+                            chitthiApp.prefs.update { it.copy(font = font) }
+                            ghantiApp.prefs.update { it.copy(font = font) }
                         },
                         onSetBlur = { on ->
                             chitthiApp.prefs.update { it.copy(blur = on) }

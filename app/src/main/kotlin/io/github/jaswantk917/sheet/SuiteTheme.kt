@@ -15,6 +15,13 @@ enum class DarkMode(val label: String) {
     DARK("Dark"),
 }
 
+/** App-wise font style choice: bold Expressive Google Sans Flex, lighter Normal weights, or phone System font. */
+enum class AppFont(val label: String) {
+    BOLD("Bold"),
+    NORMAL("Normal"),
+    SYSTEM("System"),
+}
+
 @Composable
 fun DarkMode.isDark(): Boolean = when (this) {
     DarkMode.SYSTEM -> isSystemInDarkTheme()

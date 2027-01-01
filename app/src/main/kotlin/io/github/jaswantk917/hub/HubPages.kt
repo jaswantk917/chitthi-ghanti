@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SettingsApplications
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -94,6 +95,7 @@ import io.github.jaswantk917.chitthi.ui.util.pressScale
 import io.github.jaswantk917.chitthi.ui.util.rememberHaptics
 import io.github.jaswantk917.ghanti.data.CallStyle
 import io.github.jaswantk917.ghanti.ui.components.Avatar
+import io.github.jaswantk917.sheet.AppFont
 import io.github.jaswantk917.sheet.CardPosition
 import io.github.jaswantk917.sheet.DarkMode
 import io.github.jaswantk917.sheet.NestedDepthPushHost
@@ -130,6 +132,7 @@ internal data class HubFeaturesState(
     val darkMode: DarkMode,
     val palette: ChitthiPalette,
     val amoled: Boolean,
+    val font: AppFont,
     val blurEnabled: Boolean,
 )
 
@@ -159,6 +162,7 @@ internal fun HubFeaturesPage(
     onSelectDarkMode: (DarkMode) -> Unit,
     onSelectPalette: (ChitthiPalette) -> Unit,
     onSetAmoled: (Boolean) -> Unit,
+    onSelectFont: (AppFont) -> Unit,
     onSetBlur: (Boolean) -> Unit,
     onOpenSide: (Side) -> Unit,
     onReplayOnboarding: () -> Unit,
@@ -406,10 +410,12 @@ internal fun HubFeaturesPage(
             darkMode = state.darkMode,
             palette = state.palette,
             amoled = state.amoled,
+            font = state.font,
             blurEnabled = state.blurEnabled,
             onSelectDarkMode = onSelectDarkMode,
             onSelectPalette = onSelectPalette,
             onSetAmoled = onSetAmoled,
+            onSelectFont = onSelectFont,
             onSetBlur = onSetBlur,
             onDismiss = { openSheet = null },
         )
@@ -1211,16 +1217,19 @@ private fun LookConfigSheet(
     darkMode: DarkMode,
     palette: ChitthiPalette,
     amoled: Boolean,
+    font: AppFont,
     blurEnabled: Boolean,
     onSelectDarkMode: (DarkMode) -> Unit,
     onSelectPalette: (ChitthiPalette) -> Unit,
     onSetAmoled: (Boolean) -> Unit,
+    onSelectFont: (AppFont) -> Unit,
     onSetBlur: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val effectiveDark = darkMode.isDark()
     val showPureBlack = darkMode != DarkMode.LIGHT
+    var fontExpanded by remember { mutableStateOf(false) }
     val palettes = remember(context, effectiveDark) {
         ChitthiPalette.entries
             .filter { it != ChitthiPalette.Wallpaper || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }
@@ -1267,6 +1276,21 @@ private fun LookConfigSheet(
                         onChange = onSetAmoled,
                     )
                 }
+                SettingsChoiceRow(
+                    icon = Icons.Rounded.TextFields,
+                    title = "Font",
+                    options = AppFont.entries,
+                    selected = font,
+                    valueLabel = { it.label },
+                    optionLabel = { it.label },
+                    expanded = fontExpanded,
+                    position = CardPosition.MIDDLE,
+                    onToggleExpand = { fontExpanded = !fontExpanded },
+                    onSelect = { chosen ->
+                        onSelectFont(chosen)
+                        fontExpanded = false
+                    },
+                )
                 SettingsSwitchRow(
                     icon = Icons.Rounded.BlurOn,
                     title = "Edge blur",

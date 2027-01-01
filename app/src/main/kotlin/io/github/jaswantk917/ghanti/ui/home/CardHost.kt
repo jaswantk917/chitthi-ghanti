@@ -49,7 +49,7 @@ fun CardFromState(contactId: Long, state: HomeState, actions: ContactCardActions
     val pictures by prefs.pictures.collectAsState()
     val hasRecorder = remember { Recorder.installed(context) }
     if (!state.loaded) {
-        GhantiTheme(settings.palette, settings.amoled, settings.darkMode) { CardLoadingOverlay(onDismiss = onDismiss) }
+        GhantiTheme(settings.palette, settings.amoled, settings.darkMode, settings.font) { CardLoadingOverlay(onDismiss = onDismiss) }
         return
     }
     val contact = state.contacts.firstOrNull { it.id == contactId }
@@ -57,7 +57,7 @@ fun CardFromState(contactId: Long, state: HomeState, actions: ContactCardActions
         LaunchedEffect(contactId) { actions.openInContacts(contactId) }
         return
     }
-    GhantiTheme(settings.palette, settings.amoled, settings.darkMode) {
+    GhantiTheme(settings.palette, settings.amoled, settings.darkMode, settings.font) {
         CompositionLocalProvider(LocalBlur provides settings.blur) {
             ContactCard(
                 contact, usual[contact.id], state.recents, whatsAppNumbers,
