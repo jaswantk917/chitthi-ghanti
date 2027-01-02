@@ -81,8 +81,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+import io.github.jaswantk917.chitthi.model.SearchTag
+import io.github.jaswantk917.chitthi.ui.inbox.blockSender
+import io.github.jaswantk917.chitthi.ui.inbox.senderBlockLabel
+
 sealed interface Route {
-    data class Thread(val key: String, val fallback: SenderInfo? = null, val text: String = "") : Route
+    data class Thread(
+        val key: String,
+        val fallback: SenderInfo? = null,
+        val text: String = "",
+        val targetMessageKey: String? = null,
+    ) : Route
     data object Search : Route
     data class NewChat(val text: String = "") : Route
 }
@@ -104,6 +113,17 @@ class MainActivity : ComponentActivity() {
     /** a saved person's card, over the chat: the same card Ghanti shows */
     private var cardFor by mutableStateOf<Long?>(null)
     private var cardToken by mutableLongStateOf(0L)
+    private var pendingStar: Pair<Long, Boolean>? = null
+    private val writeContactsPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val req = pendingStar
+        pendingStar = null
+        if (req == null) return@registerForActivityResult
+        if (granted) {
+            cardActions.setStarred(req.first, req.second)
+        } else {
+            Toast.makeText(this, "Allow contacts access to edit favourites", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -201,8 +221,15 @@ class MainActivity : ComponentActivity() {
     }
 
     /** the card's taps, from Chitthi: Text goes to their chat here, not out to another app */
-    private val cardActions by lazy {
-        object : CardActions(this, onLeave = { cardFor = null }) {
+    private val cardActions: CardActions by lazy {
+        object : CardActions(
+            this,
+            onLeave = { cardFor = null },
+            onNeedWriteContacts = { id, starred ->
+                pendingStar = id to starred
+                writeContactsPerm.launch(Manifest.permission.WRITE_CONTACTS)
+            },
+        ) {
             override fun message(number: String) {
                 cardFor = null
                 val target = app.inbox.senderForNumber(number)
@@ -313,6 +340,8 @@ class MainActivity : ComponentActivity() {
         val inboxActions = remember {
             object : InboxActions {
                 override fun open(conversation: Conversation) = openThread(Route.Thread(conversation.senderKey, conversation.sender))
+                override fun openMessage(sender: SenderInfo, messageKey: String?) =
+                    openThread(Route.Thread(sender.key, sender, targetMessageKey = messageKey))
                 override fun contact(conversation: Conversation) = showContact(conversation.sender)
                 override fun newChat() {
                     val c = currentColors.value
@@ -359,6 +388,9 @@ class MainActivity : ComponentActivity() {
                 override fun makeDefault() = askForRole()
                 override fun markRead(conversation: Conversation) {
                     scope.launch { inbox.markRead(conversation.senderKey); Notifier.cancel(context, conversation.senderKey) }
+                }
+                override fun markUnread(conversation: Conversation) {
+                    scope.launch { inbox.markUnread(conversation.senderKey) }
                 }
                 override fun markAllRead(category: Category) { scope.launch { inbox.markAllRead(category) } }
                 override fun setPinned(conversation: Conversation, pinned: Boolean) { scope.launch { inbox.setPinned(conversation.senderKey, pinned) } }
@@ -444,8 +476,8 @@ class MainActivity : ComponentActivity() {
                                 onDismiss = { activeOverlay = null },
                             )
                             ChitthiOverlay.Search -> SearchScreen(
-                                search = inbox::search,
-                                onOpen = { sender -> openThread(Route.Thread(sender.key, sender)) },
+                                search = { q, tag -> inbox.search(q, tag) },
+                                onOpen = { sender, msgKey -> openThread(Route.Thread(sender.key, sender, targetMessageKey = msgKey)) },
                                 onBack = { activeOverlay = null },
                             )
                             is ChitthiOverlay.NewChat -> NewChatScreen(
@@ -462,22 +494,24 @@ class MainActivity : ComponentActivity() {
                 )
             },
             childContent = {
-                lastThread?.let { ThreadRoute(it, state.version, inbox) }
+                lastThread?.let { ThreadRoute(it, state.version, inbox, active = activeThread != null) }
             },
         )
     }
 
     @Composable
-    private fun ThreadRoute(route: Route.Thread, version: Int, inbox: Inbox) {
+    private fun ThreadRoute(route: Route.Thread, version: Int, inbox: Inbox, active: Boolean) {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
+        val haptics = rememberHaptics()
         var sheet by remember { mutableStateOf(false) }
         val sender = remember(version, route.key) {
             inbox.sender(route.key) ?: route.fallback
                 ?: route.key.takeIf { it.startsWith("p:") || it.startsWith("c:") }?.let { inbox.senderForNumber(it.substring(2)) }
         }
         val messages = remember(version, route.key) { inbox.messagesOf(route.key) }
-        LaunchedEffect(version, route.key) {
+        LaunchedEffect(active, version, route.key) {
+            if (!active) return@LaunchedEffect
             Notifier.cancel(context, route.key)
             if (inbox.hasUnread(route.key)) inbox.markRead(route.key)
         }
@@ -498,8 +532,9 @@ class MainActivity : ComponentActivity() {
         val actions = remember(sender) {
             object : ThreadActions {
                 override fun back() = pop()
-                override fun send(text: String) {
-                    scope.launch(Dispatchers.IO) { SmsSender.send(context, sender.replyAddresses, text) }
+                override fun send(text: String) = send(text, null)
+                override fun send(text: String, subId: Int?) {
+                    scope.launch(Dispatchers.IO) { SmsSender.send(context, sender.replyAddresses, text, subId) }
                 }
                 override fun retry(message: Message) {
                     scope.launch(Dispatchers.IO) {
@@ -523,8 +558,9 @@ class MainActivity : ComponentActivity() {
                     if (!personal || !app.prefs.settings.value.useNano || !inbox.nano.isReady()) return emptyList()
                     return inbox.nano.smartReplies(chat)
                 }
-                override fun schedule(text: String, at: Long) {
-                    scope.launch(Dispatchers.IO) { Scheduler.schedule(context, sender.key, sender.replyAddresses, text, at) }
+                override fun schedule(text: String, at: Long) = schedule(text, at, null)
+                override fun schedule(text: String, at: Long, subId: Int?) {
+                    scope.launch(Dispatchers.IO) { Scheduler.schedule(context, sender.key, sender.replyAddresses, text, at, subId) }
                 }
                 override fun sendNow(item: Scheduled) {
                     scope.launch(Dispatchers.IO) { Scheduler.sendNow(context, item) }
@@ -539,7 +575,13 @@ class MainActivity : ComponentActivity() {
         }
         val sendLaterHintSeen by app.prefs.hintSendLaterSeen.collectAsState()
         ThreadScreen(
-            sender, messages, scheduled, inbox::verdict, route.text, actions,
+            sender = sender,
+            messages = messages,
+            scheduled = scheduled,
+            verdict = inbox::verdict,
+            initialText = route.text,
+            actions = actions,
+            targetMessageKey = route.targetMessageKey,
             showSendLaterHint = !sendLaterHintSeen,
             onSendLaterUsed = app.prefs::markSendLaterHintSeen,
         )
@@ -553,9 +595,38 @@ class MainActivity : ComponentActivity() {
                 onDismiss = { sheet = false },
                 onPin = { scope.launch { inbox.setPinned(sender.key, !inbox.isPinned(sender.key)) } },
                 onMarkRead = {},
+                onMarkUnread = if (inbox.hasIncoming(sender.key)) {
+                    {
+                        pop()
+                        scope.launch { inbox.markUnread(sender.key) }
+                    }
+                } else null,
                 onMove = { scope.launch { inbox.moveTo(sender.key, it) } },
                 merge = app.prefs.settings.value.mergePersonal,
-                onDelete = { scope.launch { if (inbox.deleteSender(sender.key)) pop() } },
+                blockLabel = senderBlockLabel(sender),
+                onBlock = {
+                    scope.launch {
+                        val done = blockSender(context, sender)
+                        if (done) {
+                            haptics.play(Haptic.ToggleOn)
+                            Toast.makeText(context, "Blocked. Nothing new from them will reach you", Toast.LENGTH_SHORT).show()
+                        } else {
+                            haptics.play(Haptic.Error)
+                            Toast.makeText(context, "Make Chitthi your SMS app to block numbers", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                onDelete = {
+                    scope.launch {
+                        if (inbox.deleteSender(sender.key)) {
+                            haptics.play(Haptic.Delete)
+                            pop()
+                        } else {
+                            haptics.play(Haptic.Error)
+                            Toast.makeText(context, "Make Chitthi your SMS app to delete", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
             )
         }
     }

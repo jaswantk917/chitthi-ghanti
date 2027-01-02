@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -135,6 +136,8 @@ internal fun GhantiDock(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
+        val isAmoled = MaterialTheme.colorScheme.surface == Color.Black
+        val rimColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isAmoled) 0.45f else 0.28f)
         // `weight(1f, fill = false)` ensures the unweighted Keypad FAB is always measured first at
         // its full square size (never squished on narrow phones or large font scales) while keeping
         // natural wrap-content centering when space permits.
@@ -154,7 +157,8 @@ internal fun GhantiDock(
             modifier = Modifier
                 .weight(1f, fill = false)
                 .selectableGroup()
-                .height(pillHeight),
+                .height(pillHeight)
+                .then(if (dark) Modifier.border(1.dp, rimColor, RoundedCornerShape(percent = 50)) else Modifier),
         ) {
             GhantiTab.entries.forEachIndexed { index, tab ->
                 GhantiDockItem(
@@ -177,7 +181,8 @@ internal fun GhantiDock(
             shape = RoundedCornerShape(fabCorner),
             modifier = Modifier
                 .size(fabSize)
-                .pressScale(fabPress, 0.94f),
+                .pressScale(fabPress, 0.94f)
+                .then(if (isAmoled) Modifier.border(1.dp, rimColor, RoundedCornerShape(fabCorner)) else Modifier),
         ) {
             Icon(
                 imageVector = Icons.Rounded.Dialpad,

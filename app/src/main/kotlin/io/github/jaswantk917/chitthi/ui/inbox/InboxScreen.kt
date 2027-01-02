@@ -21,6 +21,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +64,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
@@ -74,6 +76,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
@@ -121,6 +124,7 @@ import io.github.jaswantk917.chitthi.data.FreshOtp
 import io.github.jaswantk917.chitthi.data.InboxState
 import io.github.jaswantk917.chitthi.model.Category
 import io.github.jaswantk917.chitthi.model.Conversation
+import io.github.jaswantk917.chitthi.model.SenderInfo
 import io.github.jaswantk917.chitthi.notify.Clipboard
 import io.github.jaswantk917.chitthi.ui.components.Avatar
 import io.github.jaswantk917.chitthi.ui.components.TagRow
@@ -133,16 +137,12 @@ import io.github.jaswantk917.chitthi.ui.util.shortTime
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import io.github.jaswantk917.block.Applies
-import io.github.jaswantk917.block.RuleKind
-import io.github.jaswantk917.block.SystemBlocks
-import io.github.jaswantk917.chitthi.ChitthiApp
 
 interface InboxActions {
     fun open(conversation: Conversation)
+    /** opens a sender's thread directly, optionally jumping to [messageKey] (e.g. from OTP banner) */
+    fun openMessage(sender: SenderInfo, messageKey: String? = null) {}
     /** a person's face: their contact, or saving the number as one */
     fun contact(conversation: Conversation)
     fun newChat()
@@ -150,6 +150,7 @@ interface InboxActions {
     fun settings()
     fun makeDefault()
     fun markRead(conversation: Conversation)
+    fun markUnread(conversation: Conversation) {}
     fun markAllRead(category: Category)
     fun setPinned(conversation: Conversation, pinned: Boolean)
     fun moveTo(conversation: Conversation, category: Category)
@@ -229,6 +230,7 @@ fun InboxScreen(
         }
     }
     var menuFor by remember { mutableStateOf<Conversation?>(null) }
+    var dismissedOtpKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(pager) {
         snapshotFlow { pager.currentPage }.distinctUntilChanged().drop(1).collect { haptics.play(Haptic.Segment) }
@@ -284,7 +286,8 @@ fun InboxScreen(
                 CategoryPage(
                     category = category,
                     conversations = InboxTabs.of(state.conversations, category, merge),
-                    freshOtp = state.freshOtp.takeIf { category == Category.Important },
+                    freshOtp = state.freshOtp?.takeIf { (page == 0 || category == Category.Important) && it.message.key != dismissedOtpKey },
+                    onDismissOtp = { dismissedOtpKey = it },
                     showDefaultBanner = !state.isDefault && page == 0,
                     listState = listStates.getOrElse(page) { listStates.first() },
                     contentPadding = PaddingValues(start = safeStart, end = safeEnd, top = headerHeight + 4.dp, bottom = navBottom + 112.dp),
@@ -521,6 +524,7 @@ private fun CategoryPage(
     category: Category,
     conversations: List<Conversation>,
     freshOtp: FreshOtp?,
+    onDismissOtp: (String) -> Unit,
     showDefaultBanner: Boolean,
     listState: LazyListState,
     contentPadding: PaddingValues,
@@ -531,7 +535,12 @@ private fun CategoryPage(
     LazyColumn(state = listState, contentPadding = contentPadding, modifier = Modifier.fillMaxSize()) {
         if (freshOtp != null) {
             item(key = "otp-${freshOtp.message.key}") {
-                OtpHero(freshOtp, Modifier.animateItem().padding(horizontal = 16.dp, vertical = 6.dp))
+                OtpHero(
+                    otp = freshOtp,
+                    onOpen = { actions.openMessage(freshOtp.sender, freshOtp.message.key) },
+                    onDismiss = { onDismissOtp(freshOtp.message.key) },
+                    modifier = Modifier.animateItem().padding(horizontal = 16.dp, vertical = 6.dp),
+                )
             }
         }
         if (showDefaultBanner) {
@@ -573,6 +582,7 @@ private fun ConversationRow(
             .fillMaxWidth()
             .background(scheme.surface)
             .combinedClickable(
+                hapticFeedbackEnabled = false,
                 onClick = onClick,
                 onLongClick = onLongPress,
             )
@@ -661,7 +671,12 @@ private fun ConversationRow(
 }
 
 @Composable
-private fun OtpHero(otp: FreshOtp, modifier: Modifier = Modifier) {
+private fun OtpHero(
+    otp: FreshOtp,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val haptics = rememberHaptics()
     var copied by remember(otp.code) { mutableStateOf(false) }
@@ -678,7 +693,8 @@ private fun OtpHero(otp: FreshOtp, modifier: Modifier = Modifier) {
             .graphicsLayer { scaleX = scale; scaleY = scale; alpha = scale.coerceIn(0f, 1f) }
             .clip(RoundedCornerShape(32.dp))
             .background(scheme.tertiaryContainer)
-            .padding(20.dp),
+            .clickable { haptics.play(Haptic.Tap); onOpen() }
+            .padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Avatar(otp.sender, size = 32.dp)
@@ -689,10 +705,25 @@ private fun OtpHero(otp: FreshOtp, modifier: Modifier = Modifier) {
                 color = scheme.onTertiaryContainer,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
+            IconButton(
+                onClick = { haptics.play(Haptic.Tap); onDismiss() },
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.Close,
+                    "Dismiss code",
+                    tint = scheme.onTertiaryContainer.copy(alpha = 0.72f),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier.padding(end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 otp.code.chunked(if (otp.code.length > 4) 3 else 2).joinToString(" "),
                 style = MaterialTheme.typography.displayMediumEmphasized,
@@ -794,6 +825,7 @@ private fun ConversationSheet(
         onDismiss = onDismiss,
         onPin = { actions.setPinned(conversation, !conversation.pinned) },
         onMarkRead = { actions.markRead(conversation) },
+        onMarkUnread = { actions.markUnread(conversation) },
         onMove = { actions.moveTo(conversation, it) },
         merge = merge,
         onDelete = {
@@ -806,23 +838,10 @@ private fun ConversationSheet(
                 }
             }
         },
-        blockLabel = when (conversation.sender.key.take(2)) {
-            "p:", "c:" -> "Block this number"
-            "h:" -> "Block this sender"
-            else -> null
-        },
+        blockLabel = senderBlockLabel(conversation.sender),
         onBlock = {
             scope.launch {
-                val sender = conversation.sender
-                val header = sender.key.removePrefix("h:")
-                val number = sender.replyAddresses.firstOrNull()
-                val done = if (sender.key.startsWith("h:")) {
-                    // every carrier prefix and route of this company, e.g. AX-AMAZON-S and JD-AMAZON-P
-                    ChitthiApp.instance.blocks.add(RuleKind.SenderId, "*-$header*", Applies.Sms)
-                    true
-                } else {
-                    number != null && withContext(Dispatchers.IO) { SystemBlocks.block(context, number) }
-                }
+                val done = blockSender(context, conversation.sender)
                 if (done) {
                     haptics.play(Haptic.ToggleOn)
                     snackbar.showSnackbar("Blocked. Nothing new from them will reach you")

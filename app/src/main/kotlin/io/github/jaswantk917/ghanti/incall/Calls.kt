@@ -325,7 +325,7 @@ object Calls {
         call.postDialContinue(send)
         publish()
     }
-    fun chooseSim(call: Call, sim: PhoneAccountHandle) = call.phoneAccountSelected(sim, false)
+    fun chooseSim(call: Call, sim: PhoneAccountHandle, setDefault: Boolean = false) = call.phoneAccountSelected(sim, setDefault)
 
     private fun numberOf(call: Call) = call.details.handle?.schemeSpecificPart.orEmpty()
 

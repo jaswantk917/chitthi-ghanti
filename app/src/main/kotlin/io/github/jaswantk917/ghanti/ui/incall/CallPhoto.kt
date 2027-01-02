@@ -82,7 +82,7 @@ object PhotoColors {
      * Every role is a tone of the photo's hue, so text and buttons keep their contrast whatever the
      * photo: tone is lightness, and the pairs sit far apart (12 on 91, 98 on 34; 92 on 8, 18 on 82).
      */
-    fun scheme(seed: Seed, dark: Boolean): ColorScheme {
+    fun scheme(seed: Seed, dark: Boolean, amoled: Boolean = false): ColorScheme {
         val h = seed.hue
         val c = seed.chroma
         val grey = c < MIN_CHROMA
@@ -97,7 +97,7 @@ object PhotoColors {
         return if (dark) {
             val night = page * 0.6f
             val nightPill = pill * 0.6f
-            darkColorScheme(
+            val base = darkColorScheme(
                 primary = of(accent, 82), onPrimary = of(accent, 18), primaryContainer = of(accent, 30), onPrimaryContainer = of(accent, 90),
                 inversePrimary = of(accent, 40),
                 secondary = of(pill, 80), onSecondary = of(pill, 20), secondaryContainer = of(pill, 30), onSecondaryContainer = of(pill, 90),
@@ -111,20 +111,33 @@ object PhotoColors {
                 surfaceContainerLowest = of(night, 4), surfaceContainerLow = of(night, 11), surfaceContainer = of(night, 13),
                 surfaceContainerHigh = of(nightPill, 20), surfaceContainerHighest = of(nightPill, 25),
             )
+            if (amoled) {
+                base.copy(
+                    background = Color.Black,
+                    surface = Color.Black,
+                    surfaceDim = Color.Black,
+                    surfaceContainerLowest = Color.Black,
+                    surfaceContainerLow = of(night, 6),
+                    surfaceContainer = of(night, 10),
+                    surfaceContainerHigh = of(night, 14),
+                    surfaceContainerHighest = of(nightPill, 19),
+                    scrim = Color.Black,
+                )
+            } else base
         } else {
             lightColorScheme(
                 primary = of(accent, 34), onPrimary = of(accent * 0.3f, 98), primaryContainer = of(accent, 82), onPrimaryContainer = of(accent, 14),
                 inversePrimary = of(accent, 80),
-                secondary = of(pill, 40), onSecondary = of(pill, 100), secondaryContainer = of(pill, 84), onSecondaryContainer = of(pill, 14),
+                secondary = of(pill, 40), onSecondary = of(pill, 100), secondaryContainer = of(pill, 78), onSecondaryContainer = of(pill, 14),
                 tertiary = of(third, 40, turn), onTertiary = of(third, 100, turn), tertiaryContainer = of(third, 90, turn), onTertiaryContainer = of(third, 10, turn),
-                background = of(page, 91), onBackground = of(ink, 12),
-                surface = of(page, 91), onSurface = of(ink, 12),
-                surfaceVariant = of(pill, 84), onSurfaceVariant = of(ink, 32),
+                background = of(page, 92), onBackground = of(ink, 12),
+                surface = of(page, 92), onSurface = of(ink, 12),
+                surfaceVariant = of(page, 85), onSurfaceVariant = of(ink, 32),
                 surfaceTint = of(accent, 34), inverseSurface = of(ink, 20), inverseOnSurface = of(ink, 94),
-                outline = of(pill, 48), outlineVariant = of(pill, 76),
+                outline = of(pill, 48), outlineVariant = of(page, 76),
                 surfaceBright = of(page, 96), surfaceDim = of(page, 84),
-                surfaceContainerLowest = of(page, 98), surfaceContainerLow = of(page, 93), surfaceContainer = of(page, 89),
-                surfaceContainerHigh = of(pill, 84), surfaceContainerHighest = of(pill, 80),
+                surfaceContainerLowest = of(page, 98), surfaceContainerLow = of(page, 94), surfaceContainer = of(page, 90),
+                surfaceContainerHigh = of(page, 86), surfaceContainerHighest = of(page, 82),
             )
         }
     }
@@ -193,7 +206,7 @@ fun PhotoTheme(seed: PhotoColors.Seed, content: @Composable () -> Unit) {
     val dark = with(io.github.jaswantk917.sheet.LocalDarkTheme) { current }
     val amoled = if (inspecting) false else GhantiApp.instance.prefs.settings.collectAsState().value.amoled
     val scheme = remember(seed, dark, amoled) {
-        PhotoColors.scheme(seed, dark).let { if (dark && amoled) it.copy(surface = Color.Black, background = Color.Black) else it }
+        PhotoColors.scheme(seed, dark, amoled = dark && amoled)
     }
     MaterialTheme(colorScheme = scheme, motionScheme = MaterialTheme.motionScheme, shapes = MaterialTheme.shapes, typography = MaterialTheme.typography) {
         // as GhantiTheme does: bare text takes the page's own ink, not the app's

@@ -186,6 +186,14 @@ object SmsStore {
         context.contentResolver.update(Mms.CONTENT_URI, values, inThreads, null)
     }
 
+    fun markUnread(context: Context, message: Message): Boolean {
+        if (!isDefault(context)) return false
+        val uri = if (message.isMms) Uri.withAppendedPath(Mms.CONTENT_URI, message.id.toString())
+        else Uri.withAppendedPath(Sms.CONTENT_URI, message.id.toString())
+        val values = ContentValues().apply { put(Sms.READ, 0); put(Sms.SEEN, 0) }
+        return context.contentResolver.update(uri, values, null, null) > 0
+    }
+
     fun delete(context: Context, messages: Collection<Message>): Boolean {
         if (!isDefault(context)) return false
         messages.forEach {

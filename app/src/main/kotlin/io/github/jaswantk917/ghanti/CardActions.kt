@@ -13,16 +13,26 @@ import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
+import io.github.jaswantk917.ghanti.data.Contacts
 import io.github.jaswantk917.ghanti.data.IgnoreRule
+import io.github.jaswantk917.ghanti.data.Recents
 import io.github.jaswantk917.ghanti.data.RecordRule
 import io.github.jaswantk917.ghanti.data.WhatsApp
 import io.github.jaswantk917.ghanti.ui.home.ContactCardActions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * What a contact card does when it's shown away from Ghanti's own screen (in Chitthi): the same as there, with
  * [onLeave] closing the card whenever a tap takes you somewhere else.
  */
-open class CardActions(private val activity: ComponentActivity, private val onLeave: () -> Unit) : ContactCardActions {
+open class CardActions(
+    private val activity: ComponentActivity,
+    private val onLeave: () -> Unit,
+    private val onNeedWriteContacts: ((Long, Boolean) -> Unit)? = null,
+) : ContactCardActions {
     private val prefs get() = GhantiApp.instance.prefs
 
     override fun phoneCall(number: String) {
@@ -58,4 +68,20 @@ open class CardActions(private val activity: ComponentActivity, private val onLe
     override fun setIgnoreRule(numbers: List<String>, rule: IgnoreRule?) = prefs.setIgnoreRule(numbers, rule)
     override fun hideFace(number: String, hidden: Boolean) = prefs.setFaceHidden(number, hidden)
     override fun setPicture(contactId: Long, key: String?) = prefs.setPicture(contactId, key)
+    override fun setStarred(contactId: Long, starred: Boolean) {
+        if (activity.checkSelfPermission(Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+            activity.lifecycleScope.launch {
+                val ok = withContext(Dispatchers.IO) { Contacts.setStarred(activity, contactId, starred) }
+                if (!ok) Toast.makeText(activity, "Couldn't update favourites", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            onNeedWriteContacts?.invoke(contactId, starred)
+                ?: Toast.makeText(activity, "Allow contacts access to edit favourites", Toast.LENGTH_SHORT).show()
+        }
+    }
+    override fun deleteCall(callId: Long) {
+        if (activity.checkSelfPermission(Manifest.permission.WRITE_CALL_LOG) == PackageManager.PERMISSION_GRANTED) {
+            activity.lifecycleScope.launch(Dispatchers.IO) { runCatching { Recents.delete(activity, listOf(callId)) } }
+        }
+    }
 }

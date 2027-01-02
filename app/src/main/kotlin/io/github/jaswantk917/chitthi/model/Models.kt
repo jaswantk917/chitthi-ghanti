@@ -72,5 +72,21 @@ data class Conversation(
     val pinned: Boolean,
 )
 
+enum class SearchTag(val label: String) {
+    All("All"),
+    Otp("OTPs"),
+    Money("Money"),
+    Delivery("Deliveries"),
+    Travel("Travel"),
+    Links("Links"),
+}
+
 /** a message waiting for its time; [at] is millis */
-data class Scheduled(val id: Long, val senderKey: String, val addresses: List<String>, val body: String, val at: Long)
+data class Scheduled(
+    val id: Long,
+    val senderKey: String,
+    val addresses: List<String>,
+    val body: String,
+    val at: Long,
+    val subId: Int? = null,
+)

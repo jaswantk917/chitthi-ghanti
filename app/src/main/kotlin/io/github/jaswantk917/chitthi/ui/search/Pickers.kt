@@ -4,6 +4,7 @@ import io.github.jaswantk917.chitthi.ui.components.pressMorph
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,14 +25,19 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -61,6 +67,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.jaswantk917.chitthi.data.Contact
 import io.github.jaswantk917.chitthi.model.Message
+import io.github.jaswantk917.chitthi.model.SearchTag
 import io.github.jaswantk917.chitthi.model.SenderInfo
 import io.github.jaswantk917.chitthi.ui.components.Avatar
 import io.github.jaswantk917.chitthi.ui.util.Haptic
@@ -68,7 +75,9 @@ import io.github.jaswantk917.chitthi.ui.util.arrive
 import io.github.jaswantk917.chitthi.ui.util.pressScale
 import io.github.jaswantk917.chitthi.ui.util.rememberHaptics
 import io.github.jaswantk917.chitthi.ui.util.shortTime
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @Composable
 private fun SearchBar(query: String, onQuery: (String) -> Unit, placeholder: String, onBack: () -> Unit, keyboard: KeyboardType = KeyboardType.Text) {
@@ -105,6 +114,13 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, placeholder: Str
             singleLine = true,
             shape = RoundedCornerShape(28.dp),
             keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+            trailingIcon = if (query.isNotEmpty()) {
+                {
+                    IconButton(onClick = { haptics.play(Haptic.Tap); onQuery("") }) {
+                        Icon(Icons.Rounded.Close, "Clear search", modifier = Modifier.size(18.dp))
+                    }
+                }
+            } else null,
             colors = TextFieldDefaults.colors(
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent,
@@ -157,33 +173,66 @@ private fun highlight(text: String, query: String): AnnotatedString {
 }
 
 @Composable
-fun SearchScreen(search: (String) -> List<Pair<Message, SenderInfo>>, onOpen: (SenderInfo) -> Unit, onBack: () -> Unit) {
+fun SearchScreen(
+    search: (String, SearchTag) -> List<Pair<Message, SenderInfo>>,
+    onOpen: (SenderInfo, String) -> Unit,
+    onBack: () -> Unit,
+) {
+    val haptics = rememberHaptics()
     var query by rememberSaveable { mutableStateOf("") }
+    var activeTag by rememberSaveable { mutableStateOf(SearchTag.All) }
     var results by remember { mutableStateOf(emptyList<Pair<Message, SenderInfo>>()) }
-    LaunchedEffect(query) {
-        delay(150)
-        results = search(query.trim())
+    LaunchedEffect(query, activeTag) {
+        if (query.isNotBlank()) delay(150)
+        results = withContext(Dispatchers.IO) { search(query.trim(), activeTag) }
     }
     val seen = remember(results) { HashSet<Any>() }
+    val filterTags = remember { SearchTag.entries.filter { it != SearchTag.All } }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        SearchBar(query, { query = it }, "Search messages", onBack)
+        SearchBar(query, { query = it }, "Search messages or numbers", onBack)
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+        ) {
+            items(filterTags, key = { it.name }) { tag ->
+                val selected = activeTag == tag
+                FilterChip(
+                    selected = selected,
+                    onClick = {
+                        haptics.play(Haptic.Segment)
+                        activeTag = if (selected) SearchTag.All else tag
+                    },
+                    label = { Text(tag.label, style = MaterialTheme.typography.labelLarge) },
+                    shape = CircleShape,
+                )
+            }
+        }
         LazyColumn(
-            contentPadding = PaddingValues(bottom = 24.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
         ) {
-            if (query.isNotBlank() && results.isEmpty()) {
-                item { Hint("Nothing matches “$query”") }
+            if ((query.isNotBlank() || activeTag != SearchTag.All) && results.isEmpty()) {
+                val empty = when {
+                    query.isNotBlank() && activeTag != SearchTag.All -> "No ${activeTag.label.lowercase()} matching “$query”"
+                    query.isNotBlank() -> "Nothing matches “$query”"
+                    else -> "No ${activeTag.label.lowercase()} messages yet"
+                }
+                item { Hint(empty) }
             }
             items(results, key = { it.first.key }) { (message, sender) ->
+                val trimmed = query.trim()
                 PickRow(
                     sender = sender,
-                    title = AnnotatedString(sender.title),
-                    line = highlight(message.body, query.trim()),
+                    title = highlight(sender.title, trimmed),
+                    line = highlight(message.body.ifBlank { if (message.hasImage) "Picture" else "Message" }, trimmed),
                     trailing = shortTime(message.date),
-                    onClick = { onOpen(sender) },
+                    onClick = { onOpen(sender, message.key) },
                     modifier = Modifier.animateItem().arrive(message.key, results.indexOfFirst { it.first.key == message.key }, seen),
                 )
             }

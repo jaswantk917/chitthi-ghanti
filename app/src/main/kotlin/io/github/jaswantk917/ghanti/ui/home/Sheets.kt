@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeliveryDining
 import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.LocalTaxi
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Portrait
@@ -250,7 +251,7 @@ private fun CallsSection(
 ) {
     val needsPhone = !setup.isPhoneApp
     val needsScreeningRole = setup.isPhoneApp && !setup.screensCalls
-    val total = (if (needsPhone) 1 else 0) + (if (needsScreeningRole) 1 else 0) + 3 + (if (hasRecorder) 1 else 0)
+    val total = (if (needsPhone) 1 else 0) + (if (needsScreeningRole) 1 else 0) + 4 + (if (hasRecorder) 1 else 0)
     var cursor = 0
 
     SettingsSectionLabel("Calls")
@@ -313,6 +314,15 @@ private fun CallsSection(
             checked = settings.hideOldDeliveries,
             position = cardPosition(cursor++, total),
             onChange = { on -> onChange { it.copy(hideOldDeliveries = on) } },
+        )
+
+        SettingsSwitchRow(
+            icon = Icons.Rounded.Forum,
+            title = "WhatsApp mode",
+            subtitle = "Call via WhatsApp first, fall back to phone",
+            checked = settings.whatsAppMode,
+            position = cardPosition(cursor++, total),
+            onChange = { on -> onChange { it.copy(whatsAppMode = on) } },
         )
 
         if (hasRecorder) {

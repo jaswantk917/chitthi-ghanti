@@ -118,6 +118,8 @@ class MainActivity : ComponentActivity() {
     private var keypad by mutableStateOf<String?>(null)
     private var setup by mutableStateOf(Setup(isPhoneApp = false, screensCalls = false, readsNotifications = false, silencing = true))
     private var pendingCall: String? = null
+    private var pendingCallAccount: android.telecom.PhoneAccountHandle? = null
+    private var pendingStar: Pair<Long, Boolean>? = null
     /** null: closed; otherwise what *#06# found */
     private var imeis by mutableStateOf<List<String>?>(null)
     /** a number being saved: Tring asks whether it's a new contact or goes to someone you have */
@@ -229,7 +231,23 @@ class MainActivity : ComponentActivity() {
         val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             permTick++
             if (setup.isPhoneApp) home.start()
-            pendingCall?.let { number -> pendingCall = null; if (canCall()) place(number) }
+            pendingCall?.let { number ->
+                val account = pendingCallAccount
+                pendingCall = null
+                pendingCallAccount = null
+                if (canCall()) place(number, account)
+            }
+            pendingStar?.let { (contactId, starred) ->
+                pendingStar = null
+                if (checkSelfPermission(Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+                    home.setStarred(contactId, starred) {
+                        Toast.makeText(this@MainActivity, "Couldn't update favourites", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    home.reload()
+                    Toast.makeText(this@MainActivity, "Allow contacts access to edit favourites", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
         val role = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             refreshSetup()
@@ -246,18 +264,43 @@ class MainActivity : ComponentActivity() {
         val actions = remember {
             object : HomeActions {
                 override fun call(number: String) {
-                    // someone you call on WhatsApp: a quick tap starts that, when WhatsApp can; else a phone call as always
-                    if (DeliveryRules.last10(number) in app.prefs.whatsAppNumbers.value && WhatsApp.open(this@MainActivity, WhatsApp.forNumber(this@MainActivity, number)?.voice)) return
+                    val waMode = app.prefs.settings.value.whatsAppMode
+                    // someone you call on WhatsApp (or global WhatsApp mode): resolve off main thread so taps never stall UI
+                    if (WhatsApp.shouldPreferCall(number, waMode, app.prefs.whatsAppNumbers.value)) {
+                        lifecycleScope.launch {
+                            val row = withContext(Dispatchers.IO) { WhatsApp.forNumber(this@MainActivity, number)?.voice }
+                            if (row == null || !WhatsApp.open(this@MainActivity, row)) {
+                                if (waMode) Toast.makeText(this@MainActivity, "Not on WhatsApp · calling by phone", Toast.LENGTH_SHORT).show()
+                                phoneCall(number)
+                            }
+                        }
+                        return
+                    }
                     phoneCall(number)
                 }
                 override fun phoneCall(number: String) {
                     if (canCall()) place(number) else {
                         pendingCall = number
+                        pendingCallAccount = null
+                        permissions.launch(arrayOf(Manifest.permission.CALL_PHONE))
+                    }
+                }
+                override fun callWithSim(number: String, handle: android.telecom.PhoneAccountHandle) {
+                    if (canCall()) place(number, handle) else {
+                        pendingCall = number
+                        pendingCallAccount = handle
                         permissions.launch(arrayOf(Manifest.permission.CALL_PHONE))
                     }
                 }
                 override fun message(number: String) {
                     startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")))
+                }
+                override fun openWhatsAppChat(number: String) {
+                    lifecycleScope.launch {
+                        val row = withContext(Dispatchers.IO) { WhatsApp.forNumber(this@MainActivity, number)?.chat }
+                        val opened = if (row != null) WhatsApp.open(this@MainActivity, row) else WhatsApp.openChat(this@MainActivity, number)
+                        if (!opened) Toast.makeText(this@MainActivity, "WhatsApp couldn't open it", Toast.LENGTH_SHORT).show()
+                    }
                 }
                 override fun block(number: String) {
                     lifecycleScope.launch {
@@ -283,13 +326,26 @@ class MainActivity : ComponentActivity() {
                 }
                 override fun setCallOnWhatsApp(numbers: List<String>, on: Boolean) = app.prefs.setCallOnWhatsApp(numbers, on)
                 override fun setPicture(contactId: Long, key: String?) = app.prefs.setPicture(contactId, key)
+                override fun setStarred(contactId: Long, starred: Boolean) {
+                    if (checkSelfPermission(Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+                        home.setStarred(contactId, starred) {
+                            Toast.makeText(this@MainActivity, "Couldn't update favourites", Toast.LENGTH_SHORT).show()
+                        }
+                    } else {
+                        pendingStar = contactId to starred
+                        permissions.launch(arrayOf(Manifest.permission.WRITE_CONTACTS))
+                    }
+                }
                 override fun setUsual(contactId: Long, number: String?) = app.prefs.setUsual(contactId, number)
                 override fun setRecordRule(numbers: List<String>, rule: RecordRule?) = app.prefs.setRecordRule(numbers, rule)
                 override fun setIgnoreRule(numbers: List<String>, rule: IgnoreRule?) = app.prefs.setIgnoreRule(numbers, rule)
                 override fun hideFace(number: String, hidden: Boolean) = app.prefs.setFaceHidden(number, hidden)
                 override fun saveMemo(number: String, at: Long, label: String?, note: String) = app.memos.save(number, at, label, note)
-                override fun delete(row: RecentRow) {
-                    lifecycleScope.launch(Dispatchers.IO) { runCatching { Recents.delete(this@MainActivity, row.group.entries.map { it.id }) } }
+                override fun delete(row: RecentRow) = deleteEntries(row.group.entries.map { it.id })
+                override fun deleteCall(callId: Long) = deleteEntries(listOf(callId))
+                override fun deleteEntries(ids: List<Long>) {
+                    if (ids.isEmpty()) return
+                    lifecycleScope.launch(Dispatchers.IO) { runCatching { Recents.delete(this@MainActivity, ids) } }
                 }
                 override fun keypad() { keypad = "" }
                 override fun settings() {
@@ -372,6 +428,7 @@ class MainActivity : ComponentActivity() {
                         hiddenFaces = hiddenFaces,
                         strangersRingUntil = strangersRing.until,
                         hideOldDeliveries = settings.hideOldDeliveries,
+                        whatsAppMode = settings.whatsAppMode,
                         now = clockNow,
                         modifier = rootModifier,
                         hideSettings = airborneRoute == GhantiSecondaryRoute.Settings,
@@ -439,10 +496,18 @@ class MainActivity : ComponentActivity() {
                 initial = initial,
                 contacts = state.contacts,
                 recents = state.recents,
-                // a number typed out is a phone call, even someone you usually call on WhatsApp
-                onCall = { number -> keypad = null; actions.phoneCall(number) },
+                // when WhatsApp mode is on, keypad calls prefer WhatsApp too (short/emergency codes still go via phone)
+                onCall = { number ->
+                    keypad = null
+                    if (settings.whatsAppMode) actions.call(number) else actions.phoneCall(number)
+                },
                 onSpecial = ::special,
                 onDismiss = { keypad = null },
+                sims = state.sims,
+                onCallWithSim = { number, handle -> keypad = null; actions.callWithSim(number, handle) },
+                onSave = { number -> keypad = null; actions.addContact(number) },
+                onMessage = { number -> keypad = null; actions.message(number) },
+                onWhatsApp = { number -> keypad = null; actions.openWhatsAppChat(number) },
             )
         }
         imeis?.let { found -> ImeiSheet(found, onCopy = actions::copy, onDismiss = { imeis = null }) }
@@ -488,9 +553,12 @@ class MainActivity : ComponentActivity() {
 
     private fun canCall() = checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
 
-    private fun place(number: String) {
+    private fun place(number: String, account: android.telecom.PhoneAccountHandle? = null) {
         try {
-            getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", number, null), Bundle())
+            val extras = Bundle().apply {
+                if (account != null) putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, account)
+            }
+            getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", number, null), extras)
         } catch (e: SecurityException) {
             Log.w(TAG, "can't place call", e)
         }
@@ -536,6 +604,7 @@ class MainActivity : ComponentActivity() {
             add(Manifest.permission.READ_CALL_LOG)
             add(Manifest.permission.WRITE_CALL_LOG)
             add(Manifest.permission.READ_CONTACTS)
+            add(Manifest.permission.WRITE_CONTACTS)
             add(Manifest.permission.READ_PHONE_STATE)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
         }

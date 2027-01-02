@@ -1,0 +1,4 @@
+• Redesigned Contact Card actions, in-app Add/Remove Favourites, and cleaner Light/AMOLED contrast.
+• Ghanti: opt-in WhatsApp mode in Settings, Recents search & single-call delete with Undo, Dual-SIM badges & picker, richer Keypad T9, and tap-to-paste.
+• Chitthi: Mark unread, offline tag/number search with jump highlight, Dual-SIM SMS switcher, multipart counter, and pinch-to-zoom MMS viewer.
+• Refreshed Tring Hub with Tring++ card and live Tap & Talk return banner.
