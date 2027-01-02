@@ -27,6 +27,8 @@ data class Settings(
     val callStyle: CallStyle = CallStyle.Photo,
     /** hide delivery and ride calls from default Recents once they're older than two hours */
     val hideOldDeliveries: Boolean = false,
+    /** prefer WhatsApp voice calls by default (falls back to cellular for non-WhatsApp or short/emergency numbers) */
+    val whatsAppMode: Boolean = false,
 )
 
 enum class CallStyle { Classic, Photo }
@@ -197,6 +199,7 @@ class Prefs(context: Context) {
         autoRecord = AutoRecord.entries.firstOrNull { it.name == prefs.getString("auto_record", null) } ?: AutoRecord.Off,
         callStyle = CallStyle.entries.firstOrNull { it.name == prefs.getString("call_style", null) } ?: CallStyle.Photo,
         hideOldDeliveries = prefs.getBoolean("hide_old_deliveries", false),
+        whatsAppMode = prefs.getBoolean("whatsapp_mode", false),
     )
 
     fun update(change: (Settings) -> Settings) {
@@ -214,6 +217,7 @@ class Prefs(context: Context) {
             .putString("auto_record", next.autoRecord.name)
             .putString("call_style", next.callStyle.name)
             .putBoolean("hide_old_deliveries", next.hideOldDeliveries)
+            .putBoolean("whatsapp_mode", next.whatsAppMode)
             .apply()
         state.value = next
     }

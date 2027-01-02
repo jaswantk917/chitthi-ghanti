@@ -86,7 +86,8 @@ object Suggestions {
         add(favourites.firstOrNull { it.key !in chosen })
         add(lately.firstOrNull { it.key !in chosen })
         (usuallyNow + favourites + lately).forEach(::add)
-        return chosen.values.toList().takeIf { it.size == MOST }.orEmpty()
+        val out = chosen.values.toList()
+        return if (out.size == MOST || out.any { it.birthday }) out else emptyList()
     }
 
     private fun daysAroundNow(person: Person, moment: ZonedDateTime, now: Long, zone: ZoneId) = person.talks

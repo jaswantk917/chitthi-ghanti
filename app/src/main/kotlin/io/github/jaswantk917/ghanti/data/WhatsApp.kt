@@ -61,6 +61,48 @@ object WhatsApp {
             .takeIf { it.chat != null || it.voice != null }
     }
 
+    /**
+     * Whether a quick-tap call to [number] should try WhatsApp voice first.
+     * Always returns false for USSD/MMI codes and short/emergency numbers (< 7 digits).
+     */
+    fun shouldPreferCall(number: String, whatsAppMode: Boolean, whatsAppNumbers: Set<String>): Boolean {
+        val trimmed = number.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("*") || trimmed.startsWith("#")) return false
+        val digits = trimmed.filter(Char::isDigit)
+        if (digits.length < 7) return false
+        return whatsAppMode || DeliveryRules.last10(trimmed) in whatsAppNumbers
+    }
+
+    /** Formats [number] as international digits for wa.me links (assumes India +91 for bare 10-digit numbers). */
+    fun waDigits(number: String, defaultCountryCode: String = "91"): String {
+        val trimmed = number.trim()
+        val hasPlus = trimmed.startsWith("+")
+        val digits = trimmed.filter(Char::isDigit)
+        if (digits.isEmpty()) return ""
+        return when {
+            hasPlus -> digits
+            digits.length == 11 && digits.startsWith("0") -> defaultCountryCode + digits.drop(1)
+            digits.length == 10 -> defaultCountryCode + digits
+            else -> digits
+        }
+    }
+
+    /** Opens a WhatsApp chat for [number] via synced contact row when present, falling back to a wa.me deep link. */
+    fun openChat(context: Context, number: String): Boolean {
+        forNumber(context, number)?.chat?.let { if (open(context, it)) return true }
+        val digits = waDigits(number)
+        if (digits.length < 7) return false
+        return try {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        }
+    }
+
     /** false when WhatsApp couldn't open it (gone since, or the row went stale) */
     fun open(context: Context, row: Row?): Boolean {
         row ?: return false

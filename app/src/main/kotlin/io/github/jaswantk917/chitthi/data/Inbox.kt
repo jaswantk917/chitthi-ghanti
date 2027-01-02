@@ -15,7 +15,9 @@ import io.github.jaswantk917.chitthi.classify.SenderId
 import io.github.jaswantk917.chitthi.model.Category
 import io.github.jaswantk917.chitthi.model.Conversation
 import io.github.jaswantk917.chitthi.model.Message
+import io.github.jaswantk917.chitthi.model.SearchTag
 import io.github.jaswantk917.chitthi.model.SenderInfo
+import io.github.jaswantk917.chitthi.model.Tag
 import io.github.jaswantk917.chitthi.model.Verdict
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -291,10 +293,11 @@ class Inbox(
 
     fun messagesOf(senderKey: String): List<Message> = messages.filter { senderKey(it) == senderKey }.asReversed()
 
-    fun search(query: String, limit: Int = SEARCH_LIMIT): List<Pair<Message, SenderInfo>> {
-        if (query.isBlank()) return emptyList()
+    fun search(query: String, tag: SearchTag = SearchTag.All, limit: Int = SEARCH_LIMIT): List<Pair<Message, SenderInfo>> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty() && tag == SearchTag.All) return emptyList()
         return messages.asSequence()
-            .filter { it.body.contains(query, ignoreCase = true) || senders[senderKey(it)]?.title?.contains(query, true) == true }
+            .filter { matchesSearch(it, senders[senderKey(it)], verdict(it), trimmed, tag) }
             .take(limit)
             .map { it to senders.getValue(senderKey(it)) }
             .toList()
@@ -309,6 +312,18 @@ class Inbox(
         store.putReadMark(senderKey, at)
         readMarks = readMarks + (senderKey to at)
         lock.withLock { rebuild() }
+    }
+
+    suspend fun markUnread(senderKey: String) = withContext(Dispatchers.IO) {
+        val latestIncoming = messages.firstOrNull { it.incoming && senderKey(it) == senderKey } ?: return@withContext
+        SmsStore.markUnread(app, latestIncoming)
+        val lowered = (latestIncoming.date - 1L).coerceAtLeast(0L)
+        store.putReadMark(senderKey, lowered)
+        readMarks = readMarks + (senderKey to lowered)
+        lock.withLock {
+            messages = messages.map { if (it.key == latestIncoming.key) it.copy(read = false) else it }
+            rebuild()
+        }
     }
 
     suspend fun markAllRead(category: Category) = withContext(Dispatchers.IO) {
@@ -341,6 +356,8 @@ class Inbox(
         val mark = readMarks[senderKey] ?: 0L
         return messages.any { it.incoming && !it.read && it.date > mark && senderKey(it) == senderKey }
     }
+
+    fun hasIncoming(senderKey: String): Boolean = messages.any { it.incoming && senderKey(it) == senderKey }
 
     fun isPinned(senderKey: String) = senderKey in pinned
 
@@ -387,6 +404,35 @@ class Inbox(
         private const val NANO_PER_VISIT = 40
         private const val NANO_REBUILD_EVERY = 5
         private const val UNSURE_PER_SENDER = 3
+
+        internal fun matchesSearch(
+            message: Message,
+            sender: SenderInfo?,
+            verdict: Verdict,
+            query: String,
+            tag: SearchTag,
+        ): Boolean {
+            val tagOk = when (tag) {
+                SearchTag.All -> true
+                SearchTag.Otp -> verdict.otp != null
+                SearchTag.Money -> verdict.tags.any { it is Tag.Debit || it is Tag.Credit || it is Tag.Bill }
+                SearchTag.Delivery -> verdict.tags.any { it is Tag.Delivery }
+                SearchTag.Travel -> verdict.tags.any { it is Tag.Travel }
+                SearchTag.Links -> Links.domains(message.body).isNotEmpty()
+            }
+            if (!tagOk) return false
+            val q = query.trim()
+            if (q.isEmpty()) return tag != SearchTag.All
+            if (message.body.contains(q, ignoreCase = true)) return true
+            if (sender?.title?.contains(q, ignoreCase = true) == true) return true
+            if (sender?.subtitle?.contains(q, ignoreCase = true) == true) return true
+            val digits = q.filter(Char::isDigit)
+            if (digits.length >= 3) {
+                if (message.address.filter(Char::isDigit).contains(digits)) return true
+                if (sender?.replyAddresses?.any { it.filter(Char::isDigit).contains(digits) } == true) return true
+            }
+            return false
+        }
 
         fun formatNumber(address: String): String =
             PhoneNumberUtils.formatNumber(address, "IN") ?: address

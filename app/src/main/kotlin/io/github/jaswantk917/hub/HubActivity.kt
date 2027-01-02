@@ -86,6 +86,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoCameraFront
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -98,9 +99,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -136,6 +139,7 @@ import io.github.jaswantk917.chitthi.ChitthiApp
 import io.github.jaswantk917.chitthi.R
 import io.github.jaswantk917.chitthi.data.FreshOtp
 import io.github.jaswantk917.chitthi.data.Settings as ChitthiSettings
+import io.github.jaswantk917.chitthi.notify.Clipboard
 import io.github.jaswantk917.chitthi.notify.Notifier
 import io.github.jaswantk917.chitthi.ui.components.pressMorph
 import io.github.jaswantk917.chitthi.ui.theme.ChitthiTheme
@@ -155,7 +159,10 @@ import io.github.jaswantk917.ghanti.data.Kind
 import io.github.jaswantk917.ghanti.data.LocalPictures
 import io.github.jaswantk917.ghanti.data.Settings as GhantiSettings
 import io.github.jaswantk917.ghanti.data.rememberPictures
+import io.github.jaswantk917.ghanti.incall.CallUi
+import io.github.jaswantk917.ghanti.incall.Calls
 import io.github.jaswantk917.ghanti.incall.Recorder
+import io.github.jaswantk917.ghanti.incall.ScreenHandoff
 import io.github.jaswantk917.ghanti.signals.DeliveryListener
 import io.github.jaswantk917.ghanti.signals.DeliveryRules
 import io.github.jaswantk917.ghanti.signals.Signal
@@ -197,6 +204,7 @@ class HubActivity : ComponentActivity() {
     private var hasPermissions by mutableStateOf(false)
     private var readsNotifications by mutableStateOf(false)
     private var showsOverLock by mutableStateOf(true)
+    private var hasRecorder by mutableStateOf(false)
     private var fallbackContacts by mutableStateOf<List<Contact>>(emptyList())
     private var showOnboarding by mutableStateOf(false)
 
@@ -290,7 +298,8 @@ class HubActivity : ComponentActivity() {
         val strangersRing by ghantiApp.prefs.strangersRing.collectAsState()
         val blockRules by chitthiApp.blocks.rules.collectAsState()
         val nanoStatus by chitthiApp.inbox.nano.status.collectAsState()
-        val hasRecorder = remember { Recorder.installed(this) }
+        val screeningCall by Calls.screening.collectAsState()
+        val tringPlusReady by ScreenHandoff.ready.collectAsState()
 
         // Exact parity with Ghanti MainActivity: filter dismissed (Strength.Done) & expired hints via DeliveryRules.active
         val expecting by produceState(emptyList<Signal>(), signalTicks, sides.sms, sides.phone) {
@@ -381,6 +390,7 @@ class HubActivity : ComponentActivity() {
             rootContent = { rootModifier, airborneRoute ->
                 PeopleHubHome(
                     sides = sides,
+                    screeningCall = screeningCall,
                     expecting = expecting,
                     freshOtp = freshOtp,
                     people = people,
@@ -394,6 +404,11 @@ class HubActivity : ComponentActivity() {
                     onFeaturesBoundsChanged = { featuresBounds = it },
                     onManageBoundsChanged = { manageBounds = it },
                     onOpenSide = ::open,
+                    onReopenScreening = {
+                        ScreenHandoff.reopenScreen(this@HubActivity) { ok ->
+                            if (!ok) Toast.makeText(this@HubActivity, "Tap & Talk session ended", Toast.LENGTH_SHORT).show()
+                        }
+                    },
                     onOpenExpecting = { expectingOpen = true },
                     onCopyOtp = ::copyCode,
                     onPickPerson = { selectedPerson = it },
@@ -424,6 +439,7 @@ class HubActivity : ComponentActivity() {
                             useNano = chitthiSettings.useNano,
                             nanoStatus = nanoStatus,
                             hasRecorder = hasRecorder,
+                            tringPlusReady = tringPlusReady,
                             blockedRulesCount = blockRules.size,
                             darkMode = chitthiSettings.darkMode,
                             palette = chitthiSettings.palette,
@@ -481,6 +497,7 @@ class HubActivity : ComponentActivity() {
                             ghantiApp.prefs.update { it.copy(blur = on) }
                         },
                         onOpenSide = ::open,
+                        onOpenTringPlus = ::openTringPlus,
                         onReplayOnboarding = {
                             activeRoute = null
                             showOnboarding = true
@@ -601,6 +618,21 @@ class HubActivity : ComponentActivity() {
         readsNotifications = packageName in NotificationManagerCompat.getEnabledListenerPackages(this)
         showsOverLock = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
             getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+        hasRecorder = Recorder.installed(this)
+        if (hasRecorder) ScreenHandoff.refreshReady(this)
+    }
+
+    private fun openTringPlus() {
+        if (hasRecorder) {
+            Recorder.openSetup(this)
+        } else {
+            runCatching {
+                startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/jaswantk917/tring-recorder/releases/latest"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        }
     }
 
     private fun resolveMissedSetup(item: MissedSetupItem) {
@@ -687,6 +719,22 @@ class HubActivity : ComponentActivity() {
 
     @SuppressLint("MissingPermission")
     private fun callNumber(number: String) {
+        val waMode = ghantiApp.prefs.settings.value.whatsAppMode
+        if (io.github.jaswantk917.ghanti.data.WhatsApp.shouldPreferCall(number, waMode, ghantiApp.prefs.whatsAppNumbers.value)) {
+            lifecycleScope.launch {
+                val row = withContext(Dispatchers.IO) { io.github.jaswantk917.ghanti.data.WhatsApp.forNumber(this@HubActivity, number)?.voice }
+                if (row == null || !io.github.jaswantk917.ghanti.data.WhatsApp.open(this@HubActivity, row)) {
+                    if (waMode) Toast.makeText(this@HubActivity, "Not on WhatsApp · calling by phone", Toast.LENGTH_SHORT).show()
+                    placePhoneCall(number)
+                }
+            }
+            return
+        }
+        placePhoneCall(number)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun placePhoneCall(number: String) {
         if (checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
             runCatching {
                 getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", number, null), Bundle())
@@ -715,7 +763,7 @@ class HubActivity : ComponentActivity() {
     }
 
     private fun copyCode(code: String) {
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("OTP", code))
+        Clipboard.copyOtp(this, code)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             Toast.makeText(this, "Copied $code", Toast.LENGTH_SHORT).show()
         }
@@ -766,6 +814,7 @@ private fun countActiveFeatures(
 @Composable
 private fun PeopleHubHome(
     sides: Sides,
+    screeningCall: CallUi?,
     expecting: List<Signal>,
     freshOtp: FreshOtp?,
     people: List<HubPerson>,
@@ -779,6 +828,7 @@ private fun PeopleHubHome(
     onFeaturesBoundsChanged: (Rect) -> Unit,
     onManageBoundsChanged: (Rect) -> Unit,
     onOpenSide: (Side) -> Unit,
+    onReopenScreening: () -> Unit,
     onOpenExpecting: () -> Unit,
     onCopyOtp: (String) -> Unit,
     onPickPerson: (HubPerson) -> Unit,
@@ -832,6 +882,36 @@ private fun PeopleHubHome(
                 ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            if (screeningCall != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(scheme.primaryContainer)
+                        .clickable { haptics.play(Haptic.Tap); onReopenScreening() }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Subtitles, null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Tap & Talk · ${screeningCall.title}",
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            color = scheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            "Tap to return to live transcript & replies",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onPrimaryContainer.copy(alpha = 0.82f),
+                        )
+                    }
+                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(18.dp))
+                }
+            }
+
             // Side-by-side compact glass app launchers
             Row(
                 Modifier.fillMaxWidth(),
@@ -1245,6 +1325,9 @@ private fun AppTile(
 
 @Composable
 private fun FreshOtpBanner(otp: FreshOtp, onCopy: () -> Unit, onOpen: () -> Unit) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(15_000); now = System.currentTimeMillis() } }
+    if (now - otp.message.date > 10 * 60_000) return
     val scheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
@@ -1256,7 +1339,13 @@ private fun FreshOtpBanner(otp: FreshOtp, onCopy: () -> Unit, onOpen: () -> Unit
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(otp.sender.title, style = MaterialTheme.typography.labelMedium, color = scheme.onPrimaryContainer.copy(alpha = 0.8f), maxLines = 1)
+            Text(
+                "${otp.sender.title} · ${shortTime(otp.message.date, now)}",
+                style = MaterialTheme.typography.labelMedium,
+                color = scheme.onPrimaryContainer.copy(alpha = 0.8f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(otp.code, style = MaterialTheme.typography.headlineSmallEmphasized, fontFamily = FontFamily.Monospace, color = scheme.onPrimaryContainer)
         }
         FilledTonalButton(onClick = onCopy) {

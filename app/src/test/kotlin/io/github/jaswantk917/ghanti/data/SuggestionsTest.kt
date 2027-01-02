@@ -164,6 +164,14 @@ class SuggestionsTest {
     }
 
     @Test
+    fun `a birthday today is still shown even with fewer than three total suggestions`() {
+        val bday = ravi.copy(birthday = java.time.MonthDay.of(11, 23))
+        val picked = pick(listOf(bday), emptyList())
+        assertEquals(listOf("Ravi"), picked.map { it.name })
+        assertEquals(listOf(true), picked.map { it.birthday })
+    }
+
+    @Test
     fun `a birthday you hid stays hidden`() {
         val bday = ravi.copy(birthday = java.time.MonthDay.of(11, 23))
         assertTrue(pick(listOf(maa, didi, bday, asha), evenings, hidden = setOf("9000000003")).none { it.birthday })

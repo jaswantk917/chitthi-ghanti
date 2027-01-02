@@ -22,6 +22,8 @@ data class CallEntry(
     val isNew: Boolean,
     /** a WhatsApp call Tring started (see WhatsAppCalls), not one from the phone's call log */
     val whatsApp: Boolean = false,
+    /** CallLog PHONE_ACCOUNT_ID used for dual-SIM badges when more than one SIM is active */
+    val phoneAccountId: String? = null,
 )
 
 /** a run of calls with one number on one day, newest first; shown as one row */
@@ -55,7 +57,7 @@ object Recents {
     fun load(context: Context, limit: Int = 500): List<CallEntry> = try {
         context.contentResolver.query(
             Calls.CONTENT_URI,
-            arrayOf(Calls._ID, Calls.NUMBER, Calls.CACHED_NAME, Calls.TYPE, Calls.DATE, Calls.DURATION, Calls.NEW),
+            arrayOf(Calls._ID, Calls.NUMBER, Calls.CACHED_NAME, Calls.TYPE, Calls.DATE, Calls.DURATION, Calls.NEW, Calls.PHONE_ACCOUNT_ID),
             // the call log's strict SQL rejects LIMIT tucked into the sort order
             Bundle().apply {
                 putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(Calls.DATE))
@@ -75,6 +77,7 @@ object Recents {
                             date = c.getLong(4),
                             durationSec = c.getLong(5),
                             isNew = c.getInt(6) == 1,
+                            phoneAccountId = if (c.columnCount > 7) c.getString(7)?.takeIf { it.isNotBlank() } else null,
                         )
                     )
                 }

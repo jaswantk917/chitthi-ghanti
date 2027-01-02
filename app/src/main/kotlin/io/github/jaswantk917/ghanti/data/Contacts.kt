@@ -1,14 +1,17 @@
 package io.github.jaswantk917.ghanti.data
 
-import android.provider.ContactsContract.CommonDataKinds.Event
-import android.provider.ContactsContract.Data
-import java.time.MonthDay
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.provider.ContactsContract
+import android.provider.ContactsContract.CommonDataKinds.Event
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.PhoneLookup
 import android.util.Log
 import io.github.jaswantk917.ghanti.signals.DeliveryRules
+import java.time.MonthDay
 
 /** [photo]: the small one for faces in lists; [fullPhoto]: the contact's own picture at full size, for the call screen */
 /** [picture]: what Tring shows when they have no photo, picked on their card (see Picks) */
@@ -81,5 +84,20 @@ object Contacts {
     } catch (e: SecurityException) {
         Log.w(TAG, "no contacts access", e)
         emptyList()
+    }
+
+    /** updates the contact's STARRED flag in Android Contacts; returns true if the provider updated the row */
+    fun setStarred(context: Context, contactId: Long, starred: Boolean): Boolean = try {
+        val values = ContentValues(1).apply {
+            put(ContactsContract.Contacts.STARRED, if (starred) 1 else 0)
+        }
+        val uri = ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, contactId)
+        context.contentResolver.update(uri, values, null, null) > 0
+    } catch (e: SecurityException) {
+        Log.w(TAG, "no write contacts access", e)
+        false
+    } catch (e: Exception) {
+        Log.w(TAG, "couldn't update starred for $contactId", e)
+        false
     }
 }

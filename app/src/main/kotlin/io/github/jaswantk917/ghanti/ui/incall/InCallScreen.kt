@@ -116,6 +116,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -168,8 +169,10 @@ import io.github.jaswantk917.ghanti.ui.util.rememberHaptics
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // answer and decline keep the colours every phone has taught us
 internal val AnswerGreen = Color(0xFF1E8E3E)
@@ -1301,7 +1304,9 @@ internal fun DroppedOffer(call: CallUi) {
     val context = LocalContext.current
     val haptics = rememberHaptics()
     if (call.number.isBlank()) return Spacer(Modifier.height(1.dp))
-    val whatsApp = remember(call.number) { WhatsApp.forNumber(context, call.number)?.voice }
+    val whatsApp by produceState<WhatsApp.Row?>(null, call.number) {
+        value = withContext(Dispatchers.IO) { WhatsApp.forNumber(context, call.number)?.voice }
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Button(
             onClick = {
@@ -1401,13 +1406,52 @@ private fun SmallRound(icon: ImageVector, label: String, color: Color, modifier:
 internal fun SimChooser(call: CallUi) {
     val context = LocalContext.current
     val haptics = rememberHaptics()
+    val scheme = MaterialTheme.colorScheme
     val telecom = context.getSystemService(TelecomManager::class.java)
+    val activeSims = remember(context) { io.github.jaswantk917.ghanti.data.Sims.active(context) }
+    var rememberDefault by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         call.sims.forEachIndexed { i, sim ->
-            val label = runCatching { telecom.getPhoneAccount(sim)?.label?.toString() }.getOrNull() ?: "SIM ${i + 1}"
-            SheetRow(Icons.Rounded.SimCard, label, null, i, call.sims.size, onClick = { haptics.play(Haptic.Success); Calls.chooseSim(call.call, sim) })
+            val account = runCatching { telecom.getPhoneAccount(sim) }.getOrNull()
+            val matched = activeSims.firstOrNull { it.handle == sim || it.handle?.id == sim.id }
+            val slot = matched?.slot ?: (i + 1)
+            val carrier = matched?.label ?: account?.label?.toString()?.takeIf { it.isNotBlank() } ?: "SIM $slot"
+            val title = if (carrier.equals("SIM $slot", ignoreCase = true)) carrier else "SIM $slot · $carrier"
+            val sub = matched?.number
+                ?: account?.address?.schemeSpecificPart?.takeIf { it.isNotBlank() }
+                ?: account?.shortDescription?.toString()?.takeIf { it.isNotBlank() && it != carrier }
+            SheetRow(Icons.Rounded.SimCard, title, sub, i, call.sims.size, onClick = {
+                haptics.play(Haptic.Success)
+                Calls.chooseSim(call.call, sim, setDefault = rememberDefault)
+            })
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(scheme.surfaceContainerHigh)
+                .clickable {
+                    val next = !rememberDefault
+                    haptics.play(if (next) Haptic.ToggleOn else Haptic.ToggleOff)
+                    rememberDefault = next
+                }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Remember for this contact", style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
+                Text("Use this SIM next time you call them", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+            androidx.compose.material3.Switch(
+                checked = rememberDefault,
+                onCheckedChange = { next ->
+                    haptics.play(if (next) Haptic.ToggleOn else Haptic.ToggleOff)
+                    rememberDefault = next
+                },
+            )
+        }
+        Spacer(Modifier.height(16.dp))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { EndButton(call) }
     }
 }

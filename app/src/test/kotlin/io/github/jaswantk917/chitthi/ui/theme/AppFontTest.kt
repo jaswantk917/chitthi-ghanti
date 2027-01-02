@@ -28,7 +28,16 @@ class AppFontTest {
 
         val gNormal = ghantiTypography(AppFont.NORMAL)
         val gBold = ghantiTypography(AppFont.BOLD)
+        val gSystem = ghantiTypography(AppFont.SYSTEM)
         assertTrue(gNormal.titleLarge.fontWeight!!.weight < gBold.titleLarge.fontWeight!!.weight)
-        assertEquals(FontFamily.Default, ghantiTypography(AppFont.SYSTEM).titleMedium.fontFamily)
+        assertEquals(FontFamily.Default, gSystem.titleMedium.fontFamily)
+
+        // Every font mode must preserve readable unread/missed contrast between regular and emphasized roles.
+        listOf(bold, normal, system, gBold, gNormal, gSystem).forEach { typo ->
+            assertTrue(typo.titleMediumEmphasized.fontWeight!!.weight > typo.titleMedium.fontWeight!!.weight)
+            assertTrue(typo.titleSmallEmphasized.fontWeight!!.weight > typo.titleSmall.fontWeight!!.weight)
+            assertTrue(typo.bodyLargeEmphasized.fontWeight!!.weight > typo.bodyLarge.fontWeight!!.weight)
+            assertTrue(typo.bodyMediumEmphasized.fontWeight!!.weight > typo.bodyMedium.fontWeight!!.weight)
+        }
     }
 }

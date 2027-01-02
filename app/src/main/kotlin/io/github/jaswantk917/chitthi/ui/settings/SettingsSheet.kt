@@ -245,8 +245,8 @@ private fun MessagesSection(
     onChange: ((Settings) -> Settings) -> Unit,
     onPickDeleteAfter: (Int) -> Unit,
 ) {
-    val total = (if (!isDefault) 1 else 0) + 3
-    var cursor = 0
+    val offset = if (!isDefault) 1 else 0
+    val total = offset + 3
 
     SettingsSectionLabel("Messages")
     SettingsGroup {
@@ -256,7 +256,7 @@ private fun MessagesSection(
                 title = "Default SMS app",
                 subtitle = "Reading only",
                 trailingText = "Switch",
-                position = cardPosition(cursor++, total),
+                position = cardPosition(0, total),
                 containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                 badgeColor = MaterialTheme.colorScheme.tertiary,
                 badgeIconColor = MaterialTheme.colorScheme.onTertiary,
@@ -268,7 +268,7 @@ private fun MessagesSection(
             icon = Icons.Rounded.ContentCopy,
             title = "Auto-copy codes",
             checked = settings.otpAutoCopy,
-            position = cardPosition(cursor++, total),
+            position = cardPosition(offset, total),
             onChange = { on -> onChange { it.copy(otpAutoCopy = on) } },
         )
 
@@ -281,7 +281,7 @@ private fun MessagesSection(
             valueLabel = { mins -> deleteChoices.firstOrNull { it.first == mins }?.second ?: "Never" },
             expanded = expandedKey == "otpDelete",
             enabled = isDefault,
-            position = cardPosition(cursor++, total),
+            position = cardPosition(offset + 1, total),
             onToggleExpand = { onToggleExpand("otpDelete") },
             onSelect = onPickDeleteAfter,
         )
@@ -290,7 +290,7 @@ private fun MessagesSection(
             icon = Icons.Rounded.NotificationsOff,
             title = "Notify for promos",
             checked = settings.promoNotifications,
-            position = cardPosition(cursor, total),
+            position = cardPosition(offset + 2, total),
             onChange = { on -> onChange { it.copy(promoNotifications = on) } },
         )
     }
@@ -305,7 +305,9 @@ private fun InboxSection(
     val showPersonalFirst = !settings.mergePersonal
     val showNano = nanoStatus == NanoStatus.Ready || nanoStatus == NanoStatus.Downloading
     val total = 1 + (if (showPersonalFirst) 1 else 0) + (if (showNano) 1 else 0)
-    var cursor = 0
+    val mergePos = cardPosition(0, total)
+    val personalFirstPos = cardPosition(1, total)
+    val nanoPos = cardPosition(if (showPersonalFirst) 2 else 1, total)
 
     SettingsSectionLabel("Inbox")
     SettingsGroup {
@@ -313,7 +315,7 @@ private fun InboxSection(
             icon = Icons.Rounded.Inbox,
             title = "Personal in Important",
             checked = settings.mergePersonal,
-            position = cardPosition(cursor++, total),
+            position = mergePos,
             onChange = { on -> onChange { it.copy(mergePersonal = on) } },
         )
 
@@ -322,7 +324,7 @@ private fun InboxSection(
                 icon = Icons.Rounded.SwapHoriz,
                 title = "Personal tab first",
                 checked = settings.personalFirst,
-                position = cardPosition(cursor++, total),
+                position = personalFirstPos,
                 onChange = { on -> onChange { it.copy(personalFirst = on) } },
             )
         }
@@ -333,7 +335,7 @@ private fun InboxSection(
                 title = "Gemini Nano",
                 subtitle = if (nanoStatus == NanoStatus.Downloading) "Downloading model…" else null,
                 checked = settings.useNano,
-                position = cardPosition(cursor, total),
+                position = nanoPos,
                 onChange = { on -> onChange { it.copy(useNano = on) } },
             )
         }

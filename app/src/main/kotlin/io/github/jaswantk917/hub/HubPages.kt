@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.ScheduleSend
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SettingsApplications
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -128,6 +130,7 @@ internal data class HubFeaturesState(
     val useNano: Boolean,
     val nanoStatus: NanoStatus,
     val hasRecorder: Boolean,
+    val tringPlusReady: Boolean = false,
     val blockedRulesCount: Int,
     val darkMode: DarkMode,
     val palette: ChitthiPalette,
@@ -165,6 +168,7 @@ internal fun HubFeaturesPage(
     onSelectFont: (AppFont) -> Unit,
     onSetBlur: (Boolean) -> Unit,
     onOpenSide: (Side) -> Unit,
+    onOpenTringPlus: () -> Unit = {},
     onReplayOnboarding: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -310,43 +314,28 @@ internal fun HubFeaturesPage(
                     LookBentoCard(
                         darkMode = state.darkMode,
                         palette = state.palette,
+                        font = state.font,
                         onClick = { haptics.play(Haptic.Tap); openSheet = FeatureSheet.Look },
                     )
 
                     Spacer(Modifier.height(12.dp))
 
-                    // Compact footer controls (Recorder status pill + Replay welcome)
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    // 7. Tring++ companion add-on card (Tap & Talk, Voicemail, Recording)
+                    TringPlusBentoCard(
+                        installed = state.hasRecorder,
+                        ready = state.tringPlusReady,
+                        onClick = { haptics.play(Haptic.Tap); onOpenTringPlus() },
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+
+                    FilledTonalButton(
+                        onClick = { haptics.play(Haptic.Tap); onReplayOnboarding() },
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        if (state.hasRecorder) {
-                            Surface(
-                                color = scheme.surfaceContainerHigh,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable { haptics.play(Haptic.Tap); onOpenSide(Side.Ghanti) },
-                            ) {
-                                Row(
-                                    Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Icon(Icons.Rounded.FiberManualRecord, null, tint = scheme.error, modifier = Modifier.size(12.dp))
-                                    Text("Recorder ready", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
-                                }
-                            }
-                        }
-                        FilledTonalButton(
-                            onClick = { haptics.play(Haptic.Tap); onReplayOnboarding() },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Rounded.Palette, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Replay welcome")
-                        }
+                        Icon(Icons.Rounded.Palette, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Replay welcome")
                     }
 
                     SuiteFooter("Tring ${BuildConfig.VERSION_NAME}")
@@ -978,6 +967,7 @@ private fun NanoVisual(active: Boolean) {
 private fun LookBentoCard(
     darkMode: DarkMode,
     palette: ChitthiPalette,
+    font: AppFont,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -987,7 +977,11 @@ private fun LookBentoCard(
         DarkMode.LIGHT -> "Light"
         DarkMode.DARK -> "Dark"
     }
-    val paletteLabel = if (palette == ChitthiPalette.Chitthi) "Tring" else palette.displayName
+    val pillText = if (palette == ChitthiPalette.Chitthi) {
+        "$modeLabel · ${font.label}"
+    } else {
+        "$modeLabel · ${palette.displayName} · ${font.label}"
+    }
     Surface(
         color = scheme.surfaceContainerHigh,
         shape = RoundedCornerShape(24.dp),
@@ -1014,7 +1008,66 @@ private fun LookBentoCard(
             }
             Spacer(Modifier.width(14.dp))
             Text("Theme & look", style = MaterialTheme.typography.titleMediumEmphasized, color = scheme.onSurface, modifier = Modifier.weight(1f))
-            StatusPill(text = "$modeLabel · $paletteLabel", active = false)
+            StatusPill(text = pillText, active = false)
+        }
+    }
+}
+
+@Composable
+private fun TringPlusBentoCard(
+    installed: Boolean,
+    ready: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val press = remember { MutableInteractionSource() }
+    val badgeText = when {
+        installed && ready -> "Ready"
+        installed -> "Open"
+        else -> "Get add-on"
+    }
+    Surface(
+        color = scheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressScale(press, 0.97f)
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(interactionSource = press, indication = null, onClick = onClick),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(MaterialShapes.Cookie9Sided.toShape())
+                    .background(if (installed && ready) scheme.primaryContainer else scheme.surfaceContainerHighest),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Subtitles,
+                    null,
+                    tint = if (installed && ready) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Tring++", style = MaterialTheme.typography.titleMediumEmphasized, color = scheme.onSurface)
+                Text(
+                    "Tap & Talk · Voicemail · Recording",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            StatusPill(text = badgeText, active = installed && ready)
+            Spacer(Modifier.width(4.dp))
+            Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
         }
     }
 }

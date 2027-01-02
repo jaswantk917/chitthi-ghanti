@@ -120,11 +120,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import android.content.ContentUris
 import android.net.Uri
 import android.provider.ContactsContract
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -146,19 +149,28 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.WifiCalling3
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import io.github.jaswantk917.ghanti.ui.components.stateMorph
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -235,6 +247,10 @@ interface ContactCardActions {
     fun hideFace(number: String, hidden: Boolean)
     /** what they show with no photo: a Picks key, or null for their initial */
     fun setPicture(contactId: Long, key: String?) {}
+    /** star or unstar this contact in Android Contacts */
+    fun setStarred(contactId: Long, starred: Boolean) {}
+    /** remove a single call log entry from history */
+    fun deleteCall(callId: Long) {}
 }
 
 /** their photo (null without one) and WhatsApp rows, read together so the card opens once, in its final colours */
@@ -728,61 +744,96 @@ private fun Card(
             }
             Spacer(Modifier.height(18.dp))
 
+            val isAmoled = scheme.surface == Color.Black
+            val cardRim = if (isAmoled) scheme.outlineVariant.copy(alpha = 0.35f) else Color.Transparent
             if (number != null) {
                 val voice = look.whatsApp?.voice
                 val chat = look.whatsApp?.chat
+                // Row 1: Primary Call & Text — always locked here so muscle memory never shifts and the pinned bar swaps 1:1
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { val r = it.boundsInRoot(); callTop = r.top; callHeight = r.height.coerceAtLeast(1f) },
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PrimaryActionPill(
+                        icon = Icons.Rounded.Call,
+                        label = "Call",
+                        containerColor = scheme.primary,
+                        contentColor = scheme.onPrimary,
+                        index = 0,
+                        weight = 1.25f,
+                        onClick = { haptics.play(Haptic.Send); actions.phoneCall(number) },
+                    )
+                    PrimaryActionPill(
+                        icon = Icons.Rounded.Sms,
+                        label = "Text",
+                        containerColor = scheme.primaryContainer,
+                        contentColor = scheme.onPrimaryContainer,
+                        index = 1,
+                        weight = 1f,
+                        onClick = { haptics.play(Haptic.Tap); actions.message(number) },
+                    )
+                }
+                // Row 2: Cohesive WhatsApp capsule — only when WhatsApp voice or chat exists, with connected Call / Chat pills
                 if (voice != null || chat != null) {
-                    Row(
-                        Modifier.onGloballyPositioned { val r = it.boundsInRoot(); callTop = r.top; callHeight = r.height.coerceAtLeast(1f) },
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Way(Icons.Rounded.Call, "Call", strong = true, tall = true, index = 0) { haptics.play(Haptic.Send); actions.phoneCall(number) }
-                        if (voice != null) Way(Icons.Rounded.WifiCalling3, "WhatsApp", strong = false, tall = true, index = 1, description = "WhatsApp call") { haptics.play(Haptic.Send); actions.whatsApp(voice) }
-                    }
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Way(Icons.Rounded.Sms, "Text", strong = false, tall = false, index = 2, subtle = true) { haptics.play(Haptic.Tap); actions.message(number) }
-                        if (chat != null) Way(Icons.Rounded.Chat, "WhatsApp", strong = false, tall = false, index = 3, subtle = true, description = "WhatsApp chat") { haptics.play(Haptic.Tap); actions.whatsApp(chat) }
-                    }
-                } else {
-                    Row(
-                        Modifier.onGloballyPositioned { val r = it.boundsInRoot(); callTop = r.top; callHeight = r.height.coerceAtLeast(1f) },
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Way(Icons.Rounded.Call, "Call", strong = true, tall = true, index = 0, weight = 1.35f) { haptics.play(Haptic.Send); actions.phoneCall(number) }
-                        Way(Icons.Rounded.Sms, "Text", strong = false, tall = true, index = 1, weight = 1f) { haptics.play(Haptic.Tap); actions.message(number) }
-                    }
+                    WhatsAppActionBar(
+                        voice = voice,
+                        chat = chat,
+                        amoled = isAmoled,
+                        onVoice = { voice?.let { haptics.play(Haptic.Send); actions.whatsApp(it) } },
+                        onChat = { chat?.let { haptics.play(Haptic.Tap); actions.whatsApp(it) } },
+                    )
                 }
             }
 
             // numbers: suite segmented cards (24 dp outer / 4 dp inner / 2 dp gap); tap calls, copy button or long press copies
             if (contact.numbers.size > 1) {
+                val hasUsual = usual != null && contact.usualNumber(usual) != null
                 Spacer(Modifier.height(16.dp))
                 SettingsGroup {
                     contact.numbers.forEachIndexed { idx, n ->
                         val interaction = remember { MutableInteractionSource() }
+                        val shape = cardShape(cardPosition(idx, contact.numbers.size))
                         Row(
                             Modifier.fillMaxWidth()
-                                .clip(cardShape(cardPosition(idx, contact.numbers.size)))
+                                .clip(shape)
                                 .background(scheme.surfaceContainerHigh)
+                                .then(if (isAmoled) Modifier.border(1.dp, cardRim, shape) else Modifier)
                                 .combinedClickable(
-                                    interactionSource = interaction, indication = null,
+                                    interactionSource = interaction,
+                                    indication = LocalIndication.current,
+                                    hapticFeedbackEnabled = false,
                                     onClick = { haptics.play(Haptic.Send); actions.phoneCall(n.number) },
                                     onLongClick = { haptics.play(Haptic.Copy); actions.copy(n.number) },
                                 )
                                 .pressScale(interaction, 0.98f)
-                                .padding(start = 18.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
+                                .padding(start = 18.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(n.number, style = MaterialTheme.typography.titleMedium)
-                                    if (n.number == number) {
+                                    if (hasUsual && n.number == number) {
                                         Spacer(Modifier.width(8.dp))
-                                        Icon(Icons.Rounded.FiberManualRecord, "Usual number", tint = scheme.primary, modifier = Modifier.size(8.dp))
+                                        Row(
+                                            Modifier
+                                                .clip(CircleShape)
+                                                .background(scheme.primaryContainer)
+                                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(Icons.Rounded.FiberManualRecord, null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(6.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Usual", style = MaterialTheme.typography.labelSmall, color = scheme.onPrimaryContainer)
+                                        }
                                     }
                                 }
                                 Text(n.label, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                            }
+                            IconButton(onClick = { haptics.play(Haptic.Tap); actions.message(n.number) }) {
+                                Icon(Icons.Rounded.Sms, "Text ${n.number}", tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                             }
                             IconButton(onClick = { haptics.play(Haptic.Copy); actions.copy(n.number) }) {
                                 Icon(Icons.Rounded.ContentCopy, "Copy number", tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
@@ -793,13 +844,17 @@ private fun Card(
             } else if (number != null) {
                 val single = contact.numbers.firstOrNull()
                 val interaction = remember { MutableInteractionSource() }
+                val shape = cardShape(CardPosition.SINGLE)
                 Spacer(Modifier.height(14.dp))
                 Row(
                     Modifier.fillMaxWidth()
-                        .clip(cardShape(CardPosition.SINGLE))
+                        .clip(shape)
                         .background(scheme.surfaceContainerHigh)
+                        .then(if (isAmoled) Modifier.border(1.dp, cardRim, shape) else Modifier)
                         .combinedClickable(
-                            interactionSource = interaction, indication = null,
+                            interactionSource = interaction,
+                            indication = LocalIndication.current,
+                            hapticFeedbackEnabled = false,
                             onClick = { haptics.play(Haptic.Send); actions.phoneCall(number) },
                             onLongClick = { haptics.play(Haptic.Copy); actions.copy(number) },
                         )
@@ -939,7 +994,12 @@ private fun Card(
                 SettingsSectionLabel("History", modifier = Modifier.padding(horizontal = 24.dp))
             }
             itemsIndexed(history, key = { _, it -> it.first.id }) { i, (entry, note) ->
-                HistoryRow(entry, note, shape = groupShape(i, history.lastIndex)) { recordings[entry.id]?.let { RecordingPlayer(it, playback) } }
+                HistoryRow(
+                    entry = entry,
+                    note = note,
+                    shape = groupShape(i, history.lastIndex),
+                    onDelete = if (!entry.whatsApp && entry.id > 0L) ({ actions.deleteCall(entry.id) }) else null,
+                ) { recordings[entry.id]?.let { RecordingPlayer(it, playback) } }
             }
         }
     }
@@ -1077,6 +1137,92 @@ private fun Card(
     ) {
         Box(Modifier.size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.85f)))
     }
+    // hero TopEnd controls: morphing Favourite star + quick Edit in Contacts; fade out cleanly as the card collapses
+    val heroControlsVisible by remember { derivedStateOf { collapse() < 0.3f } }
+    if (heroControlsVisible) {
+        var starred by remember(contact.id, contact.starred) { mutableStateOf(contact.starred) }
+        val starShape = stateMorph(MaterialShapes.Circle, MaterialShapes.Cookie9Sided, starred)
+        val starBg by animateColorAsState(
+            if (starred) scheme.primary else scheme.surfaceContainerHigh.copy(alpha = 0.88f),
+            motion.fastEffectsSpec(),
+            label = "hero-star-bg",
+        )
+        val starTint by animateColorAsState(
+            if (starred) scheme.onPrimary else scheme.onSurface,
+            motion.fastEffectsSpec(),
+            label = "hero-star-tint",
+        )
+        val starInteraction = remember { MutableInteractionSource() }
+        val editInteraction = remember { MutableInteractionSource() }
+        Row(
+            Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 14.dp, end = 14.dp)
+                .graphicsLayer {
+                    val a = if (trip != null && trip.leg == CardTrip.Leg.Home) 0f else ((1f - collapse() / 0.25f) * words.value).coerceIn(0f, 1f)
+                    alpha = a
+                    scaleX = 0.88f + 0.12f * a
+                    scaleY = 0.88f + 0.12f * a
+                },
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(42.dp)
+                    .pressScale(starInteraction, 0.9f)
+                    .clip(starShape)
+                    .background(starBg)
+                    .then(if (!starred) Modifier.border(1.dp, scheme.outlineVariant.copy(alpha = 0.4f), starShape) else Modifier)
+                    .clickable(
+                        interactionSource = starInteraction,
+                        indication = LocalIndication.current,
+                        role = Role.Checkbox,
+                    ) {
+                        val next = !starred
+                        starred = next
+                        haptics.play(if (next) Haptic.ToggleOn else Haptic.ToggleOff)
+                        actions.setStarred(contact.id, next)
+                    }
+                    .semantics {
+                        contentDescription = if (starred) "Remove from favourites" else "Add to favourites"
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (starred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                    null,
+                    tint = starTint,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            Box(
+                Modifier
+                    .size(42.dp)
+                    .pressScale(editInteraction, 0.9f)
+                    .clip(CircleShape)
+                    .background(scheme.surfaceContainerHigh.copy(alpha = 0.88f))
+                    .border(1.dp, scheme.outlineVariant.copy(alpha = 0.4f), CircleShape)
+                    .clickable(
+                        interactionSource = editInteraction,
+                        indication = LocalIndication.current,
+                        role = Role.Button,
+                    ) {
+                        haptics.play(Haptic.Tap)
+                        actions.openInContacts(contact.id)
+                    }
+                    .semantics { contentDescription = "Edit in Contacts" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Edit,
+                    null,
+                    tint = scheme.onSurface,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
+    }
     // the big name itself shrinks and slides into the bar beside the picture
     Text(
         contact.name, style = nameStyle, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -1096,7 +1242,7 @@ private fun Card(
     // ones tuck under, and go back as they come out
     if (showActions && number != null) {
         Row(
-            Modifier.align(Alignment.TopEnd).height(HEADER).padding(end = 8.dp).testTag("bar-actions").graphicsLayer {
+            Modifier.align(Alignment.TopEnd).height(HEADER).padding(end = 12.dp).testTag("bar-actions").graphicsLayer {
                 val t = tucked()
                 alpha = t
                 scaleX = 0.6f + 0.4f * t
@@ -1105,10 +1251,22 @@ private fun Card(
                 translationY = (1f - t) * 16.dp.toPx()
             },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IconButton(onClick = { haptics.play(Haptic.Tap); actions.message(number) }) { Icon(Icons.Rounded.Sms, "Text") }
-            FilledTonalIconButton(onClick = { haptics.play(Haptic.Send); actions.phoneCall(number) }) { Icon(Icons.Rounded.Call, "Call") }
+            FilledTonalIconButton(
+                onClick = { haptics.play(Haptic.Tap); actions.message(number) },
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = scheme.primaryContainer,
+                    contentColor = scheme.onPrimaryContainer,
+                ),
+            ) { Icon(Icons.Rounded.Sms, "Text", modifier = Modifier.size(20.dp)) }
+            FilledIconButton(
+                onClick = { haptics.play(Haptic.Send); actions.phoneCall(number) },
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = scheme.primary,
+                    contentColor = scheme.onPrimary,
+                ),
+            ) { Icon(Icons.Rounded.Call, "Call", modifier = Modifier.size(20.dp)) }
         }
     }
     }
@@ -1161,7 +1319,7 @@ private val BAR_PAD = 20.dp
 private val BAR_AVATAR = 40.dp
 private val BAR_NAME_X = BAR_PAD + BAR_AVATAR + 14.dp
 /** the bar's two buttons and their gaps */
-private val BAR_ACTIONS = 116.dp
+private val BAR_ACTIONS = 104.dp
 
 /** one of your texts with them, in a grouped card row; a tap opens the chat */
 @Composable
@@ -1169,12 +1327,19 @@ private fun TextRow(text: CardText, shape: RoundedCornerShape, onOpen: () -> Uni
     val scheme = MaterialTheme.colorScheme
     val haptics = rememberHaptics()
     val interaction = remember { MutableInteractionSource() }
+    val isAmoled = scheme.surface == Color.Black
     Row(
         Modifier.fillMaxWidth()
             .padding(horizontal = 24.dp, vertical = 1.dp)
             .clip(shape)
             .background(scheme.surfaceContainerHigh)
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = { haptics.play(Haptic.Tap); onOpen() })
+            .then(if (isAmoled) Modifier.border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), shape) else Modifier)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                hapticFeedbackEnabled = false,
+                onClick = { haptics.play(Haptic.Tap); onOpen() },
+            )
             .pressScale(interaction, 0.98f)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1197,10 +1362,20 @@ private fun TextRow(text: CardText, shape: RoundedCornerShape, onOpen: () -> Uni
 
 private data class HistoryBadge(val icon: ImageVector, val bg: Color, val tint: Color, val what: String)
 
-/** one call with them: which way it went, when, how long, and its note */
+/** one call with them: which way it went, when, how long, and its note; tap reveals single-entry delete when backed by call log */
 @Composable
-private fun HistoryRow(entry: CallEntry, note: String?, shape: RoundedCornerShape, recording: @Composable () -> Unit = {}) {
+private fun HistoryRow(
+    entry: CallEntry,
+    note: String?,
+    shape: RoundedCornerShape,
+    onDelete: (() -> Unit)? = null,
+    recording: @Composable () -> Unit = {},
+) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val haptics = rememberHaptics()
+    val isAmoled = scheme.surface == Color.Black
+    var open by remember(entry.id) { mutableStateOf(false) }
     val badge = if (entry.whatsApp) {
         HistoryBadge(Icons.Rounded.WifiCalling3, scheme.primaryContainer.copy(alpha = 0.7f), scheme.onPrimaryContainer, "WhatsApp call")
     } else when (entry.kind) {
@@ -1210,31 +1385,70 @@ private fun HistoryRow(entry: CallEntry, note: String?, shape: RoundedCornerShap
         Kind.Declined -> HistoryBadge(Icons.Rounded.CallEnd, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, "Declined")
         Kind.Blocked -> HistoryBadge(Icons.Rounded.Block, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, "Blocked")
     }
-    Row(
+    Column(
         Modifier.fillMaxWidth()
             .padding(horizontal = 24.dp, vertical = 1.dp)
             .clip(shape)
             .background(scheme.surfaceContainerHigh)
+            .then(if (isAmoled) Modifier.border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), shape) else Modifier)
+            .then(
+                if (onDelete != null) {
+                    Modifier.clickable {
+                        haptics.play(Haptic.Tap)
+                        open = !open
+                    }
+                } else Modifier,
+            )
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.Top,
     ) {
-        Box(
-            Modifier.size(36.dp).clip(CircleShape).background(badge.bg),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(badge.icon, null, tint = badge.tint, modifier = Modifier.size(18.dp))
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${dayLabel(entry.date)}, ${clockTime(entry.date)}", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(8.dp))
-                Text(badge.what, style = MaterialTheme.typography.labelLarge, color = if (entry.kind == Kind.Missed) scheme.error else scheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.Top) {
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).background(badge.bg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(badge.icon, null, tint = badge.tint, modifier = Modifier.size(18.dp))
             }
-            recording()
-            if (note != null) {
-                Spacer(Modifier.height(2.dp))
-                Text(note, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${dayLabel(entry.date)}, ${clockTime(entry.date)}", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
+                    Text(badge.what, style = MaterialTheme.typography.labelLarge, color = if (entry.kind == Kind.Missed) scheme.error else scheme.onSurfaceVariant)
+                }
+                recording()
+                if (note != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(note, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        if (onDelete != null) {
+            AnimatedVisibility(
+                open,
+                enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(scheme.errorContainer.copy(alpha = 0.85f))
+                            .clickable(role = Role.Button) {
+                                haptics.play(Haptic.Delete)
+                                open = false
+                                onDelete()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, null, tint = scheme.onErrorContainer, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Remove entry", style = MaterialTheme.typography.labelMedium, color = scheme.onErrorContainer)
+                    }
+                }
             }
         }
     }
@@ -1382,278 +1596,156 @@ private fun Bloom(art: CallArt, p: Float, birthday: Boolean = false, fade: () ->
 private val BLOOM_HEIGHT = 280.dp
 private val START = 96.dp
 
-/** a way to reach them; the two in a row share it, and each comes in a beat after the one before */
+/** M3 Expressive primary action pill (Call / Text): full pill at rest morphing to 16 dp corners on press, with real ripple. */
 @Composable
-private fun RowScope.Way(
+private fun RowScope.PrimaryActionPill(
     icon: ImageVector,
     label: String,
-    strong: Boolean,
-    tall: Boolean,
+    containerColor: Color,
+    contentColor: Color,
     index: Int,
-    subtle: Boolean = false,
     weight: Float = 1f,
-    description: String? = null,
     onClick: () -> Unit,
 ) {
-    val scheme = MaterialTheme.colorScheme
+    val inspecting = androidx.compose.ui.platform.LocalInspectionMode.current
     val interaction = remember { MutableInteractionSource() }
-    val enter = remember { Animatable(0.85f) }
+    val pressed by interaction.collectIsPressedAsState()
     val motion = MaterialTheme.motionScheme
+    val enter = remember { Animatable(if (inspecting) 1f else 0.92f) }
     LaunchedEffect(Unit) {
-        motionDelay(160L + index * 50L)
+        if (inspecting) return@LaunchedEffect
+        motionDelay(140L + index * 45L)
         enter.animateTo(1f, motion.fastSpatialSpec())
     }
-    val bg = when {
-        strong -> scheme.primary
-        subtle -> scheme.surfaceContainerHigh
-        else -> scheme.secondaryContainer
-    }
-    val tint = when {
-        strong -> scheme.onPrimary
-        subtle -> scheme.onSurface
-        else -> scheme.onSecondaryContainer
-    }
-    Row(
-        Modifier.weight(weight).heightIn(min = if (tall) 58.dp else 48.dp)
+    val corner by animateDpAsState(if (pressed) 16.dp else 28.dp, motion.fastSpatialSpec(), label = "pill-corner")
+    Button(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(corner),
+        colors = ButtonDefaults.buttonColors(containerColor = containerColor, contentColor = contentColor),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        modifier = Modifier
+            .weight(weight)
+            .height(56.dp)
             .graphicsLayer { scaleX = enter.value; scaleY = enter.value }
-            .pressScale(interaction, 0.94f)
-            .clip(RoundedCornerShape(if (tall) 20.dp else 16.dp))
-            .background(bg)
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+            .pressScale(interaction, 0.97f),
     ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(if (tall) 22.dp else 18.dp))
+        Icon(icon, null, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
-        Text(label, style = if (tall) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 /**
- * Ignore their calls: off, always, or on a recurring day/time schedule. Matching Ghanti's calm style,
- * ignored calls ring without a sound rather than blocking the person outright.
+ * Cohesive WhatsApp action capsule sitting beneath Call & Text whenever WhatsApp voice or chat is
+ * available: displays "WhatsApp" once on the left and connected Call / Chat pill(s) on the right.
  */
 @Composable
-internal fun IgnoreCallsRow(rule: IgnoreRule?, onRule: (IgnoreRule?) -> Unit, modifier: Modifier = Modifier) {
+private fun WhatsAppActionBar(
+    voice: WhatsApp.Row?,
+    chat: WhatsApp.Row?,
+    amoled: Boolean,
+    onVoice: () -> Unit,
+    onChat: () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
+    val inspecting = androidx.compose.ui.platform.LocalInspectionMode.current
     val motion = MaterialTheme.motionScheme
-    val haptics = rememberHaptics()
-    val picked = when (rule) {
-        null -> 0
-        IgnoreRule.Always -> 1
-        is IgnoreRule.Schedule -> 2
+    val enter = remember { Animatable(if (inspecting) 1f else 0.94f) }
+    LaunchedEffect(Unit) {
+        if (inspecting) return@LaunchedEffect
+        motionDelay(220L)
+        enter.animateTo(1f, motion.fastSpatialSpec())
     }
-    var lastSchedule by remember { mutableStateOf(rule as? IgnoreRule.Schedule ?: IgnoreRules.presets.first().schedule) }
-    if (rule is IgnoreRule.Schedule) lastSchedule = rule
-    val activeNow = rule?.isActive(System.currentTimeMillis()) == true
-    var pickingTime by remember { mutableStateOf<Boolean?>(null) } // true = start, false = end
-
-    Column(modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    val barShape = RoundedCornerShape(26.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .graphicsLayer { scaleX = enter.value; scaleY = enter.value }
+            .clip(barShape)
+            .background(scheme.surfaceContainerHigh)
+            .then(if (amoled) Modifier.border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), barShape) else Modifier)
+            .padding(start = 10.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(32.dp).clip(CircleShape).background(scheme.secondaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(
-                Icons.Rounded.NotificationsOff,
+                if (voice != null && chat == null) Icons.Rounded.WifiCalling3 else Icons.Rounded.Chat,
                 null,
-                tint = when {
-                    activeNow -> scheme.tertiary
-                    rule != null -> scheme.primary
-                    else -> scheme.onSurfaceVariant
-                },
-                modifier = Modifier.size(18.dp),
+                tint = scheme.onSecondaryContainer,
+                modifier = Modifier.size(16.dp),
             )
-            Spacer(Modifier.width(10.dp))
-            Text("Ignore their calls", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            AnimatedVisibility(
-                activeNow,
-                enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.85f),
-                exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
-            ) {
-                Text(
-                    "Quiet now",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = scheme.onTertiaryContainer,
-                    modifier = Modifier.clip(CircleShape).background(scheme.tertiaryContainer).padding(horizontal = 8.dp, vertical = 3.dp),
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            "WhatsApp",
+            style = MaterialTheme.typography.titleSmall,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.weight(1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            val both = voice != null && chat != null
+            if (voice != null) {
+                WhatsAppPillButton(
+                    icon = Icons.Rounded.WifiCalling3,
+                    label = "Call",
+                    description = "WhatsApp call",
+                    startOuter = true,
+                    endOuter = !both,
+                    onClick = onVoice,
+                )
+            }
+            if (chat != null) {
+                WhatsAppPillButton(
+                    icon = Icons.Rounded.Chat,
+                    label = "Chat",
+                    description = "WhatsApp chat",
+                    startOuter = !both,
+                    endOuter = true,
+                    onClick = onChat,
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
-        SpringSegments(
-            labels = listOf("Off", "Always", "Schedule"),
-            selected = picked,
-            onSelect = { i ->
-                if (i != picked) {
-                    haptics.play(if (i == 0) Haptic.ToggleOff else Haptic.Segment)
-                    onRule(
-                        when (i) {
-                            1 -> IgnoreRule.Always
-                            2 -> lastSchedule
-                            else -> null
-                        },
-                    )
-                }
-            },
-        )
-        AnimatedVisibility(
-            rule is IgnoreRule.Schedule,
-            enter = expandVertically(motion.defaultSpatialSpec(), expandFrom = Alignment.Top) + fadeIn(motion.defaultEffectsSpec()),
-            exit = shrinkVertically(motion.defaultSpatialSpec(), shrinkTowards = Alignment.Top) + fadeOut(motion.fastEffectsSpec()),
-        ) {
-            val sched = (rule as? IgnoreRule.Schedule) ?: lastSchedule
-            Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                // One-tap presets for the common quiet windows
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    IgnoreRules.presets.forEach { preset ->
-                        val on = sched == preset.schedule
-                        val interaction = remember { MutableInteractionSource() }
-                        Row(
-                            Modifier
-                                .springPick(on)
-                                .pressScale(interaction, 0.94f)
-                                .clip(CircleShape)
-                                .background(if (on) scheme.primaryContainer else scheme.surfaceContainer)
-                                .clickable(interactionSource = interaction, indication = null) {
-                                    haptics.play(Haptic.Segment)
-                                    onRule(preset.schedule)
-                                }
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (on) {
-                                Icon(Icons.Rounded.Check, null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(5.dp))
-                            }
-                            Text(
-                                preset.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (on) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                // Days of the week: M T W T F S S
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DayOfWeek.entries.forEach { day ->
-                        val on = day in sched.days
-                        val interaction = remember { MutableInteractionSource() }
-                        val letter = day.getDisplayName(TextStyle.NARROW, Locale.ENGLISH)
-                        val full = day.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .height(38.dp)
-                                .springPick(on)
-                                .pressScale(interaction, 0.9f)
-                                .clip(CircleShape)
-                                .background(if (on) scheme.primary else scheme.surfaceContainer)
-                                .selectable(selected = on, interactionSource = interaction, indication = null, role = Role.Checkbox) {
-                                    if (on && sched.days.size == 1) {
-                                        haptics.play(Haptic.Error)
-                                    } else {
-                                        haptics.play(Haptic.Segment)
-                                        val nextDays = if (on) sched.days - day else sched.days + day
-                                        onRule(sched.copy(days = nextDays))
-                                    }
-                                }
-                                .semantics { contentDescription = full },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                letter,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (on) scheme.onPrimary else scheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                // All day toggle + From/To time pills
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val allDayInteraction = remember { MutableInteractionSource() }
-                    Row(
-                        Modifier
-                            .springPick(sched.allDay)
-                            .pressScale(allDayInteraction, 0.94f)
-                            .clip(CircleShape)
-                            .background(if (sched.allDay) scheme.primaryContainer else scheme.surfaceContainer)
-                            .clickable(interactionSource = allDayInteraction, indication = null) {
-                                haptics.play(Haptic.Segment)
-                                onRule(sched.copy(allDay = !sched.allDay))
-                            }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "All day",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (sched.allDay) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
-                    if (!sched.allDay) {
-                        TimeChip(
-                            label = IgnoreRules.formatMin(sched.startMin),
-                            description = "Start time ${IgnoreRules.formatMin(sched.startMin)}",
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            haptics.play(Haptic.Tap)
-                            pickingTime = true
-                        }
-                        Text("–", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
-                        val overnight = sched.startMin > sched.endMin
-                        TimeChip(
-                            label = IgnoreRules.formatMin(sched.endMin),
-                            sub = if (overnight) "next day" else null,
-                            description = "End time ${IgnoreRules.formatMin(sched.endMin)}",
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            haptics.play(Haptic.Tap)
-                            pickingTime = false
-                        }
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        AnimatedContent(
-            IgnoreRules.summary(rule),
-            transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
-            label = "ignore-summary",
-        ) { line ->
-            Text(line, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 2)
-        }
     }
+}
 
-    pickingTime?.let { isStart ->
-        val sched = (rule as? IgnoreRule.Schedule) ?: lastSchedule
-        val initial = if (isStart) sched.startMin else sched.endMin
-        val state = rememberTimePickerState(initialHour = initial / 60, initialMinute = initial % 60, is24Hour = false)
-        AlertDialog(
-            onDismissRequest = { pickingTime = null },
-            title = { Text(if (isStart) "Start ignoring" else "Stop ignoring") },
-            text = { TimePicker(state) },
-            confirmButton = {
-                Button(onClick = {
-                    haptics.play(Haptic.Segment)
-                    val pickedMin = state.hour * 60 + state.minute
-                    val next = if (isStart) sched.copy(startMin = pickedMin, allDay = false) else sched.copy(endMin = pickedMin, allDay = false)
-                    onRule(next)
-                    pickingTime = null
-                }) { Text("Set") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pickingTime = null }) { Text("Cancel") }
-            },
-        )
+@Composable
+private fun WhatsAppPillButton(
+    icon: ImageVector,
+    label: String,
+    description: String,
+    startOuter: Boolean,
+    endOuter: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val startCorner by animateDpAsState(if (pressed) 12.dp else if (startOuter) 20.dp else 8.dp, motion.fastSpatialSpec(), label = "wa-start")
+    val endCorner by animateDpAsState(if (pressed) 12.dp else if (endOuter) 20.dp else 8.dp, motion.fastSpatialSpec(), label = "wa-end")
+    val shape = RoundedCornerShape(topStart = startCorner, bottomStart = startCorner, topEnd = endCorner, bottomEnd = endCorner)
+    Row(
+        Modifier
+            .height(40.dp)
+            .pressScale(interaction, 0.95f)
+            .clip(shape)
+            .background(scheme.secondaryContainer)
+            .clickable(interactionSource = interaction, indication = LocalIndication.current, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description }
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, null, tint = scheme.onSecondaryContainer, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge, color = scheme.onSecondaryContainer, maxLines = 1)
     }
 }
 

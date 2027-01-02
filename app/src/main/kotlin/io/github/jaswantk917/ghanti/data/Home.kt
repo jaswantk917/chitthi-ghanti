@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 data class RecentRow(
     val group: RecentGroup,
@@ -45,6 +46,8 @@ data class HomeState(
     val contacts: List<Contact> = emptyList(),
     /** WhatsApp calls Tring started, which the call log never sees */
     val whatsAppCalls: List<CallEntry> = emptyList(),
+    /** active SIM cards on the device, sorted by slot index */
+    val sims: List<ActiveSim> = emptyList(),
 )
 
 /** Recents and contacts, reloaded whenever the call log or the address book changes. */
@@ -52,6 +55,7 @@ class Home(private val context: Context, private val scope: CoroutineScope) {
     private val _state = MutableStateFlow(HomeState())
     val state: StateFlow<HomeState> = _state
     private var job: Job? = null
+    private val pendingStars = ConcurrentHashMap<Long, Boolean>()
 
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = reload()
@@ -82,8 +86,22 @@ class Home(private val context: Context, private val scope: CoroutineScope) {
         }
     }
 
+    /** Optimistically flips a contact's starred state and persists it to Android Contacts off the main thread. */
+    fun setStarred(contactId: Long, starred: Boolean, onFailed: (() -> Unit)? = null) {
+        pendingStars[contactId] = starred
+        _state.value = _state.value.copy(contacts = applyPendingStars(_state.value.contacts, pendingStars))
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { Contacts.setStarred(context, contactId, starred) }
+            pendingStars.remove(contactId, starred)
+            if (!ok) {
+                reload()
+                onFailed?.invoke()
+            }
+        }
+    }
+
     private fun load(): HomeState {
-        val contacts = Contacts.all(context)
+        val contacts = applyPendingStars(Contacts.all(context), pendingStars)
         val byNumber = HashMap<String, Contact>()
         contacts.forEach { c -> c.numbers.forEach { byNumber[DeliveryRules.last10(it.number)] = c } }
         val log = GhantiApp.instance.screenLog
@@ -104,6 +122,19 @@ class Home(private val context: Context, private val scope: CoroutineScope) {
                 recordings = group.entries.mapNotNull { e -> recorded[e.id]?.let { e.id to it } }.toMap(),
             )
         }
-        return HomeState(loaded = true, recents = recents, contacts = contacts, whatsAppCalls = WhatsAppCalls.all(context))
+        return HomeState(
+            loaded = true,
+            recents = recents,
+            contacts = contacts,
+            whatsAppCalls = WhatsAppCalls.all(context),
+            sims = Sims.active(context),
+        )
+    }
+
+    internal companion object {
+        fun applyPendingStars(contacts: List<Contact>, pending: Map<Long, Boolean>): List<Contact> {
+            if (pending.isEmpty()) return contacts
+            return contacts.map { c -> pending[c.id]?.let { s -> if (c.starred == s) c else c.copy(starred = s) } ?: c }
+        }
     }
 }

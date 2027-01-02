@@ -20,8 +20,8 @@ object Scheduler {
 
     private val store get() = ChitthiApp.instance.store
 
-    fun schedule(context: Context, senderKey: String, addresses: List<String>, body: String, at: Long) {
-        val id = store.addScheduled(senderKey, addresses, body, at)
+    fun schedule(context: Context, senderKey: String, addresses: List<String>, body: String, at: Long, subId: Int? = null) {
+        val id = store.addScheduled(senderKey, addresses, body, at, subId)
         arm(context, id, at)
         _changes.update { it + 1 }
     }
@@ -47,7 +47,7 @@ object Scheduler {
 
     internal fun fire(context: Context, id: Long) {
         val item = store.takeScheduled(id) ?: return
-        SmsSender.send(context, item.addresses, item.body)
+        SmsSender.send(context, item.addresses, item.body, item.subId)
         _changes.update { it + 1 }
     }
 

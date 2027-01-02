@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeliveryDining
 import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.LocalTaxi
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Portrait
@@ -248,10 +249,18 @@ private fun CallsSection(
     onMakeDefault: () -> Unit,
     onChange: ((Settings) -> Settings) -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
     val needsPhone = !setup.isPhoneApp
     val needsScreeningRole = setup.isPhoneApp && !setup.screensCalls
-    val total = (if (needsPhone) 1 else 0) + (if (needsScreeningRole) 1 else 0) + 3 + (if (hasRecorder) 1 else 0)
-    var cursor = 0
+    val prefix = (if (needsPhone) 1 else 0) + (if (needsScreeningRole) 1 else 0)
+    val total = prefix + 4 + (if (hasRecorder) 1 else 0)
+    val phonePos = cardPosition(0, total)
+    val screeningPos = cardPosition(if (needsPhone) 1 else 0, total)
+    val callStylePos = cardPosition(prefix, total)
+    val buzzPos = cardPosition(prefix + 1, total)
+    val deliveriesPos = cardPosition(prefix + 2, total)
+    val waPos = cardPosition(prefix + 3, total)
+    val recordPos = cardPosition(prefix + 4, total)
 
     SettingsSectionLabel("Calls")
     SettingsGroup {
@@ -261,10 +270,10 @@ private fun CallsSection(
                 title = "Default phone app",
                 subtitle = "Not handling calls",
                 trailingText = "Switch",
-                position = cardPosition(cursor++, total),
-                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                badgeColor = MaterialTheme.colorScheme.tertiary,
-                badgeIconColor = MaterialTheme.colorScheme.onTertiary,
+                position = phonePos,
+                containerColor = scheme.tertiaryContainer,
+                badgeColor = scheme.tertiary,
+                badgeIconColor = scheme.onTertiary,
                 onClick = onMakeDefault,
             )
         }
@@ -275,10 +284,10 @@ private fun CallsSection(
                 title = "Caller ID & spam",
                 subtitle = "Needed to filter calls",
                 trailingText = "Allow",
-                position = cardPosition(cursor++, total),
-                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                badgeColor = MaterialTheme.colorScheme.tertiary,
-                badgeIconColor = MaterialTheme.colorScheme.onTertiary,
+                position = screeningPos,
+                containerColor = scheme.tertiaryContainer,
+                badgeColor = scheme.tertiary,
+                badgeIconColor = scheme.onTertiary,
                 onClick = onMakeDefault,
             )
         }
@@ -290,7 +299,7 @@ private fun CallsSection(
             options = CallStyle.entries,
             valueLabel = { if (it == CallStyle.Photo) "Photo" else "Classic" },
             expanded = expandedKey == "callStyle",
-            position = cardPosition(cursor++, total),
+            position = callStylePos,
             onToggleExpand = { onToggleExpand("callStyle") },
             onSelect = { style ->
                 onChange { it.copy(callStyle = style) }
@@ -302,7 +311,7 @@ private fun CallsSection(
             icon = Icons.Rounded.Vibration,
             title = "Vibrate on connect",
             checked = settings.callBuzz,
-            position = cardPosition(cursor++, total),
+            position = buzzPos,
             onChange = { on -> onChange { it.copy(callBuzz = on) } },
         )
 
@@ -311,8 +320,17 @@ private fun CallsSection(
             title = "Hide old deliveries",
             subtitle = "After 2 hours",
             checked = settings.hideOldDeliveries,
-            position = cardPosition(cursor++, total),
+            position = deliveriesPos,
             onChange = { on -> onChange { it.copy(hideOldDeliveries = on) } },
+        )
+
+        SettingsSwitchRow(
+            icon = Icons.Rounded.Forum,
+            title = "WhatsApp mode",
+            subtitle = "Call via WhatsApp first",
+            checked = settings.whatsAppMode,
+            position = waPos,
+            onChange = { on -> onChange { it.copy(whatsAppMode = on) } },
         )
 
         if (hasRecorder) {
@@ -324,7 +342,7 @@ private fun CallsSection(
                 valueLabel = ::autoRecordLabel,
                 expanded = expandedKey == "autoRecord",
                 proportionalWeights = true,
-                position = cardPosition(cursor, total),
+                position = recordPos,
                 onToggleExpand = { onToggleExpand("autoRecord") },
                 onSelect = { mode ->
                     onChange { it.copy(autoRecord = mode) }
@@ -350,8 +368,6 @@ private fun ScreeningSection(
     onChange: ((Settings) -> Settings) -> Unit,
 ) {
     val silencing = settings.screen.silenceUnknown
-    val total = if (silencing) 3 else 1
-    var cursor = 0
 
     SettingsSectionLabel("Screening")
     SettingsGroup {
@@ -359,7 +375,7 @@ private fun ScreeningSection(
             icon = Icons.Rounded.NotificationsOff,
             title = "Silence strangers",
             checked = silencing,
-            position = cardPosition(cursor++, total),
+            position = if (silencing) CardPosition.TOP else CardPosition.SINGLE,
             onChange = { on -> onChange { it.copy(screen = it.screen.copy(silenceUnknown = on)) } },
         )
 
@@ -369,7 +385,7 @@ private fun ScreeningSection(
                     icon = Icons.Rounded.DeliveryDining,
                     title = "Delivery calls",
                     checked = settings.screen.letDeliveries,
-                    position = cardPosition(cursor++, total),
+                    position = CardPosition.MIDDLE,
                     onChange = { on -> onChange { it.copy(screen = it.screen.copy(letDeliveries = on)) } },
                 )
             } else {
@@ -378,7 +394,7 @@ private fun ScreeningSection(
                     title = "Delivery calls",
                     subtitle = "Needs notification access",
                     trailingText = "Allow",
-                    position = cardPosition(cursor++, total),
+                    position = CardPosition.MIDDLE,
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     badgeColor = MaterialTheme.colorScheme.tertiary,
                     badgeIconColor = MaterialTheme.colorScheme.onTertiary,
@@ -390,7 +406,7 @@ private fun ScreeningSection(
                 icon = Icons.Rounded.Replay,
                 title = "Repeat callers",
                 checked = settings.screen.repeatCallers,
-                position = cardPosition(cursor, total),
+                position = CardPosition.BOTTOM,
                 onChange = { on -> onChange { it.copy(screen = it.screen.copy(repeatCallers = on)) } },
             )
         }

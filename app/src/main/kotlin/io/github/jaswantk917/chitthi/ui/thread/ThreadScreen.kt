@@ -1,11 +1,24 @@
 package io.github.jaswantk917.chitthi.ui.thread
 
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.core.content.FileProvider
+import io.github.jaswantk917.ghanti.data.ActiveSim
+import io.github.jaswantk917.ghanti.data.Sims
 import io.github.jaswantk917.ghanti.ui.util.motionDelay
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filterNotNull
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.boundsInRoot
@@ -17,20 +30,31 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Stable
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SimCard
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import io.github.jaswantk917.chitthi.model.MmsPart
 import io.github.jaswantk917.chitthi.model.Scheduled
+import io.github.jaswantk917.chitthi.send.SmsSender
 import io.github.jaswantk917.chitthi.ui.util.onLongPress
 import io.github.jaswantk917.chitthi.ui.util.laterLabel
 import io.github.jaswantk917.chitthi.ui.components.pressMorph
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import io.github.jaswantk917.ghanti.ui.util.landing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -42,8 +66,11 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -134,6 +161,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import io.github.jaswantk917.chitthi.data.SmsStore
 import io.github.jaswantk917.chitthi.model.Box as MessageBox
@@ -154,10 +183,12 @@ import io.github.jaswantk917.chitthi.ui.util.sameDay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 interface ThreadActions {
     fun back()
     fun send(text: String)
+    fun send(text: String, subId: Int?) = send(text)
     fun retry(message: Message)
     /** false when not allowed (not the default SMS app) */
     suspend fun delete(message: Message): Boolean
@@ -169,6 +200,7 @@ interface ThreadActions {
     fun contact()
     suspend fun smartReplies(chat: List<Pair<Boolean, String>>): List<String>
     fun schedule(text: String, at: Long)
+    fun schedule(text: String, at: Long, subId: Int?) = schedule(text, at)
     fun sendNow(item: Scheduled)
     fun reschedule(item: Scheduled, at: Long)
     fun cancel(item: Scheduled)
@@ -208,9 +240,11 @@ fun ThreadScreen(
     verdict: (Message) -> Verdict,
     initialText: String,
     actions: ThreadActions,
+    targetMessageKey: String? = null,
     showSendLaterHint: Boolean = false,
     onSendLaterUsed: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     val haptics = rememberHaptics()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -226,8 +260,33 @@ fun ThreadScreen(
     var sendLater by remember { mutableStateOf(false) }
     var openPending by remember { mutableStateOf<Scheduled?>(null) }
     var retime by remember { mutableStateOf<Scheduled?>(null) }
+    var viewerPart by remember { mutableStateOf<MmsPart?>(null) }
+    var highlightKey by remember(sender.key, targetMessageKey) { mutableStateOf<String?>(null) }
+    val sims by produceState(emptyList<ActiveSim>()) {
+        value = withContext(Dispatchers.IO) { Sims.active(context) }
+    }
+    var selectedSubId by rememberSaveable(sender.key) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(sender.key, sims) {
+        if (sims.size > 1 && selectedSubId == null) {
+            val last = sender.replyAddresses.firstOrNull()?.let { addr ->
+                withContext(Dispatchers.IO) { SmsStore.lastSim(context, addr) }
+            }
+            selectedSubId = sims.firstOrNull { it.subscriptionId == last }?.subscriptionId ?: sims.first().subscriptionId
+        }
+    }
     val flight = remember { Flight() }
     flight.newestMine = messages.lastOrNull { !it.incoming }?.key
+
+    LaunchedEffect(targetMessageKey, rows.size) {
+        val target = targetMessageKey ?: return@LaunchedEffect
+        val index = (pending + rows).indexOfFirst { it.key == target }
+        if (index >= 0) {
+            list.animateScrollToItem(index)
+            highlightKey = target
+            delay(1_600L)
+            highlightKey = null
+        }
+    }
 
     val newest = messages.lastOrNull()
     LaunchedEffect(newest?.key) {
@@ -271,6 +330,8 @@ fun ThreadScreen(
                     is Item.Bubble -> Bubble(
                         row = row,
                         fresh = row.message.key !in initialKeys,
+                        highlighted = row.message.key == highlightKey,
+                        onOpenImage = { viewerPart = it },
                         onCopied = { what -> scope.launch { snackbar.showSnackbar("Copied $what") } },
                         actions = actions,
                         onDeleteRefused = { scope.launch { snackbar.showSnackbar("Make Chitthi your SMS app to delete") } },
@@ -300,6 +361,9 @@ fun ThreadScreen(
                     messages = messages,
                     text = draft,
                     onText = { draft = it },
+                    sims = sims,
+                    selectedSubId = selectedSubId,
+                    onSelectSim = { selectedSubId = it },
                     onSendLater = { sendLater = true },
                     actions = actions,
                     showSendLaterHint = showSendLaterHint,
@@ -317,7 +381,7 @@ fun ThreadScreen(
         SendLaterSheet(
             title = "Send later",
             onPick = { at ->
-                actions.schedule(draft.trim(), at)
+                actions.schedule(draft.trim(), at, selectedSubId)
                 draft = ""
                 sendLater = false
             },
@@ -342,6 +406,13 @@ fun ThreadScreen(
                 actions.cancel(item)
             },
             onDelete = { actions.cancel(item) },
+        )
+    }
+    viewerPart?.let { part ->
+        MmsImageViewer(
+            part = part,
+            onDismiss = { viewerPart = null },
+            onFeedback = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
         )
     }
 }
@@ -425,6 +496,8 @@ private val urlPattern = Regex("(?i)\\b((?:https?://)?(?:[a-z0-9-]+\\.)+[a-z]{2,
 private fun Bubble(
     row: Item.Bubble,
     fresh: Boolean,
+    highlighted: Boolean,
+    onOpenImage: (MmsPart) -> Unit,
     onCopied: (String) -> Unit,
     actions: ThreadActions,
     onDeleteRefused: () -> Unit,
@@ -454,6 +527,11 @@ private fun Bubble(
         mine -> scheme.onPrimary
         else -> scheme.onSurface
     }
+    val highlightAlpha by animateFloatAsState(
+        targetValue = if (highlighted) 1f else 0f,
+        animationSpec = tween(durationMillis = 360),
+        label = "jumpHighlight",
+    )
     val flight = LocalFlight.current
     // the text you just sent: its words are flying here from the box, so the bubble waits for them unseen
     val flown = fresh && flight.carries(m)
@@ -482,15 +560,26 @@ private fun Bubble(
                     .onGloballyPositioned { if (flown) flight.target = it.boundsInRoot() }
                     .clip(shape)
                     .background(container)
+                    .then(
+                        if (highlightAlpha > 0.01f) {
+                            Modifier
+                                .border(2.5.dp, scheme.tertiary.copy(alpha = highlightAlpha), shape)
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(scheme.tertiary.copy(alpha = 0.16f * highlightAlpha))
+                                }
+                        } else Modifier
+                    )
                     .combinedClickable(
                         interactionSource = interaction,
                         indication = null,
+                        hapticFeedbackEnabled = false,
                         onClick = { if (m.box == MessageBox.Failed) actions.retry(m) },
                         onLongClick = { haptics.play(Haptic.Hold); menu = true },
                     )
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
-                if (m.isMms && m.hasImage) MmsImages(m)
+                if (m.isMms && m.hasImage) MmsImages(m, onOpenImage = onOpenImage)
                 if (m.body.isNotBlank()) {
                     Text(
                         annotated(m.body, row.verdict.otp, content, scheme.tertiaryContainer, scheme.onTertiaryContainer) { code ->
@@ -550,9 +639,10 @@ private fun Bubble(
 }
 
 @Composable
-private fun MmsImages(m: Message) {
+private fun MmsImages(m: Message, onOpenImage: (MmsPart) -> Unit) {
     val context = LocalContext.current
-    val parts by produceState(emptyList<io.github.jaswantk917.chitthi.model.MmsPart>(), m.key) {
+    val haptics = rememberHaptics()
+    val parts by produceState(emptyList<MmsPart>(), m.key) {
         value = withContext(Dispatchers.IO) { SmsStore.mmsParts(context, m.id) }
     }
     parts.filter { it.contentType.startsWith("image/") }.forEach { part ->
@@ -560,10 +650,168 @@ private fun MmsImages(m: Message) {
             model = part.uri,
             contentDescription = "Picture",
             contentScale = ContentScale.Crop,
-            modifier = Modifier.padding(bottom = 6.dp).widthIn(max = 272.dp).heightIn(max = 320.dp).clip(RoundedCornerShape(16.dp)),
+            modifier = Modifier
+                .padding(bottom = 6.dp)
+                .widthIn(max = 272.dp)
+                .heightIn(max = 320.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .clickable { haptics.play(Haptic.Tap); onOpenImage(part) },
         )
     }
 }
+
+@Composable
+private fun MmsImageViewer(
+    part: MmsPart,
+    onDismiss: () -> Unit,
+    onFeedback: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val haptics = rememberHaptics()
+    val scope = rememberCoroutineScope()
+    var scale by remember(part.uri) { mutableFloatStateOf(1f) }
+    var offset by remember(part.uri) { mutableStateOf(Offset.Zero) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+        ) {
+            AsyncImage(
+                model = part.uri,
+                contentDescription = "Full screen picture",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(part.uri) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val next = (scale * zoom).coerceIn(1f, 5f)
+                            scale = next
+                            if (next <= 1.02f) {
+                                offset = Offset.Zero
+                            } else {
+                                val maxX = size.width * (next - 1f) / 2f
+                                val maxY = size.height * (next - 1f) / 2f
+                                offset = Offset(
+                                    (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                    (offset.y + pan.y).coerceIn(-maxY, maxY),
+                                )
+                            }
+                        }
+                    }
+                    .pointerInput(part.uri) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                haptics.play(Haptic.Tap)
+                                if (scale > 1.5f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    scale = 2.6f
+                                }
+                            },
+                        )
+                    }
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    },
+            )
+            Row(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.65f), 1f to Color.Transparent))
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { haptics.play(Haptic.Tap); onDismiss() }) {
+                    Icon(Icons.Rounded.Close, "Close", tint = Color.White)
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(
+                    onClick = {
+                        haptics.play(Haptic.Tap)
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) { shareMmsImage(context, part) }
+                            if (!ok) onFeedback("Couldn't share picture")
+                        }
+                    },
+                ) {
+                    Icon(Icons.Rounded.Share, "Share", tint = Color.White)
+                }
+                IconButton(
+                    onClick = {
+                        haptics.play(Haptic.Copy)
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) { saveMmsImage(context, part) }
+                            onFeedback(if (ok) "Saved to gallery" else "Couldn't save picture")
+                        }
+                    },
+                ) {
+                    Icon(Icons.Rounded.Download, "Save to gallery", tint = Color.White)
+                }
+            }
+        }
+    }
+}
+
+private fun imageExtension(mime: String): String = when {
+    mime.contains("png", ignoreCase = true) -> "png"
+    mime.contains("webp", ignoreCase = true) -> "webp"
+    mime.contains("gif", ignoreCase = true) -> "gif"
+    else -> "jpg"
+}
+
+private fun shareMmsImage(context: Context, part: MmsPart): Boolean = runCatching {
+    val dir = File(context.cacheDir, "mms").apply { mkdirs() }
+    val out = File(dir, "share_${System.currentTimeMillis()}.${imageExtension(part.contentType)}")
+    context.contentResolver.openInputStream(part.uri)?.use { input ->
+        out.outputStream().use { output -> input.copyTo(output) }
+    } ?: return false
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", out)
+    val intent = Intent(Intent.ACTION_SEND)
+        .setType(part.contentType)
+        .putExtra(Intent.EXTRA_STREAM, uri)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    val chooser = Intent.createChooser(intent, "Share picture").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(chooser)
+    true
+}.getOrDefault(false)
+
+private fun saveMmsImage(context: Context, part: MmsPart): Boolean = runCatching {
+    val name = "Chitthi_${System.currentTimeMillis()}.${imageExtension(part.contentType)}"
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, name)
+        put(MediaStore.Images.Media.MIME_TYPE, part.contentType)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Chitthi")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+    }
+    val dest = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+    val copied = context.contentResolver.openInputStream(part.uri)?.use { input ->
+        context.contentResolver.openOutputStream(dest)?.use { output ->
+            input.copyTo(output)
+            true
+        }
+    } ?: false
+    if (!copied) {
+        context.contentResolver.delete(dest, null, null)
+        return false
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        context.contentResolver.update(dest, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+    }
+    true
+}.getOrDefault(false)
 
 private fun annotated(
     body: String,
@@ -611,14 +859,19 @@ private fun Composer(
     messages: List<Message>,
     text: String,
     onText: (String) -> Unit,
+    sims: List<ActiveSim>,
+    selectedSubId: Int?,
+    onSelectSim: (Int) -> Unit,
     onSendLater: () -> Unit,
     actions: ThreadActions,
     showSendLaterHint: Boolean = false,
     onSendLaterUsed: () -> Unit = {},
 ) {
     val haptics = rememberHaptics()
+    val scheme = MaterialTheme.colorScheme
     val flight = LocalFlight.current
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
+    var simMenuOpen by remember { mutableStateOf(false) }
     val last = messages.lastOrNull()
     LaunchedEffect(last?.key) {
         suggestions = emptyList()
@@ -626,14 +879,20 @@ private fun Composer(
             suggestions = actions.smartReplies(messages.takeLast(8).map { !it.incoming to it.body })
         }
     }
-    val surface = MaterialTheme.colorScheme.surface
+    val segInfo = remember(text) { SmsSender.segmentInfo(text) }
+    val showCounter = segInfo.segments > 1 || (segInfo.segments == 1 && segInfo.remaining <= 20)
+    val showMetaRow = sims.size > 1 || showCounter
+    val activeSim = remember(sims, selectedSubId) {
+        sims.firstOrNull { it.subscriptionId == selectedSubId } ?: sims.firstOrNull()
+    }
+    val surface = scheme.surface
     Column(
         Modifier
             .fillMaxWidth()
             .background(Brush.verticalGradient(0f to surface.copy(alpha = 0f), 0.35f to surface.copy(alpha = 0.92f), 1f to surface))
             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-            .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
+            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
     ) {
         AnimatedVisibility(
             suggestions.isNotEmpty() && text.isEmpty(),
@@ -645,7 +904,7 @@ private fun Composer(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.AutoAwesome, "Suggested by Gemini Nano", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.AutoAwesome, "Suggested by Gemini Nano", tint = scheme.primary, modifier = Modifier.size(18.dp))
                 suggestions.forEachIndexed { i, suggestion ->
                     var shown by remember(suggestion) { mutableStateOf(false) }
                     LaunchedEffect(suggestion) { motionDelay(i * 70L); shown = true }
@@ -655,6 +914,99 @@ private fun Composer(
                         label = { Text(suggestion) },
                         shape = CircleShape,
                         modifier = Modifier.graphicsLayer { scaleX = s; scaleY = s; alpha = ((s - 0.6f) / 0.4f).coerceIn(0f, 1f) },
+                    )
+                }
+            }
+        }
+        AnimatedVisibility(
+            showMetaRow,
+            enter = expandVertically(spring(dampingRatio = 0.8f)) + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 4.dp, end = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (sims.size > 1 && activeSim != null) {
+                    Box {
+                        Surface(
+                            color = scheme.surfaceContainerHigh,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { haptics.play(Haptic.Tap); simMenuOpen = true },
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.SimCard,
+                                    null,
+                                    tint = scheme.primary,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    "SIM ${activeSim.slot} · ${activeSim.label}",
+                                    style = MaterialTheme.typography.labelMediumEmphasized,
+                                    color = scheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = simMenuOpen,
+                            onDismissRequest = { simMenuOpen = false },
+                            shape = RoundedCornerShape(20.dp),
+                        ) {
+                            sims.forEach { sim ->
+                                val picked = sim.subscriptionId == activeSim.subscriptionId
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                "SIM ${sim.slot} · ${sim.label}",
+                                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                            )
+                                            sim.number?.let { num ->
+                                                Text(
+                                                    num,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = scheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (picked) Icons.Rounded.Check else Icons.Rounded.SimCard,
+                                            null,
+                                            tint = if (picked) scheme.primary else scheme.onSurfaceVariant,
+                                        )
+                                    },
+                                    onClick = {
+                                        haptics.play(Haptic.Segment)
+                                        onSelectSim(sim.subscriptionId)
+                                        simMenuOpen = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                if (showCounter) {
+                    val label = if (segInfo.segments > 1) {
+                        "${segInfo.remaining} left · ${segInfo.segments} SMS"
+                    } else {
+                        "${segInfo.remaining} left"
+                    }
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (segInfo.segments > 1) scheme.tertiary else scheme.onSurfaceVariant,
                     )
                 }
             }
@@ -669,8 +1021,8 @@ private fun Composer(
                 colors = TextFieldDefaults.colors(
                     focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
                     unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedContainerColor = scheme.surfaceContainerHigh,
+                    unfocusedContainerColor = scheme.surfaceContainerHigh,
                 ),
                 modifier = Modifier.weight(1f).heightIn(min = 56.dp).onGloballyPositioned { flight.field = it.boundsInRoot() },
             )
@@ -702,7 +1054,7 @@ private fun Composer(
                 onClick = {
                     haptics.play(Haptic.Send)
                     flight.launch(text.trim())
-                    actions.send(text.trim())
+                    actions.send(text.trim(), selectedSubId)
                     onText("")
                 },
                 enabled = canSend,

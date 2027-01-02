@@ -1,37 +1,18 @@
 package io.github.jaswantk917.ghanti.ui.home
 
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.LayoutCoordinates
-import io.github.jaswantk917.ghanti.ui.util.motionDelay
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import io.github.jaswantk917.ghanti.data.Birthdays
-import java.time.LocalDate
-import androidx.compose.runtime.CompositionLocalProvider
-import io.github.jaswantk917.ghanti.ui.components.LocalBirthdays
-import io.github.jaswantk917.ghanti.data.CallEntry
-import io.github.jaswantk917.ghanti.data.LocalPictures
-
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.material.icons.rounded.Cake
-import androidx.compose.foundation.border
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.EnterTransition
-import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.text.TextAutoSize
+import android.telecom.PhoneAccountHandle
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,7 +20,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -82,21 +65,29 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallMade
 import androidx.compose.material.icons.automirrored.rounded.CallMissed
 import androidx.compose.material.icons.automirrored.rounded.CallReceived
 import androidx.compose.material.icons.automirrored.rounded.Notes
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeliveryDining
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FiberManualRecord
@@ -106,9 +97,11 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SimCard
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -134,6 +127,8 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -149,6 +144,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -160,24 +156,38 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import io.github.jaswantk917.ghanti.data.ActiveSim
+import io.github.jaswantk917.ghanti.data.Birthdays
+import io.github.jaswantk917.ghanti.data.CallEntry
 import io.github.jaswantk917.ghanti.data.Contact
 import io.github.jaswantk917.ghanti.data.HomeState
 import io.github.jaswantk917.ghanti.data.Kind
+import io.github.jaswantk917.ghanti.data.LocalPictures
+import io.github.jaswantk917.ghanti.data.RecentGroup
 import io.github.jaswantk917.ghanti.data.RecentRow
 import io.github.jaswantk917.ghanti.data.RecentsFilter
 import io.github.jaswantk917.ghanti.data.RecentsFiltering
+import io.github.jaswantk917.ghanti.data.RecordChoice
+import io.github.jaswantk917.ghanti.data.RecordRule
+import io.github.jaswantk917.ghanti.data.Sims
 import io.github.jaswantk917.ghanti.data.Suggested
 import io.github.jaswantk917.ghanti.data.Suggestions
 import io.github.jaswantk917.ghanti.signals.DeliveryRules
@@ -186,18 +196,22 @@ import io.github.jaswantk917.ghanti.signals.StrangersRing
 import io.github.jaswantk917.ghanti.signals.Strength
 import io.github.jaswantk917.ghanti.ui.components.Avatar
 import io.github.jaswantk917.ghanti.ui.components.AvatarHint
+import io.github.jaswantk917.ghanti.ui.components.LocalBirthdays
 import io.github.jaswantk917.ghanti.ui.components.MemoSheet
 import io.github.jaswantk917.ghanti.ui.components.pressMorph
-import io.github.jaswantk917.ghanti.data.RecordChoice
-import io.github.jaswantk917.ghanti.data.RecordRule
 import io.github.jaswantk917.ghanti.ui.util.Haptic
 import io.github.jaswantk917.ghanti.ui.util.clockTime
 import io.github.jaswantk917.ghanti.ui.util.dayLabel
 import io.github.jaswantk917.ghanti.ui.util.edgeBlur
+import io.github.jaswantk917.ghanti.ui.util.motionDelay
 import io.github.jaswantk917.ghanti.ui.util.pressScale
 import io.github.jaswantk917.ghanti.ui.util.rememberHaptics
 import io.github.jaswantk917.ghanti.ui.util.sameDay
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -218,6 +232,12 @@ interface HomeActions : ContactCardActions {
     override fun setRecordRule(numbers: List<String>, rule: RecordRule?)
     fun saveMemo(number: String, at: Long, label: String?, note: String)
     fun delete(row: RecentRow)
+    /** removes specific call log ids (used by Undo delete and single-entry removal) */
+    fun deleteEntries(ids: List<Long>) {}
+    /** opens WhatsApp chat for a number (contact row or wa.me fallback) */
+    fun openWhatsAppChat(number: String) {}
+    /** dials [number] through a specific SIM handle on dual-SIM devices */
+    fun callWithSim(number: String, handle: PhoneAccountHandle) = call(number)
     fun keypad()
     fun settings()
     fun expecting()
@@ -232,6 +252,54 @@ interface HomeActions : ContactCardActions {
     override fun openInContacts(id: Long) = openContact(id)
     override fun whatsApp(row: io.github.jaswantk917.ghanti.data.WhatsApp.Row) {}
     override fun setCallOnWhatsApp(numbers: List<String>, on: Boolean) {}
+}
+
+/** Strips pending-deleted call log ids from [rows] for instant optimistic removal + Undo. */
+internal fun excludeDeletedEntries(rows: List<RecentRow>, deletedIds: Set<Long>): List<RecentRow> {
+    if (deletedIds.isEmpty()) return rows
+    return rows.mapNotNull { row ->
+        val kept = row.group.entries.filter { it.id !in deletedIds }
+        when {
+            kept.isEmpty() -> null
+            kept.size == row.group.entries.size -> row
+            else -> row.copy(
+                group = RecentGroup(kept),
+                memos = row.memos.filterKeys { it !in deletedIds },
+                recordings = row.recordings.filterKeys { it !in deletedIds },
+            )
+        }
+    }
+}
+
+/** Searches Recents across caller title/name, phone digits, confirmed labels, guesses, and notes. */
+internal fun filterRecentsByQuery(rows: List<RecentRow>, query: String): List<RecentRow> {
+    val q = query.trim().lowercase()
+    if (q.isEmpty()) return rows
+    val digits = q.filter(Char::isDigit)
+    return rows.filter { row ->
+        row.title.lowercase().contains(q) ||
+            (row.name?.lowercase()?.contains(q) == true) ||
+            (row.label?.lowercase()?.contains(q) == true) ||
+            (row.before?.lowercase()?.contains(q) == true) ||
+            (row.outcome?.guess?.brief?.lowercase()?.contains(q) == true) ||
+            row.memos.values.any { it.note.lowercase().contains(q) || it.label?.lowercase()?.contains(q) == true } ||
+            (digits.length >= 2 && row.group.number.filter(Char::isDigit).contains(digits))
+    }
+}
+
+/** Formats call duration cleanly without truncating minutes or overflowing hours ("45s", "1m 55s", "2 min", "1h 25m"). */
+internal fun talkTime(sec: Long): String = when {
+    sec < 60 -> "${sec}s"
+    sec < 3_600 -> {
+        val m = sec / 60
+        val s = sec % 60
+        if (s == 0L) "$m min" else "${m}m ${s}s"
+    }
+    else -> {
+        val h = sec / 3_600
+        val m = (sec % 3_600) / 60
+        if (m == 0L) "${h}h" else "${h}h ${m}m"
+    }
 }
 
 /** [screensCalls]: Android asks the "Caller ID & spam app" whether a call rings, a separate role from the phone app */
@@ -260,7 +328,7 @@ fun HomeScreen(
     pagerScrollEnabled: Boolean = true,
     onSettingsBoundsChanged: (Rect) -> Unit = {},
 ) {
-    val today = LocalDate.now()
+    val today = remember(now) { Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate() }
     val birthdays = remember(state.contacts, today) { state.contacts.filter { Birthdays.isToday(it.birthday, today) }.map { it.id }.toSet() }
     CompositionLocalProvider(LocalBirthdays provides birthdays) {
         HomeBody(
@@ -319,14 +387,71 @@ private fun HomeBody(
     var query by rememberSaveable { mutableStateOf("") }
     var searchHeight by remember { mutableFloatStateOf(0f) }
     var searchHide by remember { mutableFloatStateOf(0f) }
-    // recents filter chip bar stays tucked away until opened or a filter is active
+    // recents filter chip bar & search stay tucked away until opened or active
     var filter by rememberSaveable { mutableStateOf(RecentsFilter.All) }
     var filtersOpen by rememberSaveable { mutableStateOf(initialFiltersOpen) }
+    var recentsQuery by rememberSaveable { mutableStateOf("") }
+    var recentsSearchOpen by rememberSaveable { mutableStateOf(false) }
     val availableFilters = remember(record != null) { RecentsFilter.available(hasRecorder = record != null) }
     LaunchedEffect(availableFilters) {
         if (filter !in availableFilters) filter = RecentsFilter.All
     }
     var lastFilter by remember { mutableStateOf(filter) }
+
+    // Delayed-commit Undo delete: hides rows optimistically and deletes after snackbar timeout
+    var pendingDeleted by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var pendingCommit by remember { mutableStateOf<Pair<List<Long>, Job>?>(null) }
+    fun commitEntries(ids: List<Long>) {
+        actions.deleteEntries(ids)
+    }
+    fun flushPendingDelete() {
+        val prev = pendingCommit ?: return
+        pendingCommit = null
+        prev.second.cancel()
+        commitEntries(prev.first)
+        pendingDeleted = pendingDeleted - prev.first.toSet()
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            pendingCommit?.let { (ids, job) ->
+                job.cancel()
+                commitEntries(ids)
+            }
+        }
+    }
+    fun requestDelete(ids: List<Long>, message: String) {
+        if (ids.isEmpty()) return
+        flushPendingDelete()
+        pendingDeleted = pendingDeleted + ids
+        val job = scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val result = snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short)
+            pendingCommit = null
+            if (result == SnackbarResult.ActionPerformed) {
+                pendingDeleted = pendingDeleted - ids.toSet()
+            } else {
+                commitEntries(ids)
+                pendingDeleted = pendingDeleted - ids.toSet()
+            }
+        }
+        pendingCommit = ids to job
+    }
+    val activeRecents = remember(state.recents, pendingDeleted) { excludeDeletedEntries(state.recents, pendingDeleted) }
+    val filterCounts = remember(activeRecents, availableFilters, hideOldDeliveries, now) {
+        availableFilters.filter { it != RecentsFilter.All }.associateWith { f ->
+            RecentsFiltering.apply(activeRecents, f, hideOldDeliveries, now).size
+        }
+    }
+
+    // Preserve bold highlight on newly missed calls for this session even after recentsSeen() clears Calls.NEW
+    var unseenMissed by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val freshlyNewMissed = remember(state.recents) {
+        state.recents.flatMap { it.group.entries }.filter { it.kind == Kind.Missed && it.isNew }.map { it.id }
+    }
+    LaunchedEffect(freshlyNewMissed) {
+        if (freshlyNewMissed.isNotEmpty()) unseenMissed = unseenMissed + freshlyNewMissed
+    }
+
     // the bottom dock + keypad follow the way you've kept scrolling, not every twitch: catching a
     // fling starts a drag with no slop, so a finger's wobble scrolls back a pixel or two
     var dockOpen by remember { mutableStateOf(true) }
@@ -394,15 +519,18 @@ private fun HomeBody(
     LaunchedEffect(pager) {
         snapshotFlow { pager.currentPage }.distinctUntilChanged().drop(1).collect { page ->
             haptics.play(Haptic.Segment)
-            if (page != 1) focus.clearFocus()
+            focus.clearFocus()
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { focus.clearFocus() }
     LaunchedEffect(pager.currentPage, state.recents.size) { if (pager.currentPage == 0) actions.recentsSeen() }
-    // back on Recents clears an active filter/bar first; back from Contacts clears search then returns to Recents
-    BackHandler(enabled = pagerScrollEnabled && pager.currentPage == 0 && (filter != RecentsFilter.All || filtersOpen)) {
-        filter = RecentsFilter.All
-        filtersOpen = false
+    // back on Recents clears search first, then filter/bar; back from Contacts clears search then returns to Recents
+    BackHandler(enabled = pagerScrollEnabled && pager.currentPage == 0 && (recentsSearchOpen || recentsQuery.isNotEmpty() || filter != RecentsFilter.All || filtersOpen)) {
+        when {
+            recentsQuery.isNotEmpty() -> recentsQuery = ""
+            recentsSearchOpen -> { recentsSearchOpen = false; focus.clearFocus() }
+            else -> { filter = RecentsFilter.All; filtersOpen = false }
+        }
     }
     BackHandler(enabled = pagerScrollEnabled && pager.currentPage == 1) {
         if (query.isNotEmpty()) query = "" else scope.launch { pager.animateScrollToPage(0) }
@@ -440,22 +568,28 @@ private fun HomeBody(
                 val padding = PaddingValues(start = safeStart, end = safeEnd, top = headerHeight + 4.dp, bottom = listBottomPad)
                 if (page == 0) {
                     RecentsPage(
-                        recents = state.recents,
+                        recents = activeRecents,
                         contacts = state.contacts,
+                        sims = state.sims,
                         usual = usual,
                         hiddenFaces = hiddenFaces,
+                        unseenMissed = unseenMissed,
                         setup = setup,
                         list = recentsList,
                         padding = padding,
                         actions = actions,
                         elsewhere = state.whatsAppCalls,
                         filter = filter,
+                        searchQuery = recentsQuery,
                         hideOldDeliveries = hideOldDeliveries,
                         now = now,
                         onSelectFilter = { next ->
                             filter = next
                             if (next != RecentsFilter.All) filtersOpen = true
                         },
+                        onClearSearch = { recentsQuery = "" },
+                        onMarkRowSeen = { row -> unseenMissed = unseenMissed - row.group.entries.map { it.id }.toSet() },
+                        onDeleteIds = ::requestDelete,
                     ) { person ->
                         actions.hideFace(person.number, true)
                         scope.launch {
@@ -474,6 +608,18 @@ private fun HomeBody(
                         padding = PaddingValues(start = safeStart, end = safeEnd, top = headerHeight + searchDp - 8.dp, bottom = listBottomPad),
                         actions = actions,
                         record = record,
+                        onRemoveFavoriteWithUndo = { contact ->
+                            actions.setStarred(contact.id, false)
+                            scope.launch {
+                                snackbar.currentSnackbarData?.dismiss()
+                                val res = snackbar.showSnackbar(
+                                    "Removed ${contact.name.substringBefore(' ')} from favourites",
+                                    actionLabel = "Undo",
+                                    duration = SnackbarDuration.Short,
+                                )
+                                if (res == SnackbarResult.ActionPerformed) actions.setStarred(contact.id, true)
+                            }
+                        },
                     )
                 }
             }
@@ -499,9 +645,24 @@ private fun HomeBody(
             setup = setup,
             expecting = expecting,
             strangersRingUntil = strangersRingUntil,
+            now = now,
             filter = filter,
             filtersOpen = filtersOpen,
             availableFilters = availableFilters,
+            filterCounts = filterCounts,
+            recentsSearchOpen = recentsSearchOpen,
+            recentsQuery = recentsQuery,
+            onToggleRecentsSearch = {
+                if (recentsSearchOpen || recentsQuery.isNotEmpty()) {
+                    recentsQuery = ""
+                    recentsSearchOpen = false
+                    focus.clearFocus()
+                } else {
+                    recentsSearchOpen = true
+                    if (collapse > 0f) scope.launch { animate(collapse, 0f, animationSpec = reveal) { v, _ -> collapse = v } }
+                }
+            },
+            onRecentsQueryChange = { recentsQuery = it },
             onToggleFilters = {
                 if (filter != RecentsFilter.All) {
                     filter = RecentsFilter.All
@@ -559,9 +720,15 @@ private fun Header(
     setup: Setup,
     expecting: List<Signal>,
     strangersRingUntil: Long,
+    now: Long,
     filter: RecentsFilter,
     filtersOpen: Boolean,
     availableFilters: List<RecentsFilter>,
+    filterCounts: Map<RecentsFilter, Int>,
+    recentsSearchOpen: Boolean,
+    recentsQuery: String,
+    onToggleRecentsSearch: () -> Unit,
+    onRecentsQueryChange: (String) -> Unit,
     onToggleFilters: () -> Unit,
     onFilterChange: (RecentsFilter) -> Unit,
     actions: HomeActions,
@@ -575,8 +742,8 @@ private fun Header(
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberHaptics()
-    val surface = MaterialTheme.colorScheme
-        .surface
+    val scheme = MaterialTheme.colorScheme
+    val surface = scheme.surface
     val motion = MaterialTheme.motionScheme
     val actionSize = if (compact) 40.dp else 44.dp
     Column(
@@ -613,6 +780,10 @@ private fun Header(
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val onStatusClick = {
+                haptics.play(Haptic.Tap)
+                if (setup.ready) actions.expecting() else actions.makeDefault()
+            }
             if (compact) {
                 Row(
                     Modifier.weight(1f),
@@ -620,18 +791,12 @@ private fun Header(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text("Ghanti", style = MaterialTheme.typography.headlineMediumEmphasized)
-                    StatusLine(setup, expecting, strangersRingUntil, onClick = {
-                        haptics.play(Haptic.Tap)
-                        if (setup.ready) actions.expecting() else actions.makeDefault()
-                    })
+                    StatusLine(setup, expecting, strangersRingUntil, now, onClick = onStatusClick)
                 }
             } else {
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text("Ghanti", style = MaterialTheme.typography.displaySmallEmphasized)
-                    StatusLine(setup, expecting, strangersRingUntil, onClick = {
-                        haptics.play(Haptic.Tap)
-                        if (setup.ready) actions.expecting() else actions.makeDefault()
-                    })
+                    StatusLine(setup, expecting, strangersRingUntil, now, onClick = onStatusClick)
                 }
             }
             AnimatedVisibility(
@@ -640,6 +805,37 @@ private fun Header(
                 exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val searchActive = recentsSearchOpen || recentsQuery.isNotEmpty()
+                    val searchPress = remember { MutableInteractionSource() }
+                    FilledTonalIconButton(
+                        onClick = {
+                            haptics.play(if (searchActive) Haptic.ToggleOff else Haptic.Tap)
+                            onToggleRecentsSearch()
+                        },
+                        shape = pressMorph(MaterialShapes.Circle, MaterialShapes.Cookie6Sided, searchPress),
+                        interactionSource = searchPress,
+                        colors = if (searchActive) {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = scheme.primaryContainer,
+                                contentColor = scheme.onPrimaryContainer,
+                            )
+                        } else {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = scheme.surfaceContainerHigh,
+                                contentColor = scheme.onSurfaceVariant,
+                            )
+                        },
+                        modifier = Modifier
+                            .size(actionSize)
+                            .pressScale(searchPress, 0.94f),
+                    ) {
+                        Icon(
+                            if (searchActive) Icons.Rounded.Close else Icons.Rounded.Search,
+                            contentDescription = if (searchActive) "Close call search" else "Search calls",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
                     val filterActive = filtersOpen || filter != RecentsFilter.All
                     val filterPress = remember { MutableInteractionSource() }
                     FilledTonalIconButton(
@@ -651,13 +847,13 @@ private fun Header(
                         interactionSource = filterPress,
                         colors = if (filterActive) {
                             IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                containerColor = scheme.primaryContainer,
+                                contentColor = scheme.onPrimaryContainer,
                             )
                         } else {
                             IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                containerColor = scheme.surfaceContainerHigh,
+                                contentColor = scheme.onSurfaceVariant,
                             )
                         },
                         modifier = Modifier
@@ -683,8 +879,8 @@ private fun Header(
                 shape = pressMorph(MaterialShapes.Cookie12Sided, MaterialShapes.Square, press),
                 interactionSource = press,
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    containerColor = scheme.surfaceContainerHigh,
+                    contentColor = scheme.onSurfaceVariant,
                 ),
                 modifier = Modifier
                     .size(actionSize)
@@ -692,6 +888,32 @@ private fun Header(
                     .graphicsLayer { alpha = if (hideSettings) 0f else 1f }
                     .pressScale(press, 0.94f),
             ) { Icon(Icons.Outlined.Settings, "Settings", modifier = Modifier.size(if (compact) 19.dp else 21.dp)) }
+        }
+        AnimatedVisibility(
+            visible = selected == 0 && (recentsSearchOpen || recentsQuery.isNotEmpty()),
+            enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+            exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            TextField(
+                value = recentsQuery,
+                onValueChange = onRecentsQueryChange,
+                placeholder = { Text("Search calls, notes, labels") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                trailingIcon = {
+                    AnimatedVisibility(recentsQuery.isNotEmpty(), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+                        IconButton(onClick = { onRecentsQueryChange("") }) { Icon(Icons.Rounded.Close, "Clear") }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(28.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    focusedContainerColor = scheme.surfaceContainerHigh,
+                    unfocusedContainerColor = scheme.surfaceContainerHigh,
+                ),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            )
         }
         AnimatedVisibility(
             visible = selected == 0 && (filtersOpen || filter != RecentsFilter.All),
@@ -706,6 +928,8 @@ private fun Header(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 availableFilters.forEach { item ->
+                    val count = filterCounts[item] ?: 0
+                    val chipText = if (item != RecentsFilter.All && count > 0) "${item.label} · $count" else item.label
                     FilterChip(
                         selected = filter == item,
                         onClick = {
@@ -713,7 +937,7 @@ private fun Header(
                             haptics.play(Haptic.Segment)
                             onFilterChange(next)
                         },
-                        label = { Text(item.label, maxLines = 1, softWrap = false) },
+                        label = { Text(chipText, maxLines = 1, softWrap = false) },
                         shape = CircleShape,
                     )
                 }
@@ -724,18 +948,24 @@ private fun Header(
 
 /** one line that says what Ghanti will do with the next stranger's call; tapping it explains why */
 @Composable
-private fun StatusLine(setup: Setup, expecting: List<Signal>, strangersRingUntil: Long, onClick: () -> Unit) {
+private fun StatusLine(
+    setup: Setup,
+    expecting: List<Signal>,
+    strangersRingUntil: Long,
+    now: Long,
+    onClick: () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     fun names(list: List<Signal>) = list.sortedByDescending { it.at }.map { if (it.brand == DeliveryRules.DELIVERY) "A delivery" else it.brand }.distinct().joinToString(", ")
     val live = expecting.filter { it.strength == Strength.Live }
     val (icon, text, tint) = when {
         !setup.isPhoneApp -> Triple(Icons.Rounded.Call, "Tap to make Ghanti your phone app", scheme.primary)
         !setup.screensCalls -> Triple(Icons.Rounded.NotificationsOff, "Tap to let Ghanti silence strangers", scheme.primary)
-        !setup.silencing -> Triple(Icons.Rounded.NotificationsActive, "Everyone rings", scheme.onSurfaceVariant)
-        strangersRingUntil > System.currentTimeMillis() ->
-            Triple(Icons.Rounded.NotificationsActive, StrangersRing.status(strangersRingUntil, System.currentTimeMillis()), scheme.tertiary)
+        strangersRingUntil > now ->
+            Triple(Icons.Rounded.NotificationsActive, StrangersRing.status(strangersRingUntil, now), scheme.tertiary)
         live.isNotEmpty() -> Triple(Icons.Rounded.DeliveryDining, "${names(live)} on the way · strangers ring", scheme.tertiary)
         expecting.isNotEmpty() -> Triple(Icons.Rounded.DeliveryDining, "${names(expecting)} due today · strangers ring", scheme.tertiary)
+        !setup.silencing -> Triple(Icons.Rounded.NotificationsActive, "Everyone rings", scheme.onSurfaceVariant)
         else -> Triple(Icons.Rounded.NotificationsOff, "Strangers ring silently", scheme.onSurfaceVariant)
     }
     AnimatedContent(text, label = "status") { shown ->
@@ -745,7 +975,14 @@ private fun StatusLine(setup: Setup, expecting: List<Signal>, strangersRingUntil
         ) {
             Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text(shown, style = MaterialTheme.typography.labelLarge, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                shown,
+                style = MaterialTheme.typography.labelLarge,
+                color = tint,
+                maxLines = 1,
+                autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = MaterialTheme.typography.labelLarge.fontSize, stepSize = 0.5.sp),
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -754,17 +991,23 @@ private fun StatusLine(setup: Setup, expecting: List<Signal>, strangersRingUntil
 private fun RecentsPage(
     recents: List<RecentRow>,
     contacts: List<Contact>,
+    sims: List<ActiveSim>,
     usual: Map<Long, String>,
     hiddenFaces: Set<String>,
+    unseenMissed: Set<Long>,
     setup: Setup,
     list: androidx.compose.foundation.lazy.LazyListState,
     padding: PaddingValues,
     actions: HomeActions,
     elsewhere: List<CallEntry>,
     filter: RecentsFilter,
+    searchQuery: String,
     hideOldDeliveries: Boolean,
     now: Long,
     onSelectFilter: (RecentsFilter) -> Unit,
+    onClearSearch: () -> Unit,
+    onMarkRowSeen: (RecentRow) -> Unit,
+    onDeleteIds: (List<Long>, String) -> Unit,
     onHideFace: (Suggested) -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
@@ -775,35 +1018,28 @@ private fun RecentsPage(
     val unfilteredVisible = remember(recents, hideOldDeliveries, now) {
         RecentsFiltering.apply(recents, RecentsFilter.All, hideOldDeliveries, now)
     }
-    val visible = remember(recents, unfilteredVisible, filter, hideOldDeliveries, now) {
+    val filtered = remember(recents, unfilteredVisible, filter, hideOldDeliveries, now) {
         if (filter == RecentsFilter.All) unfilteredVisible
         else RecentsFiltering.apply(recents, filter, hideOldDeliveries, now)
     }
-    val showFaces = filter == RecentsFilter.All && visible.isNotEmpty()
+    val visible = remember(filtered, searchQuery) {
+        filterRecentsByQuery(filtered, searchQuery)
+    }
+    val showFaces = filter == RecentsFilter.All && searchQuery.isBlank() && visible.isNotEmpty()
     // the faces' height is fixed, so their place is held from the first frame and the list never jumps
     val facesHeight = FACES_FIXED + with(density) { MaterialTheme.typography.labelLarge.lineHeight.toDp() }
     val facesPx = with(density) { facesHeight.roundToPx() }
     // rows under the bottom edge's fade can't be read; one behind the keypad button still shows its name
     val unseenPx = with(density) { (WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp).roundToPx() }
-    // the rows Recents shows at its top, measured with the faces above them in place: nobody you
-    // can already see is offered again
-    // a reload with the same rows in the same order (each return to the app) keeps the faces it had,
-    // rather than fading them out and back in; keyed on the unfiltered list so selecting and clearing
-    // a filter keeps the measured faces ready the moment the filter clears
     val held = remember { arrayOfNulls<Pair<List<Pair<String, String>>, Map<String, String>>>(1) }
     val numberOf = remember(unfilteredVisible) {
         val rows = unfilteredVisible.map { it.group.key to DeliveryRules.last10(it.group.number) }
         held[0]?.takeIf { it.first == rows }?.second ?: rows.toMap().also { held[0] = rows to it }
     }
-    // kept with the list it was measured on: one measured on the list before (or on "No calls yet" while the calls
-    // load) would pick faces for a frame, then swap them out once this list is measured
     var measured by remember { mutableStateOf<Pair<Map<String, String>, Set<String>>?>(null) }
     var measuredDims by remember { mutableStateOf(0 to 0) }
     val shown = measured?.takeIf { it.first === numberOf }?.second
     val firstUnfilteredKey = unfilteredVisible.firstOrNull()?.group?.key
-    // read once per list, so opening a row (pushing others down) or scrolling doesn't change the faces
-    // under your finger. Taken as soon as the faces' row is in sight, at the top or not: waiting for the
-    // list to rest exactly at its top left an empty space a thumb's pixel or two off it (user, 12-04)
     LaunchedEffect(list, numberOf, facesPx, unseenPx, showFaces) {
         if (!showFaces) return@LaunchedEffect
         if (measured?.first === numberOf && measuredDims == (facesPx to unseenPx)) return@LaunchedEffect
@@ -811,7 +1047,6 @@ private fun RecentsPage(
             val info = list.layoutInfo
             if (list.firstVisibleItemIndex != 0 || info.visibleItemsInfo.isEmpty()) return@snapshotFlow null
             if (firstUnfilteredKey != null && info.visibleItemsInfo.none { it.key == firstUnfilteredKey || it.key == "day-$firstUnfilteredKey" }) return@snapshotFlow null
-            // where each row sits with the list at its top: the rows only move up by what's scrolled
             val scrolled = list.firstVisibleItemScrollOffset
             val faces = info.visibleItemsInfo.firstOrNull { it.key == FACES_KEY }?.size ?: 0
             val end = info.viewportEndOffset - unseenPx - (facesPx - faces).coerceAtLeast(0)
@@ -820,9 +1055,11 @@ private fun RecentsPage(
         measured = numberOf to seen
         measuredDims = facesPx to unseenPx
     }
-    val anyone = remember(contacts, recents, usual, hiddenFaces, elsewhere) { Suggestions.pick(contacts, recents, usual, System.currentTimeMillis(), hidden = hiddenFaces, elsewhere = elsewhere).isNotEmpty() }
-    val suggested = remember(contacts, recents, usual, shown, hiddenFaces, elsewhere) {
-        shown?.let { Suggestions.pick(contacts, recents, usual, System.currentTimeMillis(), it, hidden = hiddenFaces, elsewhere = elsewhere) }.orEmpty()
+    val anyone = remember(contacts, recents, usual, hiddenFaces, elsewhere, now) {
+        Suggestions.pick(contacts, recents, usual, now, hidden = hiddenFaces, elsewhere = elsewhere).isNotEmpty()
+    }
+    val suggested = remember(contacts, recents, usual, shown, hiddenFaces, elsewhere, now) {
+        shown?.let { Suggestions.pick(contacts, recents, usual, now, it, hidden = hiddenFaces, elsewhere = elsewhere) }.orEmpty()
     }
     // the faces leaving still show who they were while they fade
     var lastSuggested by remember { mutableStateOf(suggested) }
@@ -869,11 +1106,8 @@ private fun RecentsPage(
         if (recents.isEmpty()) {
             item(key = "empty") { Empty("No calls yet", Modifier.animateItem()) }
         } else {
-            // always in the list, even when collapsed by a filter: removing it lets LazyColumn anchor on
-            // a filtered row and scroll the faces out of sight when the filter clears
             item(key = FACES_KEY) {
                 val motion = MaterialTheme.motionScheme
-                // room is kept while it isn't yet known who's on screen; it only folds away when filtered out or nobody's left to offer
                 AnimatedVisibility(
                     visible = showFaces && (if (shown == null) anyone else suggested.isNotEmpty()),
                     enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
@@ -885,8 +1119,6 @@ private fun RecentsPage(
                             enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f),
                             exit = fadeOut(motion.fastEffectsSpec()),
                         ) {
-                            // the row appearing is the fade above; this only crossfades one set of faces into another,
-                            // or the first faces faded in twice over and seemed slow to come
                             AnimatedContent(
                                 lastSuggested,
                                 contentKey = { people -> people.map { it.number } },
@@ -912,10 +1144,10 @@ private fun RecentsPage(
             }
             if (visible.isEmpty()) {
                 item(key = "empty-filtered") {
-                    if (filter != RecentsFilter.All) {
-                        EmptyAction(RecentsFiltering.emptyLabel(filter), "Show all", onClick = { onSelectFilter(RecentsFilter.All) }, Modifier.animateItem())
-                    } else {
-                        EmptyAction("Only older deliveries", "Show deliveries", onClick = { onSelectFilter(RecentsFilter.Deliveries) }, Modifier.animateItem())
+                    when {
+                        searchQuery.isNotBlank() -> EmptyAction("No calls matching \"$searchQuery\"", "Clear search", onClick = onClearSearch, Modifier.animateItem())
+                        filter != RecentsFilter.All -> EmptyAction(RecentsFiltering.emptyLabel(filter), "Show all", onClick = { onSelectFilter(RecentsFilter.All) }, Modifier.animateItem())
+                        else -> EmptyAction("Only older deliveries", "Show deliveries", onClick = { onSelectFilter(RecentsFilter.Deliveries) }, Modifier.animateItem())
                     }
                 }
             }
@@ -927,9 +1159,16 @@ private fun RecentsPage(
             item(key = row.group.key) {
                 RecentItem(
                     row = row,
+                    sims = sims,
+                    unseenMissed = unseenMissed,
                     open = open == row.group.key,
-                    onToggle = { open = if (open == row.group.key) null else row.group.key },
+                    onToggle = {
+                        onMarkRowSeen(row)
+                        open = if (open == row.group.key) null else row.group.key
+                    },
                     onMemo = { memoFor = row },
+                    onCallStarted = { onMarkRowSeen(row) },
+                    onDeleteIds = onDeleteIds,
                     actions = actions,
                     playback = playback,
                     modifier = Modifier.animateItem(),
@@ -976,6 +1215,7 @@ private fun Faces(people: List<Suggested>, modifier: Modifier = Modifier, onCall
                                 .combinedClickable(
                                     interactionSource = interaction,
                                     indication = null,
+                                    hapticFeedbackEnabled = false,
                                     onClickLabel = "Call",
                                     onLongClickLabel = "More",
                                     onLongClick = { haptics.play(Haptic.Hold); menuFor = person.number },
@@ -1061,12 +1301,25 @@ private fun hintFor(tag: String) = when {
 }
 
 @Composable
-private fun RecentItem(row: RecentRow, open: Boolean, onToggle: () -> Unit, onMemo: () -> Unit, actions: HomeActions, playback: RecentsPlayback, modifier: Modifier = Modifier) {
+private fun RecentItem(
+    row: RecentRow,
+    sims: List<ActiveSim>,
+    unseenMissed: Set<Long>,
+    open: Boolean,
+    onToggle: () -> Unit,
+    onMemo: () -> Unit,
+    onCallStarted: () -> Unit,
+    onDeleteIds: (List<Long>, String) -> Unit,
+    actions: HomeActions,
+    playback: RecentsPlayback,
+    modifier: Modifier = Modifier,
+) {
     val haptics = rememberHaptics()
     val scheme = MaterialTheme.colorScheme
     val latest = row.group.latest
     val silenced = row.outcome?.rang == false && latest.kind == Kind.Missed
     val missed = latest.kind == Kind.Missed && !silenced
+    val missedBold = missed && (latest.isNew || latest.id in unseenMissed)
     val interaction = remember { MutableInteractionSource() }
     val guess = row.outcome?.guess
     val label = row.label
@@ -1078,106 +1331,187 @@ private fun RecentItem(row: RecentRow, open: Boolean, onToggle: () -> Unit, onMe
     }
     val hasNote = row.memos.values.any { it.note.isNotBlank() }
     val face = remember { MutableInteractionSource() }
+    var rowMenuOpen by remember { mutableStateOf(false) }
+    var simMenuOpen by remember { mutableStateOf(false) }
+    val latestSim = remember(latest.phoneAccountId, sims) { Sims.match(latest.phoneAccountId, sims) }
+    val dialableSims = remember(sims) { sims.filter { it.handle != null } }
     Column(
         modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
-            // the open row's shade comes and goes with the opening, not in one frame; rounded, not clipping the
-            // row: a birthday cap may stand above its picture
             .rowShade(open),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .pressScale(interaction, 0.98f)
-                .combinedClickable(
-                    interactionSource = interaction,
-                    indication = null,
-                    onClick = { haptics.play(Haptic.Tap); onToggle() },
-                    onLongClick = { if (row.group.number.isNotBlank()) { haptics.play(Haptic.Copy); actions.copy(row.group.number) } },
-                )
-                .padding(horizontal = 8.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // the face opens the contact, or saves a stranger as one
-            // its own row, not its number: the same person twice in Recents, only the face you tapped steps aside
-            val faceKey = "recent:" + row.group.key
-            val faceAt = remember { mutableStateOf<LayoutCoordinates?>(null) }
-            Avatar(
-                name = row.name, photo = row.photo, seed = row.group.number, size = 48.dp,
-                picture = if (row.name != null) LocalPictures.current.of(number = row.group.number) else null,
-                birthday = row.contactId != null && row.contactId in LocalBirthdays.current,
-                hint = label?.let(::hintFor) ?: guess?.let { if (it.ride) AvatarHint.Ride else AvatarHint.Delivery } ?: AvatarHint.None,
-                modifier = Modifier
-                    .onGloballyPositioned { faceAt.value = it }
-                    // its picture is up in the card just now
-                    .graphicsLayer { if (CardOrigin.away == faceKey) alpha = 0f }
-                    .pressScale(face, 0.88f)
-                    .clip(CircleShape)
+        Box {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .pressScale(interaction, 0.98f)
                     .combinedClickable(
-                        interactionSource = face,
+                        interactionSource = interaction,
                         indication = null,
-                        enabled = row.contactId != null || row.group.number.isNotBlank(),
-                        onClick = {
-                            haptics.play(Haptic.Tap)
-                            row.contactId?.let { CardOrigin.start(faceKey, faceAt.value); actions.openContact(it) } ?: actions.addContact(row.group.number)
-                        },
-                    ),
-            )
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        row.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (missed) scheme.error else scheme.onSurface,
-                        fontWeight = if (missed && latest.isNew) FontWeight.Bold else null,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        hapticFeedbackEnabled = false,
+                        onClick = { haptics.play(Haptic.Tap); onToggle() },
+                        onLongClick = { haptics.play(Haptic.Hold); rowMenuOpen = true },
                     )
-                    if (row.group.entries.size > 1) {
-                        Text("  ${row.group.entries.size}", style = MaterialTheme.typography.titleMedium, color = scheme.onSurfaceVariant)
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val faceKey = "recent:" + row.group.key
+                val faceAt = remember { mutableStateOf<LayoutCoordinates?>(null) }
+                Avatar(
+                    name = row.name, photo = row.photo, seed = row.group.number, size = 48.dp,
+                    picture = if (row.name != null) LocalPictures.current.of(number = row.group.number) else null,
+                    birthday = row.contactId != null && row.contactId in LocalBirthdays.current,
+                    hint = label?.let(::hintFor) ?: guess?.let { if (it.ride) AvatarHint.Ride else AvatarHint.Delivery } ?: AvatarHint.None,
+                    modifier = Modifier
+                        .onGloballyPositioned { faceAt.value = it }
+                        .graphicsLayer { if (CardOrigin.away == faceKey) alpha = 0f }
+                        .pressScale(face, 0.88f)
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            interactionSource = face,
+                            indication = null,
+                            enabled = row.contactId != null || row.group.number.isNotBlank(),
+                            onClick = {
+                                haptics.play(Haptic.Tap)
+                                row.contactId?.let { CardOrigin.start(faceKey, faceAt.value); actions.openContact(it) } ?: actions.addContact(row.group.number)
+                            },
+                        ),
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            row.title,
+                            style = if (missedBold) MaterialTheme.typography.titleMediumEmphasized else MaterialTheme.typography.titleMedium,
+                            color = if (missed) scheme.error else scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (row.group.entries.size > 1) {
+                            Text("  ${row.group.entries.size}", style = MaterialTheme.typography.titleMedium, color = scheme.onSurfaceVariant)
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val (icon, kindLabel) = kindOf(latest.kind, silenced)
+                        Icon(icon, null, tint = if (missed) scheme.error else scheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        val tint = if (hint != null) scheme.tertiary else scheme.onSurfaceVariant
+                        Text(
+                            hint ?: kindLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = tint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Text(" · ${clockTime(latest.date)}", style = MaterialTheme.typography.bodyMedium, color = tint, maxLines = 1, softWrap = false)
+                        if (latestSim != null) {
+                            Spacer(Modifier.width(6.dp))
+                            SimSlotPill(latestSim.slot)
+                        }
+                        if (hasNote) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.AutoMirrored.Rounded.Notes, "Has a note", tint = scheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                        }
+                        if (row.recordings.isNotEmpty()) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Rounded.GraphicEq, "Recorded", tint = scheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                        }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val (icon, label) = kindOf(latest.kind, silenced)
-                    Icon(icon, null, tint = if (missed) scheme.error else scheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(5.dp))
-                    // a long guess gives way, never the time
-                    val tint = if (hint != null) scheme.tertiary else scheme.onSurfaceVariant
-                    Text(
-                        hint ?: label,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Text(" · ${clockTime(latest.date)}", style = MaterialTheme.typography.bodyMedium, color = tint, maxLines = 1, softWrap = false)
-                    if (hasNote) {
-                        Spacer(Modifier.width(6.dp))
-                        Icon(Icons.AutoMirrored.Rounded.Notes, "Has a note", tint = scheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
-                    }
-                    if (row.recordings.isNotEmpty()) {
-                        Spacer(Modifier.width(6.dp))
-                        Icon(Icons.Rounded.GraphicEq, "Recorded", tint = scheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                if (row.group.number.isNotBlank()) {
+                    Box {
+                        val press = remember { MutableInteractionSource() }
+                        val shape = pressMorph(MaterialShapes.Circle, MaterialShapes.Cookie6Sided, press)
+                        Box(
+                            Modifier
+                                .size(40.dp)
+                                .pressScale(press, 0.92f)
+                                .clip(shape)
+                                .background(scheme.secondaryContainer)
+                                .combinedClickable(
+                                    interactionSource = press,
+                                    indication = LocalIndication.current,
+                                    hapticFeedbackEnabled = false,
+                                    onClick = { haptics.play(Haptic.Send); onCallStarted(); actions.call(row.group.number) },
+                                    onLongClick = if (dialableSims.size > 1) ({ haptics.play(Haptic.Hold); simMenuOpen = true }) else null,
+                                )
+                                .semantics { contentDescription = "Call" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Call, null, tint = scheme.onSecondaryContainer, modifier = Modifier.size(20.dp))
+                        }
+                        if (dialableSims.size > 1) {
+                            DropdownMenu(expanded = simMenuOpen, onDismissRequest = { simMenuOpen = false }, shape = RoundedCornerShape(18.dp)) {
+                                dialableSims.forEach { sim ->
+                                    val title = if (sim.label.equals("SIM ${sim.slot}", ignoreCase = true)) sim.label else "SIM ${sim.slot} · ${sim.label}"
+                                    DropdownMenuItem(
+                                        text = { Text("Call on $title") },
+                                        leadingIcon = { Icon(Icons.Rounded.SimCard, null) },
+                                        onClick = {
+                                            simMenuOpen = false
+                                            haptics.play(Haptic.Send)
+                                            onCallStarted()
+                                            sim.handle?.let { actions.callWithSim(row.group.number, it) }
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
-            if (row.group.number.isNotBlank()) {
-                val press = remember { MutableInteractionSource() }
-                FilledTonalIconButton(
-                    onClick = { haptics.play(Haptic.Send); actions.call(row.group.number) },
-                    shape = pressMorph(MaterialShapes.Circle, MaterialShapes.Cookie6Sided, press),
-                    interactionSource = press,
-                ) { Icon(Icons.Rounded.Call, "Call") }
+            DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }, shape = RoundedCornerShape(18.dp)) {
+                if (row.group.number.isNotBlank()) {
+                    DropdownMenuItem(
+                        text = { Text("Copy number") },
+                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                        onClick = { rowMenuOpen = false; haptics.play(Haptic.Copy); actions.copy(row.group.number) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("WhatsApp") },
+                        leadingIcon = { Icon(Icons.Rounded.Chat, null) },
+                        onClick = { rowMenuOpen = false; haptics.play(Haptic.Tap); actions.openWhatsAppChat(row.group.number) },
+                    )
+                }
+                if (row.contactId != null) {
+                    DropdownMenuItem(
+                        text = { Text("Contact card") },
+                        leadingIcon = { Icon(Icons.Rounded.Person, null) },
+                        onClick = { rowMenuOpen = false; haptics.play(Haptic.Tap); actions.openContact(row.contactId) },
+                    )
+                } else if (row.group.number.isNotBlank()) {
+                    DropdownMenuItem(
+                        text = { Text("Save to contacts") },
+                        leadingIcon = { Icon(Icons.Rounded.PersonAdd, null) },
+                        onClick = { rowMenuOpen = false; haptics.play(Haptic.Tap); actions.addContact(row.group.number) },
+                    )
+                }
+                if (row.group.number.isNotBlank()) {
+                    DropdownMenuItem(
+                        text = { Text("Block number") },
+                        leadingIcon = { Icon(Icons.Rounded.Block, null) },
+                        onClick = { rowMenuOpen = false; haptics.play(Haptic.ToggleOn); actions.block(row.group.number) },
+                    )
+                }
+                val entryCount = row.group.entries.size
+                DropdownMenuItem(
+                    text = { Text(if (entryCount > 1) "Delete all $entryCount calls" else "Delete call") },
+                    leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) },
+                    onClick = {
+                        rowMenuOpen = false
+                        haptics.play(Haptic.Delete)
+                        val msg = if (entryCount > 1) "Removed $entryCount calls" else "Removed call"
+                        onDeleteIds(row.group.entries.map { it.id }, msg)
+                    },
+                )
             }
         }
         AnimatedVisibility(open, enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()), exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())) {
             Column(Modifier.padding(bottom = 12.dp).inViewOnOpen()) {
                 Column(Modifier.padding(start = 70.dp, end = 12.dp)) {
-                    // titled by who it was, so the number moves down here
                     if (row.name == null && label != null && row.group.number.isNotBlank()) {
                         Text(row.group.number, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface, modifier = Modifier.padding(bottom = 4.dp))
                     }
@@ -1188,13 +1522,41 @@ private fun RecentItem(row: RecentRow, open: Boolean, onToggle: () -> Unit, onMe
                             actions.saveMemo(row.group.number, latest.date, tag, row.memos[latest.id]?.note.orEmpty())
                         }
                     }
+                    val multiEntry = row.group.entries.size > 1
                     row.group.entries.forEach { e ->
-                        Text(
-                            listOfNotNull(clockTime(e.date), kindOf(e.kind, false).second, e.durationSec.takeIf { it > 0 }?.let(::talkTime)).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 1.dp),
-                        )
+                        val entrySilenced = row.outcome?.rang == false && e.kind == Kind.Missed
+                        val entrySim = Sims.match(e.phoneAccountId, sims)
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 1.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                listOfNotNull(
+                                    clockTime(e.date),
+                                    kindOf(e.kind, entrySilenced).second,
+                                    e.durationSec.takeIf { it > 0 }?.let(::talkTime),
+                                    entrySim?.let { "SIM ${it.slot}" },
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (multiEntry) {
+                                Box(
+                                    Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            haptics.play(Haptic.Delete)
+                                            onDeleteIds(listOf(e.id), "Removed call")
+                                        }
+                                        .semantics { contentDescription = "Remove this call entry" },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
                         row.recordings[e.id]?.let { RecordingPlayer(it, playback) }
                         row.memos[e.id]?.note?.takeIf { it.isNotBlank() }?.let { note ->
                             Text(
@@ -1212,17 +1574,40 @@ private fun RecentItem(row: RecentRow, open: Boolean, onToggle: () -> Unit, onMe
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                ) {
                     if (row.group.number.isNotBlank()) Action(Icons.Rounded.Sms, "Message") { actions.message(row.group.number) }
+                    if (row.group.number.isNotBlank()) Action(Icons.Rounded.Chat, "WhatsApp") { actions.openWhatsAppChat(row.group.number) }
                     Action(Icons.Rounded.EditNote, "Note") { onMemo() }
                     if (row.name == null && row.group.number.isNotBlank()) Action(Icons.Rounded.PersonAdd, "Save") { actions.addContact(row.group.number) }
-                    // copying is a long press on the row, so this spot goes to blocking
-                    if (row.group.number.isNotBlank()) Action(Icons.Rounded.Block, "Block") { haptics.play(Haptic.ToggleOn); actions.block(row.group.number) }
-                    Action(Icons.Rounded.Delete, "Remove") { haptics.play(Haptic.Delete); actions.delete(row) }
+                    if (row.group.number.isNotBlank()) Action(Icons.Rounded.Block, "Block", haptic = Haptic.ToggleOn) { actions.block(row.group.number) }
+                    val n = row.group.entries.size
+                    Action(Icons.Rounded.Delete, "Remove", haptic = Haptic.Delete) {
+                        onDeleteIds(row.group.entries.map { it.id }, if (n > 1) "Removed $n calls" else "Removed call")
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SimSlotPill(slot: Int) {
+    val scheme = MaterialTheme.colorScheme
+    Text(
+        "SIM $slot",
+        style = MaterialTheme.typography.labelSmall,
+        color = scheme.onSurfaceVariant,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(scheme.surfaceContainerHighest)
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+    )
 }
 
 /** "Was it Ownly delivery?": one tap remembers who called */
@@ -1256,18 +1641,21 @@ private fun kindOf(kind: Kind, silenced: Boolean): Pair<ImageVector, String> = w
     else -> Icons.AutoMirrored.Rounded.CallReceived to "Incoming"
 }
 
-private fun talkTime(sec: Long) = if (sec < 60) "${sec}s" else "${sec / 60} min"
-
 @Composable
-private fun Action(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun Action(icon: ImageVector, label: String, haptic: Haptic = Haptic.Tap, onClick: () -> Unit) {
     val haptics = rememberHaptics()
     val interaction = remember { MutableInteractionSource() }
     Column(
         Modifier
-            .widthIn(min = 64.dp)
+            .widthIn(min = 60.dp)
             .pressScale(interaction, 0.92f)
             .clip(RoundedCornerShape(16.dp))
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = { haptics.play(Haptic.Tap); onClick() })
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                hapticFeedbackEnabled = false,
+                onClick = { haptics.play(haptic); onClick() },
+            )
             .padding(vertical = 6.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -1343,11 +1731,14 @@ private fun ContactsPage(
     padding: PaddingValues,
     actions: HomeActions,
     record: RecordChoice?,
+    onRemoveFavoriteWithUndo: (Contact) -> Unit,
 ) {
     val haptics = rememberHaptics()
+    val scheme = MaterialTheme.colorScheme
     var open by rememberSaveable { mutableStateOf<Long?>(null) }
     var picking by remember { mutableStateOf<Contact?>(null) }
     var holding by remember { mutableStateOf<Contact?>(null) }
+    var pickingFavorites by remember { mutableStateOf(false) }
     var lastQuery by remember { mutableStateOf(query) }
     LaunchedEffect(query) {
         if (query == lastQuery) return@LaunchedEffect
@@ -1366,11 +1757,11 @@ private fun ContactsPage(
         }
     }
     val favorites = remember(contacts) { contacts.filter { it.starred } }
-    val showFavorites = query.isBlank() && favorites.isNotEmpty()
+    val showFavoritesBlock = query.isBlank() && contacts.isNotEmpty()
     // the letter each list item sits under, in list order, for the scroll thumb's bubble
-    val letters = remember(shown, showFavorites, query) {
+    val letters = remember(shown, showFavoritesBlock, query) {
         buildList {
-            if (showFavorites) add('★')
+            if (showFavoritesBlock) add('★')
             if (shown.isEmpty()) add(null)
             shown.forEachIndexed { i, c ->
                 val letter = letterOf(c)
@@ -1381,19 +1772,117 @@ private fun ContactsPage(
     }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
-            if (showFavorites) {
+            if (showFavoritesBlock) {
                 item(key = "favorites") {
-                    Favorites(
-                        favorites, usual,
-                        onTap = { c ->
-                            val number = c.usualNumber(usual[c.id])
-                            if (number != null) { haptics.play(Haptic.Send); actions.call(number.number) } else { haptics.play(Haptic.Tap); picking = c }
-                        },
-                        onHold = { c -> haptics.play(Haptic.Hold); holding = c },
-                    )
+                    if (favorites.isNotEmpty()) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 8.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Favourites", style = MaterialTheme.typography.labelLarge, color = scheme.primary, modifier = Modifier.weight(1f))
+                                Row(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(scheme.secondaryContainer)
+                                        .clickable { haptics.play(Haptic.Tap); pickingFavorites = true }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Rounded.Add, null, tint = scheme.onSecondaryContainer, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Add", style = MaterialTheme.typography.labelMedium, color = scheme.onSecondaryContainer)
+                                }
+                            }
+                            Favorites(
+                                favorites, usual,
+                                onTap = { c ->
+                                    val number = c.usualNumber(usual[c.id])
+                                    if (number != null) { haptics.play(Haptic.Send); actions.call(number.number) } else { haptics.play(Haptic.Tap); picking = c }
+                                },
+                                onHold = { c -> haptics.play(Haptic.Hold); holding = c },
+                            )
+                        }
+                    } else {
+                        val isAmoled = scheme.surface == Color.Black
+                        val shape = RoundedCornerShape(24.dp)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .clip(shape)
+                                .background(scheme.surfaceContainerHigh)
+                                .then(if (isAmoled) Modifier.border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), shape) else Modifier)
+                                .clickable { haptics.play(Haptic.Tap); pickingFavorites = true }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier.size(38.dp).clip(CircleShape).background(scheme.primaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.StarOutline, null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Add favourites", style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
+                                Text("Keep closest people a tap away", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                            }
+                            Text(
+                                "Add",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = scheme.onSecondaryContainer,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(scheme.secondaryContainer)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
                 }
             }
-            if (shown.isEmpty()) item(key = "empty") { Empty(if (query.isBlank()) "No contacts" else "No one called \"$query\"") }
+            if (shown.isEmpty()) {
+                item(key = "empty") {
+                    val digits = query.filter(Char::isDigit)
+                    if (query.isNotBlank() && digits.length >= 3) {
+                        val dialTarget = query.trim()
+                        Column(
+                            Modifier.fillMaxWidth().padding(top = 72.dp, start = 24.dp, end = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                "No saved contact for \"$dialTarget\"",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = scheme.onSurfaceVariant,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Button(onClick = { haptics.play(Haptic.Send); actions.phoneCall(dialTarget) }) {
+                                    Icon(Icons.Rounded.Call, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Call")
+                                }
+                                FilledTonalButton(onClick = { haptics.play(Haptic.Tap); actions.addContact(dialTarget) }) {
+                                    Icon(Icons.Rounded.PersonAdd, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Save")
+                                }
+                                FilledTonalButton(onClick = { haptics.play(Haptic.Tap); actions.message(dialTarget) }) {
+                                    Icon(Icons.Rounded.Sms, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Message")
+                                }
+                            }
+                        }
+                    } else {
+                        Empty(if (query.isBlank()) "No contacts" else "No one called \"$query\"")
+                    }
+                }
+            }
             shown.forEachIndexed { i, contact ->
                 val letter = letterOf(contact)
                 if (query.isBlank() && (i == 0 || letter != letterOf(shown[i - 1]))) {
@@ -1430,6 +1919,14 @@ private fun ContactsPage(
             onForget = { actions.setUsual(c.id, null) },
             onOpen = { actions.openContact(c.id) },
             onDismiss = { holding = null },
+            onRemoveFavorite = { onRemoveFavoriteWithUndo(c) },
+        )
+    }
+    if (pickingFavorites) {
+        AddFavoritesSheet(
+            contacts = contacts,
+            onToggleStar = actions::setStarred,
+            onDismiss = { pickingFavorites = false },
         )
     }
 }
@@ -1437,8 +1934,8 @@ private fun ContactsPage(
 private fun letterOf(c: Contact) = c.name.firstOrNull()?.uppercaseChar()?.takeIf { it.isLetter() } ?: '#'
 
 /**
- * A thumb that shows while the list moves. Dragging it flies through the alphabet with the letter
- * in a bubble beside your thumb.
+ * A thumb along the right edge: always grabbable from rest and showing while the list moves.
+ * Dragging flies through the alphabet with the current letter in a bubble beside your thumb.
  */
 @Composable
 private fun FastScroller(
@@ -1456,7 +1953,7 @@ private fun FastScroller(
     LaunchedEffect(list.isScrollInProgress, dragging) {
         if (list.isScrollInProgress || dragging) shown = true else { delay(1_500); shown = false }
     }
-    val alpha by animateFloatAsState(if (shown) 1f else 0f, label = "thumb")
+    val alpha by animateFloatAsState(if (shown) 1f else 0.25f, label = "thumb")
     val width by animateDpAsState(if (dragging) 10.dp else 5.dp, label = "thumbWidth")
     BoxWithConstraints(Modifier.fillMaxSize().padding(top = top + 8.dp, bottom = bottom, end = end)) {
         val thumb = with(density) { 56.dp.toPx() }
@@ -1465,12 +1962,13 @@ private fun FastScroller(
         val listFraction by remember {
             derivedStateOf {
                 val info = list.layoutInfo
-                val scrollable = info.totalItemsCount - info.visibleItemsInfo.size
+                val scrollable = (info.totalItemsCount - info.visibleItemsInfo.size).coerceAtLeast(0)
                 if (scrollable <= 0) 0f else (list.firstVisibleItemIndex.toFloat() / scrollable).coerceIn(0f, 1f)
             }
         }
         val fraction = if (dragging) dragFraction else listFraction
-        val index = (fraction * (letters.size - 1)).roundToInt().coerceIn(0, (letters.size - 1).coerceAtLeast(0))
+        val lastIdx = (letters.size - 1).coerceAtLeast(0)
+        val index = (fraction * lastIdx).roundToInt().coerceIn(0, lastIdx)
         val letter = letters.getOrNull(index)
         LaunchedEffect(letter) { if (dragging) haptics.play(Haptic.Segment) }
         AnimatedVisibility(
@@ -1484,28 +1982,42 @@ private fun FastScroller(
                 contentAlignment = Alignment.Center,
             ) { Text(letter.toString(), style = MaterialTheme.typography.headlineSmallEmphasized, color = MaterialTheme.colorScheme.onPrimaryContainer) }
         }
+        // Full-height invisible grab rail on the right edge so dragging from rest works immediately without drift
         Box(
             Modifier
                 .align(Alignment.TopEnd)
-                .offset { IntOffset(0, (fraction * track).roundToInt()) }
-                .size(28.dp, 56.dp)
-                .graphicsLayer { this.alpha = alpha }
-                .pointerInput(shown) {
-                    if (!shown) return@pointerInput
+                .width(28.dp)
+                .fillMaxHeight()
+                .pointerInput(lastIdx, track) {
                     detectVerticalDragGestures(
-                        onDragStart = { dragFraction = listFraction; dragging = true },
+                        onDragStart = { offset ->
+                            dragging = true
+                            val f = ((offset.y - thumb / 2f) / track).coerceIn(0f, 1f)
+                            dragFraction = f
+                            val target = (f * lastIdx).roundToInt().coerceIn(0, lastIdx)
+                            scope.launch { list.scrollToItem(target) }
+                        },
                         onDragEnd = { dragging = false },
                         onDragCancel = { dragging = false },
-                    ) { change, dy ->
+                    ) { change, _ ->
                         change.consume()
-                        dragFraction = (dragFraction + dy / track).coerceIn(0f, 1f)
-                        val target = (dragFraction * (letters.size - 1)).roundToInt()
+                        val f = ((change.position.y - thumb / 2f) / track).coerceIn(0f, 1f)
+                        dragFraction = f
+                        val target = (f * lastIdx).roundToInt().coerceIn(0, lastIdx)
                         scope.launch { list.scrollToItem(target) }
                     }
                 },
-            contentAlignment = Alignment.CenterEnd,
         ) {
-            Box(Modifier.padding(end = 4.dp).width(width).fillMaxHeight().clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .offset { IntOffset(0, (fraction * track).roundToInt()) }
+                    .size(28.dp, 56.dp)
+                    .graphicsLayer { this.alpha = alpha },
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Box(Modifier.padding(end = 4.dp).width(width).fillMaxHeight().clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+            }
         }
     }
 }
@@ -1518,9 +2030,16 @@ private fun Favorites(favorites: List<Contact>, usual: Map<Long, String>, onTap:
             val interaction = remember { MutableInteractionSource() }
             Column(
                 Modifier
+                    .animateItem()
                     .width(72.dp)
                     .pressScale(interaction, 0.92f)
-                    .combinedClickable(interactionSource = interaction, indication = null, onClick = { onTap(c) }, onLongClick = { onHold(c) }),
+                    .combinedClickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        hapticFeedbackEnabled = false,
+                        onClick = { onTap(c) },
+                        onLongClick = { onHold(c) },
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Avatar(c.name, c.photo, c.id.toString(), size = 64.dp, picture = LocalPictures.current.of(c.id), birthday = c.id in LocalBirthdays.current)
@@ -1613,6 +2132,10 @@ private fun ContactItem(contact: Contact, open: Boolean, onToggle: () -> Unit, a
             )
             Spacer(Modifier.width(14.dp))
             Text(contact.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (contact.starred) {
+                Spacer(Modifier.width(8.dp))
+                Icon(Icons.Rounded.Star, "Favourite", tint = scheme.primary, modifier = Modifier.size(17.dp))
+            }
         }
         AnimatedVisibility(open, enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()), exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())) {
             Column(Modifier.padding(start = 66.dp, end = 8.dp, bottom = 8.dp).inViewOnOpen()) {
@@ -1620,7 +2143,11 @@ private fun ContactItem(contact: Contact, open: Boolean, onToggle: () -> Unit, a
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(
                             Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                                .combinedClickable(onClick = {}, onLongClick = { haptics.play(Haptic.Copy); actions.copy(n.number) })
+                                .combinedClickable(
+                                    hapticFeedbackEnabled = false,
+                                    onClick = {},
+                                    onLongClick = { haptics.play(Haptic.Copy); actions.copy(n.number) },
+                                )
                                 .padding(vertical = 4.dp),
                         ) {
                             Text(n.number, style = MaterialTheme.typography.bodyLarge)
@@ -1633,6 +2160,51 @@ private fun ContactItem(contact: Contact, open: Boolean, onToggle: () -> Unit, a
                             shape = pressMorph(MaterialShapes.Circle, MaterialShapes.Cookie6Sided, press),
                             interactionSource = press,
                         ) { Icon(Icons.Rounded.Call, "Call") }
+                    }
+                }
+                Row(
+                    Modifier.padding(top = 6.dp, bottom = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(if (contact.starred) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                            .clickable {
+                                val next = !contact.starred
+                                haptics.play(if (next) Haptic.ToggleOn else Haptic.ToggleOff)
+                                actions.setStarred(contact.id, next)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            if (contact.starred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                            null,
+                            tint = if (contact.starred) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (contact.starred) "Favourite" else "Add to favourites",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (contact.starred) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(scheme.surfaceContainerHigh)
+                            .clickable {
+                                haptics.play(Haptic.Tap)
+                                actions.openContact(contact.id)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Person, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Details", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                     }
                 }
                 if (record != null && contact.numbers.isNotEmpty()) {
