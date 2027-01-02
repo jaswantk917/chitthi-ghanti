@@ -241,6 +241,7 @@ interface HomeActions : ContactCardActions {
     fun callWithSim(number: String, handle: PhoneAccountHandle) = call(number)
     fun keypad()
     fun settings()
+    fun openWhatsAppSettings() = settings()
     fun expecting()
     fun makeDefault()
     fun allowNotifications()
@@ -786,6 +787,15 @@ private fun Header(
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val showingWhatsAppStatus = setup.ready && strangersRingUntil <= now && expecting.isEmpty() && whatsAppMode
+            val onStatusClick = {
+                haptics.play(Haptic.Tap)
+                when {
+                    !setup.ready -> actions.makeDefault()
+                    showingWhatsAppStatus -> actions.openWhatsAppSettings()
+                    else -> actions.expecting()
+                }
+            }
             if (compact) {
                 Row(
                     Modifier.weight(1f),
@@ -793,18 +803,12 @@ private fun Header(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text("Ghanti", style = MaterialTheme.typography.headlineMediumEmphasized)
-                    StatusLine(setup, expecting, strangersRingUntil, whatsAppMode, now, onClick = {
-                        haptics.play(Haptic.Tap)
-                        if (setup.ready) actions.expecting() else actions.makeDefault()
-                    })
+                    StatusLine(setup, expecting, strangersRingUntil, whatsAppMode, now, onClick = onStatusClick)
                 }
             } else {
                 Column(Modifier.weight(1f)) {
                     Text("Ghanti", style = MaterialTheme.typography.displaySmallEmphasized)
-                    StatusLine(setup, expecting, strangersRingUntil, whatsAppMode, now, onClick = {
-                        haptics.play(Haptic.Tap)
-                        if (setup.ready) actions.expecting() else actions.makeDefault()
-                    })
+                    StatusLine(setup, expecting, strangersRingUntil, whatsAppMode, now, onClick = onStatusClick)
                 }
             }
             AnimatedVisibility(

@@ -3,8 +3,11 @@ package io.github.jaswantk917.ghanti.ui.home
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +21,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
@@ -56,6 +61,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -95,8 +101,10 @@ import io.github.jaswantk917.sheet.SheetColumn
 import io.github.jaswantk917.sheet.SuiteFooter
 import io.github.jaswantk917.sheet.ThemeModeStrip
 import io.github.jaswantk917.sheet.cardPosition
+import io.github.jaswantk917.sheet.cardShape
 import io.github.jaswantk917.sheet.isDark
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 
@@ -117,6 +125,7 @@ fun SettingsSheet(
     onAllowNotifications: () -> Unit,
     onOpenBlocked: (() -> Unit)? = null,
     onDismiss: () -> Unit,
+    highlightKey: String? = null,
     hasRecorder: Boolean = LocalContext.current.let { remember { Recorder.installed(it) } },
 ) {
     var expandedKey by remember { mutableStateOf<String?>(null) }
@@ -151,6 +160,7 @@ fun SettingsSheet(
                         setup = setup,
                         hasRecorder = hasRecorder,
                         expandedKey = expandedKey,
+                        highlightKey = highlightKey,
                         onToggleExpand = ::toggle,
                         onMakeDefault = onMakeDefault,
                         onChange = onChange,
@@ -245,14 +255,26 @@ private fun CallsSection(
     setup: Setup,
     hasRecorder: Boolean,
     expandedKey: String?,
+    highlightKey: String?,
     onToggleExpand: (String) -> Unit,
     onMakeDefault: () -> Unit,
     onChange: ((Settings) -> Settings) -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
     val needsPhone = !setup.isPhoneApp
     val needsScreeningRole = setup.isPhoneApp && !setup.screensCalls
     val total = (if (needsPhone) 1 else 0) + (if (needsScreeningRole) 1 else 0) + 4 + (if (hasRecorder) 1 else 0)
     var cursor = 0
+    var highlightWhatsApp by remember(highlightKey) { mutableStateOf(highlightKey == "whatsapp") }
+    val whatsAppRequester = remember { BringIntoViewRequester() }
+    LaunchedEffect(highlightKey) {
+        if (highlightKey == "whatsapp") {
+            delay(260L)
+            whatsAppRequester.bringIntoView()
+            delay(1_400L)
+            highlightWhatsApp = false
+        }
+    }
 
     SettingsSectionLabel("Calls")
     SettingsGroup {
@@ -263,9 +285,9 @@ private fun CallsSection(
                 subtitle = "Not handling calls",
                 trailingText = "Switch",
                 position = cardPosition(cursor++, total),
-                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                badgeColor = MaterialTheme.colorScheme.tertiary,
-                badgeIconColor = MaterialTheme.colorScheme.onTertiary,
+                containerColor = scheme.tertiaryContainer,
+                badgeColor = scheme.tertiary,
+                badgeIconColor = scheme.onTertiary,
                 onClick = onMakeDefault,
             )
         }
@@ -277,9 +299,9 @@ private fun CallsSection(
                 subtitle = "Needed to filter calls",
                 trailingText = "Allow",
                 position = cardPosition(cursor++, total),
-                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                badgeColor = MaterialTheme.colorScheme.tertiary,
-                badgeIconColor = MaterialTheme.colorScheme.onTertiary,
+                containerColor = scheme.tertiaryContainer,
+                badgeColor = scheme.tertiary,
+                badgeIconColor = scheme.onTertiary,
                 onClick = onMakeDefault,
             )
         }
@@ -316,13 +338,31 @@ private fun CallsSection(
             onChange = { on -> onChange { it.copy(hideOldDeliveries = on) } },
         )
 
+        val waPos = cardPosition(cursor++, total)
+        val waBg by animateColorAsState(
+            targetValue = if (highlightWhatsApp) scheme.primaryContainer else scheme.surfaceContainerHigh,
+            animationSpec = tween(durationMillis = 360),
+            label = "waHighlightBg",
+        )
+        val waBorder by animateColorAsState(
+            targetValue = if (highlightWhatsApp) scheme.primary else Color.Transparent,
+            animationSpec = tween(durationMillis = 360),
+            label = "waHighlightBorder",
+        )
         SettingsSwitchRow(
             icon = Icons.Rounded.Forum,
             title = "WhatsApp mode",
             subtitle = "Call via WhatsApp first, fall back to phone",
             checked = settings.whatsAppMode,
-            position = cardPosition(cursor++, total),
-            onChange = { on -> onChange { it.copy(whatsAppMode = on) } },
+            position = waPos,
+            containerColor = waBg,
+            modifier = Modifier
+                .bringIntoViewRequester(whatsAppRequester)
+                .border(2.dp, waBorder, cardShape(waPos)),
+            onChange = { on ->
+                highlightWhatsApp = false
+                onChange { it.copy(whatsAppMode = on) }
+            },
         )
 
         if (hasRecorder) {
