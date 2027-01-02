@@ -108,7 +108,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private sealed interface GhantiSecondaryRoute {
-    data class Settings(val highlight: String? = null) : GhantiSecondaryRoute
+    data object Settings : GhantiSecondaryRoute
 }
 
 class MainActivity : ComponentActivity() {
@@ -360,11 +360,7 @@ class MainActivity : ComponentActivity() {
                             iconSize = 21.dp,
                         )
                     }
-                    activeRoute = GhantiSecondaryRoute.Settings()
-                }
-                override fun openWhatsAppSettings() {
-                    routeOrigin = null
-                    activeRoute = GhantiSecondaryRoute.Settings(highlight = "whatsapp")
+                    activeRoute = GhantiSecondaryRoute.Settings
                 }
                 override fun expecting() { expectingOpen = true }
                 override fun makeDefault() {
@@ -432,10 +428,9 @@ class MainActivity : ComponentActivity() {
                         hiddenFaces = hiddenFaces,
                         strangersRingUntil = strangersRing.until,
                         hideOldDeliveries = settings.hideOldDeliveries,
-                        whatsAppMode = settings.whatsAppMode,
                         now = clockNow,
                         modifier = rootModifier,
-                        hideSettings = airborneRoute is GhantiSecondaryRoute.Settings && routeOrigin != null,
+                        hideSettings = airborneRoute == GhantiSecondaryRoute.Settings,
                         pagerScrollEnabled = activeRoute == null,
                         onSettingsBoundsChanged = { bounds ->
                             if (activeRoute == null && airborneRoute == null) gearBounds = bounds
@@ -444,7 +439,7 @@ class MainActivity : ComponentActivity() {
                 },
                 pageContent = { route ->
                     when (route) {
-                        is GhantiSecondaryRoute.Settings -> SettingsSheet(
+                        GhantiSecondaryRoute.Settings -> SettingsSheet(
                             settings = settings,
                             setup = setup,
                             onChange = app.prefs::update,
@@ -452,7 +447,6 @@ class MainActivity : ComponentActivity() {
                             onAllowNotifications = ::openListenerSettings,
                             onOpenBlocked = null,
                             onDismiss = { activeRoute = null },
-                            highlightKey = route.highlight,
                         )
                     }
                 },

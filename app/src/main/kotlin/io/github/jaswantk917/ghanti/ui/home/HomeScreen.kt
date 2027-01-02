@@ -20,7 +20,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -93,7 +92,6 @@ import androidx.compose.material.icons.rounded.DeliveryDining
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -123,7 +121,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.SuggestionChipDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -243,7 +240,6 @@ interface HomeActions : ContactCardActions {
     fun callWithSim(number: String, handle: PhoneAccountHandle) = call(number)
     fun keypad()
     fun settings()
-    fun openWhatsAppSettings() = settings()
     fun expecting()
     fun makeDefault()
     fun allowNotifications()
@@ -325,7 +321,6 @@ fun HomeScreen(
     hiddenFaces: Set<String> = emptySet(),
     strangersRingUntil: Long = 0L,
     hideOldDeliveries: Boolean = false,
-    whatsAppMode: Boolean = false,
     now: Long = System.currentTimeMillis(),
     initialFiltersOpen: Boolean = false,
     modifier: Modifier = Modifier,
@@ -346,7 +341,6 @@ fun HomeScreen(
             hiddenFaces = hiddenFaces,
             strangersRingUntil = strangersRingUntil,
             hideOldDeliveries = hideOldDeliveries,
-            whatsAppMode = whatsAppMode,
             now = now,
             initialFiltersOpen = initialFiltersOpen,
             modifier = modifier,
@@ -368,7 +362,6 @@ private fun HomeBody(
     hiddenFaces: Set<String>,
     strangersRingUntil: Long,
     hideOldDeliveries: Boolean,
-    whatsAppMode: Boolean,
     now: Long,
     initialFiltersOpen: Boolean,
     modifier: Modifier = Modifier,
@@ -652,7 +645,6 @@ private fun HomeBody(
             setup = setup,
             expecting = expecting,
             strangersRingUntil = strangersRingUntil,
-            whatsAppMode = whatsAppMode,
             now = now,
             filter = filter,
             filtersOpen = filtersOpen,
@@ -728,7 +720,6 @@ private fun Header(
     setup: Setup,
     expecting: List<Signal>,
     strangersRingUntil: Long,
-    whatsAppMode: Boolean,
     now: Long,
     filter: RecentsFilter,
     filtersOpen: Boolean,
@@ -770,108 +761,7 @@ private fun Header(
             )
             .padding(bottom = if (compact) 4.dp else 8.dp),
     ) {
-        val onStatusClick = {
-            haptics.play(Haptic.Tap)
-            if (setup.ready) actions.expecting() else actions.makeDefault()
-        }
-        val onWhatsAppClick = {
-            haptics.play(Haptic.Tap)
-            actions.openWhatsAppSettings()
-        }
-        val headerActions: @Composable () -> Unit = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AnimatedVisibility(
-                    visible = selected == 0,
-                    enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.85f),
-                    exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val searchActive = recentsSearchOpen || recentsQuery.isNotEmpty()
-                        val searchPress = remember { MutableInteractionSource() }
-                        FilledTonalIconButton(
-                            onClick = {
-                                haptics.play(if (searchActive) Haptic.ToggleOff else Haptic.Tap)
-                                onToggleRecentsSearch()
-                            },
-                            shape = pressMorph(MaterialShapes.Circle, MaterialShapes.Cookie6Sided, searchPress),
-                            interactionSource = searchPress,
-                            colors = if (searchActive) {
-                                IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = scheme.primaryContainer,
-                                    contentColor = scheme.onPrimaryContainer,
-                                )
-                            } else {
-                                IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = scheme.surfaceContainerHigh,
-                                    contentColor = scheme.onSurfaceVariant,
-                                )
-                            },
-                            modifier = Modifier
-                                .size(actionSize)
-                                .pressScale(searchPress, 0.94f),
-                        ) {
-                            Icon(
-                                if (searchActive) Icons.Rounded.Close else Icons.Rounded.Search,
-                                contentDescription = if (searchActive) "Close call search" else "Search calls",
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        val filterActive = filtersOpen || filter != RecentsFilter.All
-                        val filterPress = remember { MutableInteractionSource() }
-                        FilledTonalIconButton(
-                            onClick = {
-                                haptics.play(if (filter != RecentsFilter.All) Haptic.ToggleOff else Haptic.Tap)
-                                onToggleFilters()
-                            },
-                            shape = pressMorph(MaterialShapes.Circle, MaterialShapes.Cookie6Sided, filterPress),
-                            interactionSource = filterPress,
-                            colors = if (filterActive) {
-                                IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = scheme.primaryContainer,
-                                    contentColor = scheme.onPrimaryContainer,
-                                )
-                            } else {
-                                IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = scheme.surfaceContainerHigh,
-                                    contentColor = scheme.onSurfaceVariant,
-                                )
-                            },
-                            modifier = Modifier
-                                .size(actionSize)
-                                .pressScale(filterPress, 0.94f),
-                        ) {
-                            Icon(
-                                if (filter != RecentsFilter.All) Icons.Rounded.Close else Icons.Rounded.FilterList,
-                                contentDescription = when {
-                                    filter != RecentsFilter.All -> "Clear filter"
-                                    filtersOpen -> "Close filters"
-                                    else -> "Filter calls"
-                                },
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                    }
-                }
-                val press = remember { MutableInteractionSource() }
-                FilledTonalIconButton(
-                    onClick = { haptics.play(Haptic.Tap); actions.settings() },
-                    shape = pressMorph(MaterialShapes.Cookie12Sided, MaterialShapes.Square, press),
-                    interactionSource = press,
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = scheme.surfaceContainerHigh,
-                        contentColor = scheme.onSurfaceVariant,
-                    ),
-                    modifier = Modifier
-                        .size(actionSize)
-                        .onGloballyPositioned { coords -> onSettingsBoundsChanged(coords.boundsInRoot()) }
-                        .graphicsLayer { alpha = if (hideSettings) 0f else 1f }
-                        .pressScale(press, 0.94f),
-                ) { Icon(Icons.Outlined.Settings, "Settings", modifier = Modifier.size(if (compact) 19.dp else 21.dp)) }
-            }
-        }
-        Column(
+        Row(
             Modifier
                 .onSizeChanged { onTitleHeight(it.height) }
                 .graphicsLayer {
@@ -888,64 +778,116 @@ private fun Header(
                     top = if (compact) 4.dp else 8.dp,
                     bottom = if (compact) 2.dp else 6.dp,
                 ),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            val onStatusClick = {
+                haptics.play(Haptic.Tap)
+                if (setup.ready) actions.expecting() else actions.makeDefault()
+            }
             if (compact) {
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(
-                        Modifier.weight(1f).padding(end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text("Ghanti", style = MaterialTheme.typography.headlineMediumEmphasized, maxLines = 1, softWrap = false)
-                        Box(Modifier.weight(1f, fill = false)) {
-                            StatusLine(setup, expecting, strangersRingUntil, now, onClick = onStatusClick)
-                        }
-                        AnimatedVisibility(
-                            visible = whatsAppMode,
-                            enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.85f),
-                            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
-                        ) {
-                            WhatsAppModePill(onClick = onWhatsAppClick)
-                        }
-                    }
-                    headerActions()
+                    Text("Ghanti", style = MaterialTheme.typography.headlineMediumEmphasized)
+                    StatusLine(setup, expecting, strangersRingUntil, now, onClick = onStatusClick)
                 }
             } else {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "Ghanti",
-                        style = MaterialTheme.typography.displaySmallEmphasized,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.weight(1f),
-                    )
-                    headerActions()
-                }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(Modifier.weight(1f)) {
-                        StatusLine(setup, expecting, strangersRingUntil, now, onClick = onStatusClick)
-                    }
-                    AnimatedVisibility(
-                        visible = whatsAppMode,
-                        enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.85f),
-                        exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
-                    ) {
-                        WhatsAppModePill(onClick = onWhatsAppClick)
-                    }
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("Ghanti", style = MaterialTheme.typography.displaySmallEmphasized)
+                    StatusLine(setup, expecting, strangersRingUntil, now, onClick = onStatusClick)
                 }
             }
+            AnimatedVisibility(
+                visible = selected == 0,
+                enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.85f),
+                exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val searchActive = recentsSearchOpen || recentsQuery.isNotEmpty()
+                    val searchPress = remember { MutableInteractionSource() }
+                    FilledTonalIconButton(
+                        onClick = {
+                            haptics.play(if (searchActive) Haptic.ToggleOff else Haptic.Tap)
+                            onToggleRecentsSearch()
+                        },
+                        shape = pressMorph(MaterialShapes.Circle, MaterialShapes.Cookie6Sided, searchPress),
+                        interactionSource = searchPress,
+                        colors = if (searchActive) {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = scheme.primaryContainer,
+                                contentColor = scheme.onPrimaryContainer,
+                            )
+                        } else {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = scheme.surfaceContainerHigh,
+                                contentColor = scheme.onSurfaceVariant,
+                            )
+                        },
+                        modifier = Modifier
+                            .size(actionSize)
+                            .pressScale(searchPress, 0.94f),
+                    ) {
+                        Icon(
+                            if (searchActive) Icons.Rounded.Close else Icons.Rounded.Search,
+                            contentDescription = if (searchActive) "Close call search" else "Search calls",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    val filterActive = filtersOpen || filter != RecentsFilter.All
+                    val filterPress = remember { MutableInteractionSource() }
+                    FilledTonalIconButton(
+                        onClick = {
+                            haptics.play(if (filter != RecentsFilter.All) Haptic.ToggleOff else Haptic.Tap)
+                            onToggleFilters()
+                        },
+                        shape = pressMorph(MaterialShapes.Circle, MaterialShapes.Cookie6Sided, filterPress),
+                        interactionSource = filterPress,
+                        colors = if (filterActive) {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = scheme.primaryContainer,
+                                contentColor = scheme.onPrimaryContainer,
+                            )
+                        } else {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = scheme.surfaceContainerHigh,
+                                contentColor = scheme.onSurfaceVariant,
+                            )
+                        },
+                        modifier = Modifier
+                            .size(actionSize)
+                            .pressScale(filterPress, 0.94f),
+                    ) {
+                        Icon(
+                            if (filter != RecentsFilter.All) Icons.Rounded.Close else Icons.Rounded.FilterList,
+                            contentDescription = when {
+                                filter != RecentsFilter.All -> "Clear filter"
+                                filtersOpen -> "Close filters"
+                                else -> "Filter calls"
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
+            }
+            val press = remember { MutableInteractionSource() }
+            FilledTonalIconButton(
+                onClick = { haptics.play(Haptic.Tap); actions.settings() },
+                shape = pressMorph(MaterialShapes.Cookie12Sided, MaterialShapes.Square, press),
+                interactionSource = press,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = scheme.surfaceContainerHigh,
+                    contentColor = scheme.onSurfaceVariant,
+                ),
+                modifier = Modifier
+                    .size(actionSize)
+                    .onGloballyPositioned { coords -> onSettingsBoundsChanged(coords.boundsInRoot()) }
+                    .graphicsLayer { alpha = if (hideSettings) 0f else 1f }
+                    .pressScale(press, 0.94f),
+            ) { Icon(Icons.Outlined.Settings, "Settings", modifier = Modifier.size(if (compact) 19.dp else 21.dp)) }
         }
         AnimatedVisibility(
             visible = selected == 0 && (recentsSearchOpen || recentsQuery.isNotEmpty()),
@@ -1004,41 +946,6 @@ private fun Header(
     }
 }
 
-/** quiet inline pill shown on the status row when WhatsApp mode is on; tapping jumps to its toggle in Settings */
-@Composable
-private fun WhatsAppModePill(onClick: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    val press = remember { MutableInteractionSource() }
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = scheme.surfaceContainerHigh,
-        contentColor = scheme.onSurfaceVariant,
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
-        interactionSource = press,
-        modifier = Modifier.pressScale(press, 0.94f),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(
-                Icons.Rounded.Forum,
-                contentDescription = "WhatsApp mode on",
-                tint = scheme.primary,
-                modifier = Modifier.size(13.dp),
-            )
-            Text(
-                "WA",
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-    }
-}
-
 /** one line that says what Ghanti will do with the next stranger's call; tapping it explains why */
 @Composable
 private fun StatusLine(
@@ -1068,7 +975,14 @@ private fun StatusLine(
         ) {
             Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text(shown, style = MaterialTheme.typography.labelLarge, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                shown,
+                style = MaterialTheme.typography.labelLarge,
+                color = tint,
+                maxLines = 1,
+                autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = MaterialTheme.typography.labelLarge.fontSize, stepSize = 0.5.sp),
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
