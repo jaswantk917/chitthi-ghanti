@@ -21,6 +21,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -177,6 +178,7 @@ fun SettingsSwitchRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    border: BorderStroke? = null,
 ) {
     val haptics = rememberSettingsHaptics()
     val press = remember { MutableInteractionSource() }
@@ -187,6 +189,7 @@ fun SettingsSwitchRow(
     Surface(
         color = containerColor,
         shape = cardShape(position),
+        border = border,
         modifier = modifier.fillMaxWidth().rowPressScale(press),
     ) {
         Row(

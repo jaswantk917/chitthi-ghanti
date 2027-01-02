@@ -1,0 +1,3 @@
+• Contact Card redesign, in-app Add/Remove Favourites, and cleaner Light/AMOLED contrast.
+• Ghanti: opt-in WhatsApp mode with a quiet WA pill beside the title (keeping "Strangers ring silently" intact and jumping to the highlighted setting with clean card corners), locked Keypad with scrollable T9, Recents search & Undo delete, and Dual-SIM support.
+• Chitthi: Mark unread, offline tag/number search with jump highlight, Dual-SIM SMS switcher, multipart counter, and pinch-to-zoom MMS viewer.

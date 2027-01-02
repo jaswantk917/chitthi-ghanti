@@ -6,8 +6,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -101,7 +102,6 @@ import io.github.jaswantk917.sheet.SheetColumn
 import io.github.jaswantk917.sheet.SuiteFooter
 import io.github.jaswantk917.sheet.ThemeModeStrip
 import io.github.jaswantk917.sheet.cardPosition
-import io.github.jaswantk917.sheet.cardShape
 import io.github.jaswantk917.sheet.isDark
 import kotlin.math.abs
 import kotlinx.coroutines.delay
@@ -263,15 +263,24 @@ private fun CallsSection(
     val scheme = MaterialTheme.colorScheme
     val needsPhone = !setup.isPhoneApp
     val needsScreeningRole = setup.isPhoneApp && !setup.screensCalls
-    val total = (if (needsPhone) 1 else 0) + (if (needsScreeningRole) 1 else 0) + 4 + (if (hasRecorder) 1 else 0)
-    var cursor = 0
-    var highlightWhatsApp by remember(highlightKey) { mutableStateOf(highlightKey == "whatsapp") }
+    val prefix = (if (needsPhone) 1 else 0) + (if (needsScreeningRole) 1 else 0)
+    val total = prefix + 4 + (if (hasRecorder) 1 else 0)
+    val phonePos = cardPosition(0, total)
+    val screeningPos = cardPosition(if (needsPhone) 1 else 0, total)
+    val callStylePos = cardPosition(prefix, total)
+    val buzzPos = cardPosition(prefix + 1, total)
+    val deliveriesPos = cardPosition(prefix + 2, total)
+    val waPos = cardPosition(prefix + 3, total)
+    val recordPos = cardPosition(prefix + 4, total)
+
+    var highlightWhatsApp by remember(highlightKey) { mutableStateOf(false) }
     val whatsAppRequester = remember { BringIntoViewRequester() }
     LaunchedEffect(highlightKey) {
         if (highlightKey == "whatsapp") {
-            delay(260L)
+            delay(220L)
             whatsAppRequester.bringIntoView()
-            delay(1_400L)
+            highlightWhatsApp = true
+            delay(1_250L)
             highlightWhatsApp = false
         }
     }
@@ -284,7 +293,7 @@ private fun CallsSection(
                 title = "Default phone app",
                 subtitle = "Not handling calls",
                 trailingText = "Switch",
-                position = cardPosition(cursor++, total),
+                position = phonePos,
                 containerColor = scheme.tertiaryContainer,
                 badgeColor = scheme.tertiary,
                 badgeIconColor = scheme.onTertiary,
@@ -298,7 +307,7 @@ private fun CallsSection(
                 title = "Caller ID & spam",
                 subtitle = "Needed to filter calls",
                 trailingText = "Allow",
-                position = cardPosition(cursor++, total),
+                position = screeningPos,
                 containerColor = scheme.tertiaryContainer,
                 badgeColor = scheme.tertiary,
                 badgeIconColor = scheme.onTertiary,
@@ -313,7 +322,7 @@ private fun CallsSection(
             options = CallStyle.entries,
             valueLabel = { if (it == CallStyle.Photo) "Photo" else "Classic" },
             expanded = expandedKey == "callStyle",
-            position = cardPosition(cursor++, total),
+            position = callStylePos,
             onToggleExpand = { onToggleExpand("callStyle") },
             onSelect = { style ->
                 onChange { it.copy(callStyle = style) }
@@ -325,7 +334,7 @@ private fun CallsSection(
             icon = Icons.Rounded.Vibration,
             title = "Vibrate on connect",
             checked = settings.callBuzz,
-            position = cardPosition(cursor++, total),
+            position = buzzPos,
             onChange = { on -> onChange { it.copy(callBuzz = on) } },
         )
 
@@ -334,31 +343,30 @@ private fun CallsSection(
             title = "Hide old deliveries",
             subtitle = "After 2 hours",
             checked = settings.hideOldDeliveries,
-            position = cardPosition(cursor++, total),
+            position = deliveriesPos,
             onChange = { on -> onChange { it.copy(hideOldDeliveries = on) } },
         )
 
-        val waPos = cardPosition(cursor++, total)
+        val waHighlightBg = scheme.primaryContainer.copy(alpha = 0.36f).compositeOver(scheme.surfaceContainerHigh)
         val waBg by animateColorAsState(
-            targetValue = if (highlightWhatsApp) scheme.primaryContainer else scheme.surfaceContainerHigh,
-            animationSpec = tween(durationMillis = 360),
+            targetValue = if (highlightWhatsApp) waHighlightBg else scheme.surfaceContainerHigh,
+            animationSpec = tween(durationMillis = if (highlightWhatsApp) 280 else 420),
             label = "waHighlightBg",
         )
         val waBorder by animateColorAsState(
             targetValue = if (highlightWhatsApp) scheme.primary else Color.Transparent,
-            animationSpec = tween(durationMillis = 360),
+            animationSpec = tween(durationMillis = if (highlightWhatsApp) 280 else 420),
             label = "waHighlightBorder",
         )
         SettingsSwitchRow(
             icon = Icons.Rounded.Forum,
             title = "WhatsApp mode",
-            subtitle = "Call via WhatsApp first, fall back to phone",
+            subtitle = "Call via WhatsApp first",
             checked = settings.whatsAppMode,
             position = waPos,
             containerColor = waBg,
-            modifier = Modifier
-                .bringIntoViewRequester(whatsAppRequester)
-                .border(2.dp, waBorder, cardShape(waPos)),
+            border = BorderStroke(1.5.dp, waBorder).takeIf { waBorder.alpha > 0.01f },
+            modifier = Modifier.bringIntoViewRequester(whatsAppRequester),
             onChange = { on ->
                 highlightWhatsApp = false
                 onChange { it.copy(whatsAppMode = on) }
@@ -374,7 +382,7 @@ private fun CallsSection(
                 valueLabel = ::autoRecordLabel,
                 expanded = expandedKey == "autoRecord",
                 proportionalWeights = true,
-                position = cardPosition(cursor, total),
+                position = recordPos,
                 onToggleExpand = { onToggleExpand("autoRecord") },
                 onSelect = { mode ->
                     onChange { it.copy(autoRecord = mode) }
@@ -400,8 +408,6 @@ private fun ScreeningSection(
     onChange: ((Settings) -> Settings) -> Unit,
 ) {
     val silencing = settings.screen.silenceUnknown
-    val total = if (silencing) 3 else 1
-    var cursor = 0
 
     SettingsSectionLabel("Screening")
     SettingsGroup {
@@ -409,7 +415,7 @@ private fun ScreeningSection(
             icon = Icons.Rounded.NotificationsOff,
             title = "Silence strangers",
             checked = silencing,
-            position = cardPosition(cursor++, total),
+            position = if (silencing) CardPosition.TOP else CardPosition.SINGLE,
             onChange = { on -> onChange { it.copy(screen = it.screen.copy(silenceUnknown = on)) } },
         )
 
@@ -419,7 +425,7 @@ private fun ScreeningSection(
                     icon = Icons.Rounded.DeliveryDining,
                     title = "Delivery calls",
                     checked = settings.screen.letDeliveries,
-                    position = cardPosition(cursor++, total),
+                    position = CardPosition.MIDDLE,
                     onChange = { on -> onChange { it.copy(screen = it.screen.copy(letDeliveries = on)) } },
                 )
             } else {
@@ -428,7 +434,7 @@ private fun ScreeningSection(
                     title = "Delivery calls",
                     subtitle = "Needs notification access",
                     trailingText = "Allow",
-                    position = cardPosition(cursor++, total),
+                    position = CardPosition.MIDDLE,
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     badgeColor = MaterialTheme.colorScheme.tertiary,
                     badgeIconColor = MaterialTheme.colorScheme.onTertiary,
@@ -440,7 +446,7 @@ private fun ScreeningSection(
                 icon = Icons.Rounded.Replay,
                 title = "Repeat callers",
                 checked = settings.screen.repeatCallers,
-                position = cardPosition(cursor, total),
+                position = CardPosition.BOTTOM,
                 onChange = { on -> onChange { it.copy(screen = it.screen.copy(repeatCallers = on)) } },
             )
         }

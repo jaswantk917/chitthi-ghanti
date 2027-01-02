@@ -20,6 +20,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -122,6 +123,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.SuggestionChipDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -787,28 +789,47 @@ private fun Header(
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val showingWhatsAppStatus = setup.ready && strangersRingUntil <= now && expecting.isEmpty() && whatsAppMode
             val onStatusClick = {
                 haptics.play(Haptic.Tap)
-                when {
-                    !setup.ready -> actions.makeDefault()
-                    showingWhatsAppStatus -> actions.openWhatsAppSettings()
-                    else -> actions.expecting()
-                }
+                if (setup.ready) actions.expecting() else actions.makeDefault()
+            }
+            val onWhatsAppClick = {
+                haptics.play(Haptic.Tap)
+                actions.openWhatsAppSettings()
             }
             if (compact) {
                 Row(
                     Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("Ghanti", style = MaterialTheme.typography.headlineMediumEmphasized)
-                    StatusLine(setup, expecting, strangersRingUntil, whatsAppMode, now, onClick = onStatusClick)
+                    Text("Ghanti", style = MaterialTheme.typography.headlineMediumEmphasized, maxLines = 1, softWrap = false)
+                    AnimatedVisibility(
+                        visible = whatsAppMode,
+                        enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.85f),
+                        exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
+                    ) {
+                        WhatsAppModePill(onClick = onWhatsAppClick)
+                    }
+                    StatusLine(setup, expecting, strangersRingUntil, now, onClick = onStatusClick)
                 }
             } else {
                 Column(Modifier.weight(1f)) {
-                    Text("Ghanti", style = MaterialTheme.typography.displaySmallEmphasized)
-                    StatusLine(setup, expecting, strangersRingUntil, whatsAppMode, now, onClick = onStatusClick)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(end = 6.dp),
+                    ) {
+                        Text("Ghanti", style = MaterialTheme.typography.displaySmallEmphasized, maxLines = 1, softWrap = false)
+                        AnimatedVisibility(
+                            visible = whatsAppMode,
+                            enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.85f),
+                            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
+                        ) {
+                            WhatsAppModePill(onClick = onWhatsAppClick)
+                        }
+                    }
+                    StatusLine(setup, expecting, strangersRingUntil, now, onClick = onStatusClick)
                 }
             }
             AnimatedVisibility(
@@ -958,13 +979,47 @@ private fun Header(
     }
 }
 
+/** quiet inline pill shown beside "Ghanti" only when WhatsApp mode is on; tapping jumps to its toggle in Settings */
+@Composable
+private fun WhatsAppModePill(onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val press = remember { MutableInteractionSource() }
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = scheme.surfaceContainerHigh,
+        contentColor = scheme.onSurfaceVariant,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
+        interactionSource = press,
+        modifier = Modifier.pressScale(press, 0.94f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                Icons.Rounded.Forum,
+                contentDescription = "WhatsApp mode on",
+                tint = scheme.primary,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                "WA",
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
 /** one line that says what Ghanti will do with the next stranger's call; tapping it explains why */
 @Composable
 private fun StatusLine(
     setup: Setup,
     expecting: List<Signal>,
     strangersRingUntil: Long,
-    whatsAppMode: Boolean,
     now: Long,
     onClick: () -> Unit,
 ) {
@@ -978,7 +1033,6 @@ private fun StatusLine(
             Triple(Icons.Rounded.NotificationsActive, StrangersRing.status(strangersRingUntil, now), scheme.tertiary)
         live.isNotEmpty() -> Triple(Icons.Rounded.DeliveryDining, "${names(live)} on the way · strangers ring", scheme.tertiary)
         expecting.isNotEmpty() -> Triple(Icons.Rounded.DeliveryDining, "${names(expecting)} due today · strangers ring", scheme.tertiary)
-        whatsAppMode -> Triple(Icons.Rounded.Forum, "WhatsApp calls", scheme.onSurfaceVariant)
         !setup.silencing -> Triple(Icons.Rounded.NotificationsActive, "Everyone rings", scheme.onSurfaceVariant)
         else -> Triple(Icons.Rounded.NotificationsOff, "Strangers ring silently", scheme.onSurfaceVariant)
     }
