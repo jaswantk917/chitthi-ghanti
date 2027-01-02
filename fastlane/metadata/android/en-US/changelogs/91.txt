@@ -1,0 +1,3 @@
+• Contact Card redesign, in-app Add/Remove Favourites, and cleaner Light/AMOLED contrast.
+• Ghanti: cleaner two-row header (full-width status line with zero ellipsis + quiet right-aligned WA pill jumping to the highlighted setting), locked Keypad with scrollable T9, Recents search & Undo delete, and Dual-SIM support.
+• Chitthi: Mark unread, offline tag/number search with jump highlight, Dual-SIM SMS switcher, multipart counter, and pinch-to-zoom MMS viewer.
